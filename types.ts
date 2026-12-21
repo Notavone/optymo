@@ -1,11 +1,12 @@
 export type OptymoItrObj = {
   ligne: string;
-  course: string;
+  course: string; // urbain : destination ; suburbain : numéro de course ("23023")
   pupitre: string;
   horodate: string; // "21/12/2026 10:41"
   lat: string;
   lng: string;
-  icone: string;
+  icone?: string; // urbain seulement
+  trajet?: string; // suburbain seulement : "Aéroparc/République"
 };
 
 export type OptmymoItrFullObj = {

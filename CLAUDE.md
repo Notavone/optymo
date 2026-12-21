@@ -21,7 +21,7 @@ A bus and bike-share tracker for Optymo (Belfort's bus network and its e-VLS bik
 
 - `main.ts`: opens the database, starts the collector, retrains the bus and bike models every 10 min (last 28 days), and defines the `/api/*` routes: `bus`, `bus/:pupitre/next` (next stop, Optymo vs ours), `lines`, `stops`, `stops/:code/passages` (Optymo), `stops/:code/predictions` (ours), `bikes` (stations + latest status), `bikes/:code/forecast` (current, +15/+30/+60 min, 24 h profile), `stats`, `accuracy` (Optymo vs GPS), `model/backtest`, `bike-defects/:bike` (GET list, POST report) and `bike-defects/vote/:id`.
 - `collector.ts`: polling loops started by `startCollector(db)`:
-  - Bus positions every 30 s (`positions`, deduplicated on `(pupitre, horodate)`).
+  - Bus positions every 30 s (`positions`, deduplicated on `(pupitre, horodate)`), from two feeds: `get_markers_urb.php` (urban) and `get_markers_sub.php` (suburban). In the suburban feed `course` is a trip number and has no `icone`, so its `trajet` ("Aéroparc/République") is stored as `course`.
   - The `passage.php` pages for all stops, one round every 2 min spread over the 2 minutes (`passages`). Backs off 60 s on error.
   - Line shapes at startup, then daily (`lines`).
   - Bike stations at startup, then daily (`bike_stations`), and the status of every station once per 2 min, spread over the 2 minutes (`bike_status`). Backs off 60 s on error.
@@ -46,6 +46,7 @@ A bus and bike-share tracker for Optymo (Belfort's bus network and its e-VLS bik
 - All stored timestamps are UTC ISO strings with milliseconds (`iso()` in `optymo.ts`), so SQLite compares them as text. Keep that format. Optymo's own times are Paris local time: see `horodateToIso` and `rawToEta`.
 - Optymo sends coordinates as strings. Bus `horodate` is precise to the minute only.
 - Accuracy matching (`/api/accuracy`) pairs a stop-page row with an arrival on `ligne`, the stop, and `lower(course) = lower(destination)`. Destinations that are spelled differently in the two feeds won't match. Optymo's stop pages sometimes leave out a bus that is in service. That is why matching uses the closest arrival in time, not the k-th one.
+- Suburban lines (shape ids `SN…`) have no announcements: Optymo's stop pages list urban lines only, and `arrets.ts` (the map's `placesBUS`) holds urban stops only. So suburban buses are only predicted at the urban stops on their shapes. Line 84 has no shape.
 - Our live predictions only cover buses already heading to the stop. Departures not yet made from the terminus appear only in Optymo's list.
 - `shape.stops` is sorted by distance along the shape, and both the model and the backtest rely on that order.
 - The `passages` table grows by roughly 0.5 M rows a day.

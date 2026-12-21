@@ -93,6 +93,9 @@ export default function MapView({ lines, colors, onStop, onReportBike }: Props) 
   const { data: bikes } = usePoll<BikeStation[]>("/api/bikes", 60_000);
   const [showBuses, setShowBuses] = useState(true);
   const [showBikes, setShowBikes] = useState(true);
+  const [showSub, setShowSub] = useState(true);
+  // Lignes suburbaines : tracés "SN…" chez Optymo (urbain : "UN…").
+  const sub = new Set(lines.filter((l) => l.shape_id.startsWith("SN")).map((l) => l.ligne));
 
   return (
     <div className="map-wrap">
@@ -101,7 +104,7 @@ export default function MapView({ lines, colors, onStop, onReportBike }: Props) 
           attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
           url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
         />
-        {lines.map((l) => (
+        {lines.filter((l) => showSub || !sub.has(l.ligne)).map((l) => (
           <Polyline key={l.shape_id} positions={l.path.map((p) => [Number(p.lat), Number(p.lng)])}
             pathOptions={{ color: colors[l.ligne], weight: 4, opacity: 0.6 }} />
         ))}
@@ -112,7 +115,7 @@ export default function MapView({ lines, colors, onStop, onReportBike }: Props) 
             <Tooltip>{s.nom}</Tooltip>
           </CircleMarker>
         ))}
-        {showBuses && buses?.map((b) => (
+        {showBuses && buses?.filter((b) => showSub || !sub.has(b.ligne)).map((b) => (
           <Marker key={b.pupitre} position={[b.lat, b.lng]} icon={busIcon(b, colors[b.ligne] ?? "#888")}>
             <Popup>
               Ligne {b.ligne} → <b>{b.course}</b><br />
@@ -137,6 +140,10 @@ export default function MapView({ lines, colors, onStop, onReportBike }: Props) 
         {" · "}
         <label>
           <input type="checkbox" checked={showBuses} onChange={(e) => setShowBuses(e.target.checked)} /> Bus
+        </label>
+        {" "}
+        <label>
+          <input type="checkbox" checked={showSub} onChange={(e) => setShowSub(e.target.checked)} /> Suburbain
         </label>
         {" "}
         <label>

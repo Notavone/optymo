@@ -12,7 +12,7 @@ import {
   parseBikeStation,
   parsePassages,
 } from "./optymo.ts";
-import type { Coords } from "./types.ts";
+import type { Coords, OptymoItrObj } from "./types.ts";
 
 const STOP_ON_SHAPE_M = 40; // un arrêt appartient au tracé s'il est à moins de 40 m
 const BUS_ON_SHAPE_M = 50;
@@ -127,25 +127,35 @@ export function startCollector(db: Db) {
   async function pollPositions() {
     try {
       const fetchedAt = new Date().toISOString();
-      const buses = Object.values(await fetchBuses());
+      // Les deux réseaux indépendamment : une panne du flux suburbain ne bloque pas l'urbain.
+      const buses: OptymoItrObj[] = [];
+      for (const reseau of ["urb", "sub"] as const) {
+        try {
+          buses.push(...Object.values(await fetchBuses(reseau)));
+        } catch (e) {
+          console.error(`positions ${reseau}:`, (e as Error).message);
+        }
+      }
       let added = 0, arrived = 0;
       for (const b of buses) {
         const horodate = horodateToIso(b.horodate);
-        const res = insertPos.run(b.pupitre, b.ligne, b.course, horodate, Number(b.lat), Number(b.lng), b.icone, fetchedAt);
+        // Suburbain : `course` est un numéro, la destination lisible est dans `trajet`.
+        const course = b.trajet ?? b.course;
+        const res = insertPos.run(b.pupitre, b.ligne, course, horodate, Number(b.lat), Number(b.lng), b.icone ?? null, fetchedAt);
         if (res.changes === 0) continue;
         added++;
         if (!shapesByLine.has(b.ligne)) refreshLine(b.ligne); // nouvelle ligne : prise en compte au prochain tour
         const prev = prevPos.get(b.pupitre, horodate) as
           | { ligne: string; course: string; horodate: string; lat: number; lng: number }
           | undefined;
-        if (!prev || prev.ligne !== b.ligne || prev.course !== b.course) continue;
+        if (!prev || prev.ligne !== b.ligne || prev.course !== course) continue;
         const found = detectArrivals(
           shapesByLine.get(b.ligne) ?? [],
           { lat: prev.lat, lng: prev.lng, t: Date.parse(prev.horodate) },
           { lat: Number(b.lat), lng: Number(b.lng), t: Date.parse(horodate) },
         );
         for (const a of found) {
-          arrived += Number(insertArrival.run(b.pupitre, b.ligne, b.course, a.shape_id, a.stop_code, a.arrived_at).changes);
+          arrived += Number(insertArrival.run(b.pupitre, b.ligne, course, a.shape_id, a.stop_code, a.arrived_at).changes);
         }
       }
       console.log(`${fetchedAt} positions: ${buses.length} bus, ${added} nouvelles, ${arrived} passages détectés`);

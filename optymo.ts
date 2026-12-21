@@ -12,8 +12,9 @@ async function getOk(url: string) {
   return res;
 }
 
-export async function fetchBuses(): Promise<OptmymoItrFullObj> {
-  return (await getOk(`${AJAX}?action=getItrBus&src=itrsub%2Fget_markers_urb.php`)).json();
+/** Bus en circulation : réseau urbain (`urb`) ou suburbain (`sub`), deux flux distincts chez Optymo. */
+export async function fetchBuses(reseau: "urb" | "sub" = "urb"): Promise<OptmymoItrFullObj> {
+  return (await getOk(`${AJAX}?action=getItrBus&src=itrsub%2Fget_markers_${reseau}.php`)).json();
 }
 
 export async function fetchLine(n: string): Promise<OptmymoLigneObj[]> {
