@@ -3,6 +3,7 @@
 // (API et collecte). Connexion SQLite à part : en WAL, ses lectures n'attendent pas les écritures du collecteur.
 import { matchSnapshot } from "./accuracy.ts";
 import { backtest, bucketOf, parisHour, summarize as summary } from "./backtest.ts";
+import { bikeBacktest, trainBikeMl } from "./bikeMl.ts";
 import { loadBikeObs, trainBikeModel } from "./bikePredictor.ts";
 import { shapesFromDb } from "./collector.ts";
 import { openDb } from "./db.ts";
@@ -15,16 +16,21 @@ const db = openDb();
 const minutesAgo = (m: number) => new Date(Date.now() - m * 60_000).toISOString();
 let timetable: Timetable | null = null;
 
-// Modèle de médianes puis sa correction ML (features.ts), pondérée par récence, sur les mêmes passages.
+// Modèles de médianes (bus) et de profils (vélos), puis leurs corrections ML (features.ts, bikeMl.ts), pondérées par
+// récence, sur les mêmes données.
 export function train(days: number) {
   const since = minutesAgo(days * 1440), now = Date.now();
   const shapes = shapesFromDb(db);
   const arrivals = loadArrivals(db, since, new Date(now).toISOString());
   const model = trainModel(arrivals, shapes);
+  const ext = loadExternal(db, Date.parse(since));
+  const bikeObs = loadBikeObs(db, since);
+  const bikeModel = trainBikeModel(bikeObs);
   return {
     model,
-    ml: trainMl(model, arrivals, shapes, timetable, loadExternal(db, Date.parse(since)), now),
-    bikeModel: trainBikeModel(loadBikeObs(db, since)),
+    ml: trainMl(model, arrivals, shapes, timetable, ext, now),
+    bikeModel,
+    bikeMl: trainBikeMl(bikeObs, ext, now),
   };
 }
 
@@ -75,6 +81,19 @@ export function validateMl(days: number) {
   const beats = windows.every(({ trees, overall: { model: m, ml: l } }) =>
     !!m && !!l && l.n >= 30 && trees > 0 && l.median <= m.median && l.p90 <= m.p90 && (l.median < m.median || l.p90 < m.p90)
   );
+  return { at: new Date().toISOString(), days, windows, beats };
+}
+
+/**
+ * Même validation pour les vélos (bikeMl.ts) : persistance, profils et ML sur 3 fenêtres disjointes. `beats` : erreur
+ * absolue moyenne du ML inférieure à celle des profils sur les 3 fenêtres, avec 100 prévisions au moins par fenêtre.
+ */
+export function validateBikeMl(days: number) {
+  const obs = loadBikeObs(db, minutesAgo(days * 1440));
+  if (!obs.length) return null;
+  const a = obs[0].t, span = obs.at(-1)!.t - a, ext = loadExternal(db, a);
+  const windows = ML_WINDOWS.map(([s, e]) => bikeBacktest(obs, ext, a, a + s * span, a + e * span));
+  const beats = windows.every(({ ml, overall: { model: m, ml: l } }) => !!m && !!l && l.n >= 100 && ml.trees > 0 && l.mae < m.mae);
   return { at: new Date().toISOString(), days, windows, beats };
 }
 
@@ -147,7 +166,7 @@ function accuracy(since: string, until: string) {
   };
 }
 
-const jobs: Record<string, (...args: never[]) => unknown> = { train, refreshTimetable, runBacktest, accuracy, validateMl };
+const jobs: Record<string, (...args: never[]) => unknown> = { train, refreshTimetable, runBacktest, accuracy, validateMl, validateBikeMl };
 
 // Une erreur est renvoyée à l'appelant au lieu de tuer le worker.
 self.onmessage = async ({ data: { id, kind, args } }: MessageEvent<{ id: number; kind: string; args: never[] }>) => {

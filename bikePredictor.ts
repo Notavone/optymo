@@ -8,7 +8,7 @@ import { slotOf } from "./predictor.ts";
 const MIN_N = 3; // observations minimales pour faire confiance à une médiane de créneau ou d'heure
 const DECAY_MIN = 45; // constante de temps (min) de l'écart au profil
 
-export type BikeObs = { station_code: string; t: number; available: number };
+export type BikeObs = { station_code: string; t: number; available: number; capacity?: number };
 export type BikeModel = {
   slot: Map<string, number>; // "station|sem|07" -> médiane
   hour: Map<string, number>; // "station|07" -> médiane
@@ -49,9 +49,10 @@ export function forecastBikes(m: BikeModel, code: string, available: number, cap
 }
 
 export function loadBikeObs(db: Db, from: string): BikeObs[] {
-  return (db.prepare("SELECT station_code, fetched_at, available FROM bike_status WHERE fetched_at >= ?").all(from) as {
+  return (db.prepare("SELECT station_code, fetched_at, available, capacity FROM bike_status WHERE fetched_at >= ? ORDER BY fetched_at").all(from) as {
     station_code: string;
     fetched_at: string;
     available: number;
-  }[]).map((r) => ({ station_code: r.station_code, t: Date.parse(r.fetched_at), available: r.available }));
+    capacity: number;
+  }[]).map((r) => ({ station_code: r.station_code, t: Date.parse(r.fetched_at), available: r.available, capacity: r.capacity }));
 }

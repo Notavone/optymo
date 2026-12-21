@@ -1,7 +1,8 @@
 import express from "express";
 import { announcementForStill, announcementsOf, blendWithOptymo, stillDelay } from "./accuracy.ts";
 import { listDefects, reportDefect, voteDefect } from "./bikeDefects.ts";
-import { type BikeModel, forecastBikes, profileAt, trainBikeModel } from "./bikePredictor.ts";
+import { type BikeMl, bikeSeries, type BikeSeries, emptyBikeMl, forecastBikesMl } from "./bikeMl.ts";
+import { type BikeModel, forecastBikes, loadBikeObs, profileAt, trainBikeModel } from "./bikePredictor.ts";
 import { type Shape, startCollector } from "./collector.ts";
 import { openDb } from "./db.ts";
 import { detectDisruptions, loadExternal } from "./external.ts";
@@ -39,10 +40,11 @@ const TRAIN_DAYS = 28;
 let model: Model = trainModel([], new Map());
 let bikeModel: BikeModel = trainBikeModel([]);
 let ml: MlModel = emptyMl();
+let bikeMl: BikeMl = emptyBikeMl();
 let modelAt = new Date().toISOString();
 const retrain = () =>
-  inWorker<{ model: Model; ml: MlModel; bikeModel: BikeModel }>("train", TRAIN_DAYS).then((r) => {
-    ({ model, ml, bikeModel } = r);
+  inWorker<{ model: Model; ml: MlModel; bikeModel: BikeModel; bikeMl: BikeMl }>("train", TRAIN_DAYS).then((r) => {
+    ({ model, ml, bikeModel, bikeMl } = r);
     modelAt = new Date().toISOString();
   }).catch((e) => console.error("entraînement :", e.message));
 retrain();
@@ -59,8 +61,12 @@ setInterval(refreshTimetable, 24 * 3600_000);
 // du backtest (`validateMl`, chaque heure) et sur les arrivées réelles de la dernière heure (`trackLive`).
 type MlValidation = { at: string; beats: boolean; windows: unknown[] } | null;
 let mlValidation: MlValidation = null;
-const validate = () =>
-  inWorker<MlValidation>("validateMl", 7).then((v) => void (mlValidation = v)).catch((e) => console.error("validation ML :", e.message));
+let bikeMlValidation: MlValidation = null;
+const validate = async () => {
+  await inWorker<MlValidation>("validateMl", 7).then((v) => void (mlValidation = v)).catch((e) => console.error("validation ML :", e.message));
+  await inWorker<MlValidation>("validateBikeMl", 7).then((v) => void (bikeMlValidation = v))
+    .catch((e) => console.error("validation ML vélos :", e.message));
+};
 setTimeout(validate, 5 * 60_000); // après le premier entraînement et le chargement du GTFS
 setInterval(validate, 3600_000);
 
@@ -113,11 +119,61 @@ function mlStatus() {
   const active = !!mlValidation?.beats && ml.gbm.trees.length > 0 && live.n >= LIVE_MIN_N && live.ml < live.model;
   return { active, live, validation: mlValidation, trees: ml.gbm.trees.length, samples: ml.samples, trainedAt: ml.trainedAt ? new Date(ml.trainedAt).toISOString() : null };
 }
-let mlActive = false;
+// Vélos, même principe : toutes les 2 min, prévisions profils et ML à +15/+30/+60 min de chaque station, notées au
+// relevé le plus proche de l'échéance (à ±3 min). Relevés des 70 dernières minutes : tendances du modèle ML.
+let bikeCtxCache: { at: number; series: BikeSeries; ext: ReturnType<typeof loadExternal> } | null = null;
+function bikeCtx() {
+  const now = Date.now();
+  if (!bikeCtxCache || now - bikeCtxCache.at > 30_000) {
+    bikeCtxCache = { at: now, series: bikeSeries(loadBikeObs(db, minutesAgo(70))), ext: loadExternal(db, now - 3600_000) };
+  }
+  return bikeCtxCache;
+}
+type PendingBike = { code: string; due: number; model: number; ml: number };
+let pendingBikes: PendingBike[] = [];
+let bikeErrs: { at: number; model: number; ml: number }[] = [];
+const bikeStatusNear = db.prepare(`
+  SELECT available FROM bike_status WHERE station_code = ? AND fetched_at BETWEEN ? AND ?
+  ORDER BY abs(julianday(fetched_at) - julianday(?)) LIMIT 1`);
+function trackBikes() {
+  const now = Date.now(), iso = (t: number) => new Date(t).toISOString();
+  pendingBikes = pendingBikes.filter((p) => {
+    if (p.due > now - 3 * 60_000) return true;
+    const r = bikeStatusNear.get(p.code, iso(p.due - 3 * 60_000), iso(p.due + 3 * 60_000), iso(p.due)) as { available: number } | undefined;
+    if (r) bikeErrs.push({ at: now, model: Math.abs(r.available - p.model), ml: Math.abs(r.available - p.ml) });
+    return false;
+  });
+  bikeErrs = bikeErrs.filter((e) => e.at > now - 3600_000);
+  if (!bikeMl.gbm.trees.length) return;
+  const { series, ext } = bikeCtx();
+  for (const s of db.prepare(BIKES_SQL).all() as BikeRow[]) {
+    if (s.available === null || !s.updated_at || Date.parse(s.updated_at) < now - 10 * 60_000) continue;
+    for (const minutes of [15, 30, 60]) {
+      pendingBikes.push({
+        code: s.code,
+        due: now + minutes * 60_000,
+        model: forecastBikes(bikeModel, s.code, s.available, s.capacity!, now, minutes),
+        ml: forecastBikesMl(bikeMl, bikeModel, series, ext, s.code, s.available, s.capacity!, now, minutes),
+      });
+    }
+  }
+}
+function bikeMlStatus() {
+  const live = { n: bikeErrs.length, model: mean(bikeErrs.map((e) => e.model)), ml: mean(bikeErrs.map((e) => e.ml)) };
+  const active = !!bikeMlValidation?.beats && bikeMl.gbm.trees.length > 0 && live.n >= 100 && live.ml < live.model;
+  return {
+    active, live, validation: bikeMlValidation, trees: bikeMl.gbm.trees.length, samples: bikeMl.samples,
+    trainedAt: bikeMl.trainedAt ? new Date(bikeMl.trainedAt).toISOString() : null,
+  };
+}
+
+let mlActive = false, bikeMlActive = false;
 setInterval(() => {
   try {
     trackLive();
     mlActive = mlStatus().active;
+    trackBikes();
+    bikeMlActive = bikeMlStatus().active;
     detectDisruptions(db, shapesByLine, timetable, Date.now());
   } catch (e) {
     console.error("suivi ML / perturbations :", (e as Error).message);
@@ -162,10 +218,14 @@ app.get("/api/bikes/:code/forecast", (req, res) => {
   const hour = now - now % 3600_000;
   res.json({
     current: s.available === null ? null : { available: s.available, capacity: s.capacity, updated_at: s.updated_at },
+    // Correction ML seulement quand le garde-fou l'a validée (bikeMlStatus).
     forecasts: s.available === null ? [] : [15, 30, 60].map((minutes) => ({
       minutes,
-      available: forecastBikes(bikeModel, s.code, s.available!, s.capacity!, now, minutes),
+      available: bikeMlActive
+        ? forecastBikesMl(bikeMl, bikeModel, bikeCtx().series, bikeCtx().ext, s.code, s.available!, s.capacity!, now, minutes)
+        : forecastBikes(bikeModel, s.code, s.available!, s.capacity!, now, minutes),
     })),
+    ml_active: bikeMlActive,
     profile: Array.from({ length: 24 }, (_, h) => {
       const t = hour + (h + 1) * 3600_000;
       return { at: new Date(t).toISOString(), available: profileAt(bikeModel, s.code, t) };
@@ -373,6 +433,7 @@ app.get("/api/stats", (req, res) => {
     .map(({ kind, label, lignes }) => ({ kind, label, lignes }));
   res.json({
     ml: mlStatus(),
+    bikeMl: bikeMlStatus(),
     disruptions,
     totals: { positions: total("positions"), passages: total("passages"), arrivals: total("arrivals") },
     first: fetches.length ? new Date(fetches[0]).toISOString() : null,

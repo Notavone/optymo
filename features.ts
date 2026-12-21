@@ -25,7 +25,7 @@ const PARIS = new Intl.DateTimeFormat("fr-FR", {
   timeZone: "Europe/Paris", hour: "2-digit", minute: "2-digit", hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit",
 });
 /** "2026-12-21" et heure décimale à Paris. */
-function parisTime(t: number) {
+export function parisTime(t: number) {
   const p = Object.fromEntries(PARIS.formatToParts(t).map((x) => [x.type, x.value]));
   return { day: `${p.year}-${p.month}-${p.day}`, hour: Number(p.hour) + Number(p.minute) / 60 };
 }

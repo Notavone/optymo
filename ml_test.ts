@@ -1,4 +1,6 @@
 import { assert, assertAlmostEquals, assertEquals } from "@std/assert";
+import { BIKE_FEATURES, bikeBacktest, bikeFeatures, bikeSeries, emptyBikeMl, forecastBikesMl, valueAt } from "./bikeMl.ts";
+import { trainBikeModel } from "./bikePredictor.ts";
 import type { Shape } from "./collector.ts";
 import { emptyExternal, parseTrafficFeed } from "./external.ts";
 import { emptyMl, FEATURES, lastMean, mlFactor, paceIndex, scheduleDelay, segmentFeatures, windowMean } from "./features.ts";
@@ -95,4 +97,44 @@ Deno.test("parseTrafficFeed lit titre et lignes du flux Optymo", () => {
     label: "Travaux occasionnant du retard",
     lignes: ["21", "22", "23", "24", "26", "62", "66"],
   }]);
+});
+
+// Vélos (bikeMl.ts).
+const bikeObs = (days: number, f: (t: number) => number) => {
+  const t0 = Date.parse("2026-12-14T00:00:00Z"), out = [];
+  for (let t = t0; t < t0 + days * 86_400_000; t += 2 * min) out.push({ station_code: "A", t, available: f(t), capacity: 20 });
+  return out;
+};
+
+Deno.test("valueAt : relevé le plus proche à ±3 min, sinon NaN", () => {
+  const s = bikeSeries([{ station_code: "A", t: 0, available: 5 }, { station_code: "A", t: 10 * min, available: 8 }]).get("A");
+  assertEquals(valueAt(s, 2 * min), 5);
+  assertEquals(valueAt(s, 9 * min), 8);
+  assert(Number.isNaN(valueAt(s, 5 * min)));
+});
+
+Deno.test("bikeFeatures : une valeur par variable ; modèle ML vide = prévision des profils", () => {
+  const obs = bikeObs(1, () => 7);
+  const m = trainBikeModel(obs), series = bikeSeries(obs), t = obs.at(-1)!.t;
+  const { base, x } = bikeFeatures(m, series, emptyExternal(), "A", 7, 20, t, 30);
+  assertEquals(x.length, BIKE_FEATURES.length);
+  assertEquals(x[BIKE_FEATURES.indexOf("tendance_15")], 0);
+  assertEquals(forecastBikesMl(emptyBikeMl(), m, series, emptyExternal(), "A", 7, 20, t, 30), base);
+});
+
+Deno.test("bikeBacktest : station constante, toutes les prévisions exactes", () => {
+  const obs = bikeObs(4, () => 7);
+  const a = obs[0].t, b = obs.at(-1)!.t;
+  const r = bikeBacktest(obs, emptyExternal(), a, a + 0.7 * (b - a), b);
+  assert(r.overall.model!.n > 100);
+  for (const k of ["persistence", "model", "ml"] as const) assertEquals(r.overall[k]!.mae, 0);
+});
+
+Deno.test("trainBikeMl apprend une remontée régulière que les profils ignorent", () => {
+  // Chaque heure, la station se vide à 0 puis gagne 1 vélo toutes les 4 min : à +15 min il y en a ~4 de plus.
+  const obs = bikeObs(8, (t) => Math.min(15, Math.floor((t % 3600_000) / (4 * min))));
+  const a = obs[0].t, b = obs.at(-1)!.t;
+  const r = bikeBacktest(obs, emptyExternal(), a, a + 0.75 * (b - a), b);
+  assert(r.ml.trees > 0);
+  assert(r.byHorizon[0].ml!.mae < r.byHorizon[0].model!.mae);
 });

@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { type Accuracy, type Backtest, type BacktestRow, dateTime, type Group, type Stats, type Summary, usePoll } from "./api.ts";
+import { type Accuracy, type Backtest, type BacktestRow, type BikeRowStats, dateTime, type Group, type Stats, type Summary, usePoll } from "./api.ts";
 
 const fmt = (n: number) => n.toLocaleString("fr-FR", { maximumFractionDigits: 1 });
 const signed = (n: number) => (Math.abs(n) < 0.05 ? "0" : `${n > 0 ? "+" : ""}${fmt(n)}`);
@@ -146,6 +146,58 @@ function Overview({ optymo, ours, ml, baseline }: { optymo: Summary; ours: Summa
   );
 }
 
+const BIKE_SERIES = [
+  { key: "persistence", label: "Sans changement" },
+  { key: "model", label: "Profils" },
+  { key: "ml", label: "Profils + ML" },
+] as const;
+
+/** Vélos : erreur moyenne des prévisions de vélos disponibles, sur la plus récente des 3 fenêtres de validation. */
+function BikeSection({ ml }: { ml: Stats["bikeMl"] }) {
+  const w = ml.validation?.windows.at(-1);
+  const rows: BikeRowStats[] = w ? [w.overall, ...w.byHorizon] : [];
+  return (
+    <section className="card">
+      <h3>Vélos : vélos disponibles prévus</h3>
+      <p className="muted small">
+        Écart moyen, en vélos, entre la prévision et le nombre réellement disponible à l'échéance.
+        « Sans changement » suppose que la station ne bouge pas ; « Profils » suit l'habitude de la station à cette heure ;
+        « Profils + ML » corrige les profils selon la tendance récente, la météo et le calendrier.{" "}
+        {ml.active
+          ? "La correction ML est utilisée en direct."
+          : "La correction ML n'est pas encore utilisée en direct : elle doit d'abord faire mieux que les profils sur 3 périodes de test et sur la dernière heure."}
+      </p>
+      {!w ? <p className="muted">Pas encore de validation.</p> : (
+        <div className="scroll-x">
+          <table className="compare">
+            <thead>
+              <tr><th>Échéance</th>{BIKE_SERIES.map((x) => <th key={x.key}>{x.label}</th>)}<th>Prévisions</th></tr>
+            </thead>
+            <tbody>
+              {rows.map((r) => {
+                const vals = BIKE_SERIES.map((x) => r[x.key]?.mae ?? Infinity);
+                const best = Math.min(...vals);
+                return (
+                  <tr key={r.key}>
+                    <td>{r.key === "all" ? "Toutes" : `+${r.key} min`}</td>
+                    {BIKE_SERIES.map((x, i) => (
+                      <td key={x.key} className={vals[i] === best && vals.filter((v) => v === best).length === 1 ? "best" : ""}>
+                        {r[x.key] ? `${fmt(r[x.key]!.mae)} vélo` : "–"}
+                      </td>
+                    ))}
+                    <td>{r.model ? fmt(r.model.n) : "–"}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {w && <p className="muted small">Période de test : du {dateTime(w.split)} au {dateTime(w.to)}.</p>}
+    </section>
+  );
+}
+
 export default function DataView() {
   const [days, setDays] = useState(7);
   const { data: stats } = usePoll<Stats>(`/api/stats?days=${days}`, 60_000);
@@ -225,6 +277,8 @@ export default function DataView() {
           <CompareSection title="Par ligne" keyLabel="Ligne" label={(k) => k} rows={merge(acc?.byLigne, bt.byLigne)} />
         </>
       )}
+
+      {stats?.bikeMl && <BikeSection ml={stats.bikeMl} />}
 
       <details className="card">
         <summary><h3>Données collectées</h3></summary>

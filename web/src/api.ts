@@ -39,8 +39,16 @@ export type Stats = {
     live: { n: number; model: number; ml: number };
     validation: { at: string; beats: boolean } | null;
   };
+  bikeMl: {
+    active: boolean; trees: number; samples: number; trainedAt: string | null;
+    live: { n: number; model: number; ml: number };
+    validation: { at: string; beats: boolean; windows: BikeWindow[] } | null;
+  };
   disruptions: { kind: string; label: string; lignes: string[] }[];
 };
+export type BikeSummary = { n: number; median: number; p90: number; bias: number; mae: number } | null;
+export type BikeRowStats = { key: string; persistence: BikeSummary; model: BikeSummary; ml: BikeSummary };
+export type BikeWindow = { split: string; to: string; ml: { trees: number; samples: number }; overall: BikeRowStats; byHorizon: BikeRowStats[] };
 
 export async function getJson<T>(url: string): Promise<T> {
   const res = await fetch(url);
