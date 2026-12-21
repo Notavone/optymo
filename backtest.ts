@@ -21,7 +21,15 @@ export function summarize(errs: number[]) {
   if (!errs.length) return null;
   const abs = errs.map(Math.abs).sort((a, b) => a - b);
   const q = (p: number) => abs[Math.min(abs.length - 1, Math.floor(p * abs.length))];
-  return { n: errs.length, median: q(0.5), p90: q(0.9), bias: errs.reduce((s, e) => s + e, 0) / errs.length };
+  const share = (ok: (e: number) => boolean) => 100 * errs.filter(ok).length / errs.length;
+  return {
+    n: errs.length,
+    median: q(0.5),
+    p90: q(0.9),
+    bias: errs.reduce((s, e) => s + e, 0) / errs.length,
+    within2: share((e) => Math.abs(e) <= 2), // % à 2 min près
+    early: share((e) => e < -1), // % de bus passés plus d'1 min avant l'heure prévue : ratés en s'y fiant
+  };
 }
 
 type Pos = { pupitre: string; ligne: string; course: string; t: number; lat: number; lng: number };

@@ -1,5 +1,6 @@
 import { assertAlmostEquals, assertEquals } from "@std/assert";
 import { alignInOrder, announcementForStill, announcementsOf, blendWithOptymo, matchSnapshot, stillDelay } from "./accuracy.ts";
+import { summarize } from "./backtest.ts";
 import { listDefects, reportDefect, voteDefect } from "./bikeDefects.ts";
 import { openDb } from "./db.ts";
 import { detectArrivals, type Shape } from "./collector.ts";
@@ -216,4 +217,10 @@ Deno.test("blendWithOptymo mêle 30 % de l'annonce de ce bus, seulement au-delà
   assertAlmostEquals(blendWithOptymo(m(14), m(10), 0), 0.7 * m(10) + 0.3 * m(14));
   assertEquals(blendWithOptymo(m(5), m(4), 0), m(4)); // moins de 5 min : notre position prime
   assertEquals(blendWithOptymo(null, m(10), 0), m(10)); // pas d'annonce pour ce bus
+});
+
+Deno.test("summarize : part à 2 min près et part de bus en avance", () => {
+  const s = summarize([-3, -1, 0, 2, 5])!;
+  assertAlmostEquals(s.within2, 60); // -1, 0, 2 : bornes incluses
+  assertAlmostEquals(s.early, 20); // -3 seulement : 1 min d'avance ne compte pas
 });

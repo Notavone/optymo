@@ -14,14 +14,17 @@ const SERIES: { key: SeriesKey; label: string; color: string }[] = [
   { key: "ml", label: "Optymouais ML", color: ML },
 ];
 
-type Metric = "median" | "p90" | "bias";
+type Metric = "median" | "p90" | "bias" | "within2" | "early";
 const METRICS: { key: Metric; label: string; help: string }[] = [
   { key: "median", label: "Erreur habituelle", help: "La moitié des prévisions se trompent de moins que ça (médiane de l'écart, en minutes)." },
   { key: "p90", label: "Erreur dans 9 cas sur 10", help: "90 % des prévisions se trompent de moins que ça : c'est le « pire cas courant »." },
   { key: "bias", label: "Biais", help: "Écart moyen avec son signe : positif, le bus passe plus tard que prévu ; négatif, plus tôt." },
+  { key: "within2", label: "Fiables à 2 min près", help: "Part des prévisions qui se trompent de 2 min au plus. Ici, plus c'est haut, mieux c'est." },
+  { key: "early", label: "Bus ratés", help: "Part des bus passés plus d'une minute avant l'heure prévue : en s'y fiant, on les rate." },
 ];
-// Plus petit = meilleur ; pour le biais, c'est l'écart à zéro qui compte. Arrondi comme affiché : pas de vainqueur à égalité visible.
-const score = (s: Summary, m: Metric) => (s ? Math.abs(Math.round(s[m] * 10)) : Infinity);
+const show = (v: number, m: Metric) => (m === "bias" ? `${signed(v)} min` : `${fmt(v)} ${m === "within2" || m === "early" ? "%" : "min"}`);
+// Plus petit = meilleur, sauf la part de prévisions fiables ; pour le biais, c'est l'écart à zéro qui compte. Arrondi comme affiché : pas de vainqueur à égalité visible.
+const score = (s: Summary, m: Metric) => (s ? (m === "within2" ? -1 : 1) * Math.abs(Math.round(s[m] * 10)) : Infinity);
 
 type Row = { key: string; optymo: Summary; ours: Summary; ml: Summary };
 /** La série gagnante d'une ligne pour une métrique : strictement meilleure que les autres. */
@@ -52,30 +55,24 @@ function rolling24h(rows: Row[]): Row[] {
 
 function Value({ s, m, best }: { s: Summary; m: Metric; best: boolean }) {
   if (!s) return <td className="muted">–</td>;
-  return <td className={best ? "best" : ""}>{m === "bias" ? signed(s[m]) : fmt(s[m])} min</td>;
+  return <td className={best ? "best" : ""}>{show(s[m], m)}</td>;
 }
 
-function CompareSection({ title, keyLabel, label, rows }: {
-  title: string; keyLabel: string; label: (k: string) => string; rows: Row[];
+function CompareSection({ title, keyLabel, label, rows, metric }: {
+  title: string; keyLabel: string; label: (k: string) => string; rows: Row[]; metric: Metric;
 }) {
-  const [metric, setMetric] = useState<Metric>("median");
   const chart = rows.map((r) => ({ key: label(r.key), ...Object.fromEntries(SERIES.map((x) => [x.label, r[x.key]?.[metric]])) }));
   return (
     <section className="card">
-      <div className="row">
-        <h3>{title}</h3>
-        <select value={metric} onChange={(e) => setMetric(e.target.value as Metric)} aria-label="Métrique du graphique">
-          {METRICS.map((m) => <option key={m.key} value={m.key}>{m.label}</option>)}
-        </select>
-      </div>
+      <h3>{title} : {METRICS.find((m) => m.key === metric)!.label.toLowerCase()}</h3>
       {rows.length === 0 ? <p className="muted">Pas encore de données.</p> : (
         <>
           <ResponsiveContainer width="100%" height={220}>
             <BarChart data={chart}>
               <CartesianGrid strokeDasharray="3 3" vertical={false} />
               <XAxis dataKey="key" />
-              <YAxis width={56} tickFormatter={(v) => `${fmt(v)} min`} />
-              <Tooltip formatter={(v) => `${fmt(Number(v))} min`} />
+              <YAxis width={56} tickFormatter={(v) => show(v, metric)} />
+              <Tooltip formatter={(v) => show(Number(v), metric)} />
               <Legend />
               {SERIES.map((x) => <Bar key={x.key} dataKey={x.label} fill={x.color} />)}
             </BarChart>
@@ -84,23 +81,22 @@ function CompareSection({ title, keyLabel, label, rows }: {
             <table className="compare">
               <thead>
                 <tr>
-                  <th rowSpan={2}>{keyLabel}</th>
-                  {METRICS.map((m) => <th key={m.key} colSpan={SERIES.length} title={m.help}>{m.label}</th>)}
-                  <th colSpan={SERIES.length}>Prévisions évaluées</th>
+                  <th>{keyLabel}</th>
+                  {SERIES.map((x) => <th key={x.key}>{x.label}</th>)}
+                  <th title={SERIES.map((x) => x.label).join(" / ")}>Prévisions évaluées</th>
                 </tr>
-                <tr>{[...METRICS, null].flatMap((_, i) => SERIES.map((x) => <th key={`${x.key}${i}`}>{x.label}</th>))}</tr>
               </thead>
               <tbody>
-                {rows.map((r) => (
-                  <tr key={r.key}>
-                    <td>{label(r.key)}</td>
-                    {METRICS.map((m) => {
-                      const w = winner(r, m.key);
-                      return SERIES.map((x) => <Value key={`${x.key}${m.key}`} s={r[x.key]} m={m.key} best={w === x.key} />);
-                    })}
-                    {SERIES.map((x) => <td key={`n${x.key}`}>{r[x.key] ? fmt(r[x.key]!.n) : "–"}</td>)}
-                  </tr>
-                ))}
+                {rows.map((r) => {
+                  const w = winner(r, metric);
+                  return (
+                    <tr key={r.key}>
+                      <td>{label(r.key)}</td>
+                      {SERIES.map((x) => <Value key={x.key} s={r[x.key]} m={metric} best={w === x.key} />)}
+                      <td>{SERIES.map((x) => (r[x.key] ? fmt(r[x.key]!.n) : "–")).join(" / ")}</td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -110,24 +106,25 @@ function CompareSection({ title, keyLabel, label, rows }: {
   );
 }
 
-function Overview({ optymo, ours, ml, baseline }: { optymo: Summary; ours: Summary; ml: Summary; baseline: Summary }) {
+function Overview({ optymo, ours, ml, baseline, metric, onMetric }: {
+  optymo: Summary; ours: Summary; ml: Summary; baseline: Summary; metric: Metric; onMetric: (m: Metric) => void;
+}) {
   const row: Row = { key: "all", optymo, ours, ml };
   return (
-    <div className="cards">
+    <div className="cards three">
       {METRICS.map((m) => {
         const w = winner(row, m.key);
-        const show = (s: Summary) => (s ? `${m.key === "bias" ? signed(s[m.key]) : fmt(s[m.key])} min` : "–");
         return (
-          <section key={m.key} className="card versus">
-            <h3>{m.label}</h3>
+          <section key={m.key} className={`card versus pickable${metric === m.key ? " selected" : ""}`}>
+            <h3><button type="button" className="link" aria-pressed={metric === m.key} onClick={() => onMetric(m.key)}>{m.label}</button></h3>
             <div className="versus-values">
               {SERIES.map((x) => (
-                <div key={x.key} className={w === x.key ? "best" : ""}><b>{show(row[x.key])}</b><span>{x.label}</span></div>
+                <div key={x.key} className={w === x.key ? "best" : ""}><b>{row[x.key] ? show(row[x.key]![m.key], m.key) : "–"}</b><span>{x.label}</span></div>
               ))}
             </div>
             <p className="muted small">{m.help}</p>
             {m.key !== "bias" && baseline && (
-              <p className="muted small">Référence naïve (distance ÷ 18 km/h) : {fmt(baseline[m.key])} min.</p>
+              <p className="muted small">Référence naïve (distance ÷ 18 km/h) : {show(baseline[m.key], m.key)}.</p>
             )}
           </section>
         );
@@ -200,6 +197,7 @@ function BikeSection({ ml }: { ml: Stats["bikeMl"] }) {
 
 export default function DataView() {
   const [days, setDays] = useState(7);
+  const [metric, setMetric] = useState<Metric>("median");
   const { data: stats } = usePoll<Stats>(`/api/stats?days=${days}`, 60_000);
   const { data: bt } = usePoll<Backtest>(`/api/model/backtest?days=${days}`, 10 * 60_000);
   // Optymo noté sur la même fenêtre que Optymouais (après la date de coupure du backtest).
@@ -262,19 +260,20 @@ export default function DataView() {
       {error && <p className="error">{error}</p>}
       {!bt ? <p className="muted">Pas encore assez de passages détectés.</p> : (
         <>
-          <Overview optymo={acc?.overall ?? null} ours={bt.overall.model} ml={bt.overall.ml} baseline={bt.overall.baseline} />
+          <p className="muted small">Choisissez un indicateur : les graphiques et les tableaux des bus n'affichent que lui.</p>
+          <Overview metric={metric} onMetric={setMetric} optymo={acc?.overall ?? null} ours={bt.overall.model} ml={bt.overall.ml} baseline={bt.overall.baseline} />
           <CompareSection
-            title="Selon l'attente réelle" keyLabel="Attente"
+            metric={metric} title="Selon l'attente réelle" keyLabel="Attente"
             label={(k) => `${k.replace("-", " à ")} min`} rows={merge(acc?.byBucket, bt.byBucket)}
           />
           <p className="muted small">
             Plus le bus est loin, plus il est difficile de prévoir son arrivée : comparez les modèles à attente égale.
           </p>
           <CompareSection
-            title="Selon l'heure de la journée (dernières 24 h)" keyLabel="Heure"
+            metric={metric} title="Selon l'heure de la journée (dernières 24 h)" keyLabel="Heure"
             label={(k) => `${Number(k)} h`} rows={rolling24h(merge(acc24?.byHour, bt24?.byHour))}
           />
-          <CompareSection title="Par ligne" keyLabel="Ligne" label={(k) => k} rows={merge(acc?.byLigne, bt.byLigne)} />
+          <CompareSection metric={metric} title="Par ligne" keyLabel="Ligne" label={(k) => k} rows={merge(acc?.byLigne, bt.byLigne)} />
         </>
       )}
 

@@ -72,6 +72,7 @@ th { color: #6b7280; font-weight: 600; }
 .passages .eta { text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; }
 
 .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: .75rem; margin-bottom: .75rem; }
+.cards.three { grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }
 .cards.two { grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); }
 .card { background: #fff; border-radius: 8px; padding: 1rem; box-shadow: 0 1px 2px #0000000f; margin-bottom: .75rem; }
 .kpi { display: flex; flex-direction: column; gap: .2rem; }
@@ -84,8 +85,14 @@ th { color: #6b7280; font-weight: 600; }
 .intro p { margin: 0 0 .5rem; }
 .intro ul { margin: 0 0 .5rem; padding-left: 1.1rem; }
 .versus h3 { margin: 0 0 .5rem; font-size: 1rem; }
-.versus-values { display: grid; grid-template-columns: 1fr 1fr; gap: .5rem; }
-.versus-values div { display: flex; flex-direction: column; }
+.pickable { position: relative; }
+.pickable:hover { box-shadow: 0 0 0 1px #2f6bc4; }
+.pickable.selected { box-shadow: 0 0 0 2px #2f6bc4; }
+.pickable button.link { font-weight: 700; text-align: left; }
+/* Le bouton du titre couvre toute la carte. */
+.pickable button.link::after { content: ""; position: absolute; inset: 0; }
+.versus-values { display: grid; gap: .25rem; }
+.versus-values div { display: flex; flex-direction: row-reverse; justify-content: space-between; align-items: baseline; gap: .5rem; }
 .versus-values b { font-size: 1.4rem; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .versus-values span { color: #6b7280; font-size: .85rem; }
 .versus-values .best span { color: #1a7f37; }
