@@ -8,6 +8,10 @@ const BUS_ON_SHAPE_M = 50;
 
 export const bucketOf = (min: number) => (min <= 2 ? "0-2" : min <= 5 ? "3-5" : min <= 10 ? "6-10" : "11-30");
 
+/** Heure de Paris ("07") d'un instant en ms : même découpage horaire pour Optymo et Optymouais. */
+export const parisHour = (t: number) =>
+  new Date(t).toLocaleString("fr-FR", { timeZone: "Europe/Paris", hour: "2-digit", hourCycle: "h23" }).slice(0, 2);
+
 export function summarize(errs: number[]) {
   if (!errs.length) return null;
   const abs = errs.map(Math.abs).sort((a, b) => a - b);
@@ -36,11 +40,15 @@ export function backtest(db: Db, shapes: Map<string, Shape>, from: string, split
   }
 
   const along = new Map<string, number | null>(); // cache projection "pupitre|t|shape"
-  const errors: Record<string, Map<string, number[]>> = { model: new Map(), baseline: new Map() };
+  // Erreurs par modèle, par découpage ("all", délai, heure, ligne) puis par clé.
+  const dims = ["all", "bucket", "hour", "ligne"] as const;
+  const errors = Object.fromEntries(Object.keys(models).map((n) => [n, Object.fromEntries(dims.map((d) => [d, new Map<string, number[]>()]))]));
+  const add = (m: Map<string, number[]>, k: string, v: number) => (m.get(k) ?? m.set(k, []).get(k)!).push(v);
   for (const a of test) {
     const shape = shapes.get(a.shape_id);
     const list = positions.get(a.pupitre);
-    if (!shape || !list) continue;
+    // Suburbain exclu : Optymo n'y publie aucune annonce, la comparaison n'y aurait pas de sens.
+    if (!shape || !list || shape.shape_id.startsWith("SN")) continue;
     const target = shape.stops.findIndex((s) => s.code === a.stop_code);
     if (target < 0) continue;
     // Positions antérieures au passage, en remontant tant que la course ne change pas.
@@ -55,20 +63,22 @@ export function backtest(db: Db, shapes: Map<string, Shape>, from: string, split
       const al = along.get(ck);
       if (al === null || al === undefined) continue;
       // Horizon réel (et non prévu) : les deux modèles sont notés sur les mêmes cas.
-      const b = bucketOf(Math.round((a.t - p.t) / 60_000));
+      const keys = { all: "all", bucket: bucketOf(Math.round((a.t - p.t) / 60_000)), hour: parisHour(p.t), ligne: shape.ligne };
       for (const name of Object.keys(models)) {
         const res = predict(models[name], shape, al, p.t, target);
         if (!res) continue;
-        const m = errors[name];
-        (m.get(b) ?? m.set(b, []).get(b)!).push((a.t - res.eta) / 60_000);
+        for (const d of dims) add(errors[name][d], keys[d], (a.t - res.eta) / 60_000);
       }
     }
   }
 
-  const buckets = ["0-2", "3-5", "6-10", "11-30"].map((key) => ({
-    key,
-    model: summarize(errors.model.get(key) ?? []),
-    baseline: summarize(errors.baseline.get(key) ?? []),
-  }));
-  return { from, split, to, trainSegments: models.model.trainedOn, testArrivals: test.length, buckets };
+  const rows = (d: (typeof dims)[number]) =>
+    [...new Set([...errors.model[d].keys(), ...errors.baseline[d].keys()])]
+      .sort((x, y) => x.localeCompare(y, "fr", { numeric: true }))
+      .map((key) => ({ key, model: summarize(errors.model[d].get(key) ?? []), baseline: summarize(errors.baseline[d].get(key) ?? []) }));
+  return {
+    from, split, to, trainSegments: models.model.trainedOn, testArrivals: test.length,
+    overall: rows("all")[0] ?? { key: "all", model: null, baseline: null },
+    byBucket: rows("bucket"), byHour: rows("hour"), byLigne: rows("ligne"),
+  };
 }

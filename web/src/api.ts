@@ -22,12 +22,13 @@ export type BikeDefect = {
 export type Passage = { rank: number; ligne: string; destination: string; raw: string; eta_at: string | null };
 export type Prediction = { pupitre: string; ligne: string; course: string; eta_at: string; minutes: number; learned: number; from_optymo: boolean };
 export type Summary = { n: number; median: number; p90: number; bias: number } | null;
+export type BacktestRow = { key: string; model: Summary; baseline: Summary };
 export type Backtest = {
   from: string; split: string; to: string; trainSegments: number; testArrivals: number;
-  buckets: { key: string; model: Summary; baseline: Summary }[];
+  overall: BacktestRow; byBucket: BacktestRow[]; byHour: BacktestRow[]; byLigne: BacktestRow[];
 } | null;
 export type Group = { key: string; n: number; median: number; p90: number; bias: number };
-export type Accuracy = { predictions: number; matched: number; byBucket: Group[]; byHour: Group[]; byLigne: Group[] };
+export type Accuracy = { predictions: number; matched: number; overall: Summary; byBucket: Group[]; byHour: Group[]; byLigne: Group[] };
 export type Stats = {
   totals: { positions: number; passages: number; arrivals: number };
   first: string | null; last: string | null;

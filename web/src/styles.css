@@ -79,7 +79,19 @@ th { color: #6b7280; font-weight: 600; }
 .kpi span { color: #6b7280; font-size: .85rem; }
 .gaps { margin: 0; padding-left: 1.1rem; font-size: .9rem; }
 .ours-title { margin-top: 1.5rem; }
-.compare td.best { font-weight: 700; color: #1a7f37; }
+.compare td.best, .best { font-weight: 700; color: #1a7f37; }
+.compare th { text-align: center; }
+.scroll-x { overflow-x: auto; }
+.intro p { margin: 0 0 .5rem; }
+.intro ul { margin: 0 0 .5rem; padding-left: 1.1rem; }
+.versus h3 { margin: 0 0 .5rem; font-size: 1rem; }
+.versus-values { display: grid; grid-template-columns: 1fr 1fr; gap: .5rem; }
+.versus-values div { display: flex; flex-direction: column; }
+.versus-values b { font-size: 1.4rem; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.versus-values span { color: #6b7280; font-size: .85rem; }
+.versus-values .best span { color: #1a7f37; }
+details > summary { cursor: pointer; }
+details > summary h3 { display: inline; }
 
 .inline { display: flex; gap: .5rem; align-items: center; flex-wrap: wrap; }
 button.primary { background: #2f6bc4; color: #fff; border: 0; }

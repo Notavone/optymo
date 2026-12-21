@@ -1,6 +1,6 @@
 import express from "express";
 import { announcementForStill, matchSnapshot } from "./accuracy.ts";
-import { backtest, bucketOf } from "./backtest.ts";
+import { backtest, bucketOf, parisHour, summarize as summary } from "./backtest.ts";
 import { listDefects, reportDefect, voteDefect } from "./bikeDefects.ts";
 import { forecastBikes, loadBikeObs, profileAt, trainBikeModel } from "./bikePredictor.ts";
 import { type Shape, startCollector } from "./collector.ts";
@@ -262,25 +262,29 @@ app.get("/api/stats", (req, res) => {
 });
 
 // Erreur des estimations Optymo : arrivée réelle (détectée par GPS) - heure annoncée.
+// `from`/`to` (ISO) restreignent aux annonces faites dans la fenêtre de test du backtest, pour comparer à Optymouais.
+const ISO_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 app.get("/api/accuracy", (req, res) => {
   const days = Number(req.query.days ?? 7);
-  const since = minutesAgo(days * 1440);
+  const [qFrom, qTo] = [req.query.from, req.query.to].map((v) => typeof v === "string" && ISO_RE.test(v) ? v : null);
+  const since = qFrom ?? minutesAgo(days * 1440);
+  const until = qTo && qTo < minutesAgo(30) ? qTo : minutesAgo(30);
   // Seules les annonces relatives ("approche", "N min") à 30 min max, et dont l'issue est connue
   // (heure annoncée + 30 min dépassée), sont évaluées.
   // shortcut: charge toutes les annonces de la période en mémoire ; à passer en agrégats SQL si ça devient lent.
   const rows = db.prepare(`
     SELECT stop_code, ligne, lower(destination) AS dest, fetched_at, eta_at
     FROM passages
-    WHERE fetched_at > ? AND eta_at IS NOT NULL AND eta_at < ?
+    WHERE fetched_at > ? AND fetched_at < ? AND eta_at IS NOT NULL AND eta_at < ?
       AND (raw LIKE '%approche%' OR raw LIKE '% min%')
       AND eta_at <= strftime('%Y-%m-%dT%H:%M:%fZ', fetched_at, '+30 minutes')
     ORDER BY stop_code, fetched_at, ligne, dest, rank`)
-    .all(since, minutesAgo(30)) as { stop_code: string; ligne: string; dest: string; fetched_at: string; eta_at: string }[];
+    .all(since, until, minutesAgo(30)) as { stop_code: string; ligne: string; dest: string; fetched_at: string; eta_at: string }[];
 
   const arrivals = new Map<string, string[]>(); // "arrêt|ligne|destination" -> heures triées
   for (const a of db.prepare(
     `SELECT stop_code, ligne, lower(course) AS dest, arrived_at FROM arrivals WHERE arrived_at > ? ORDER BY arrived_at`,
-  ).iterate(minutesAgo(days * 1440 + 1)) as Iterable<{ stop_code: string; ligne: string; dest: string; arrived_at: string }>) {
+  ).iterate(new Date(Date.parse(since) - 60_000).toISOString()) as Iterable<{ stop_code: string; ligne: string; dest: string; arrived_at: string }>) {
     const key = `${a.stop_code}|${a.ligne}|${a.dest}`;
     (arrivals.get(key) ?? arrivals.set(key, []).get(key)!).push(a.arrived_at);
   }
@@ -294,7 +298,7 @@ app.get("/api/accuracy", (req, res) => {
     return lo;
   };
 
-  const groups = { bucket: new Map<string, number[]>(), hour: new Map<string, number[]>(), ligne: new Map<string, number[]>() };
+  const groups = { all: new Map<string, number[]>(), bucket: new Map<string, number[]>(), hour: new Map<string, number[]>(), ligne: new Map<string, number[]>() };
   const add = (m: Map<string, number[]>, k: string, v: number) => (m.get(k) ?? m.set(k, []).get(k)!).push(v);
   // Regroupe les lignes consécutives d'une même page (arrêt, relevé, ligne, destination) et les associe.
   const scored: { r: (typeof rows)[number]; actual: number }[] = [];
@@ -317,20 +321,18 @@ app.get("/api/accuracy", (req, res) => {
     const errMin = (actual - Date.parse(r.eta_at)) / 60_000;
     // Délai réel, comme le backtest : Optymo et notre modèle sont classés de la même façon.
     const bucket = bucketOf(Math.round((actual - Date.parse(r.fetched_at)) / 60_000));
-    const hour = new Date(r.fetched_at).toLocaleString("fr-FR", { timeZone: "Europe/Paris", hour: "2-digit" });
+    const hour = parisHour(Date.parse(r.fetched_at));
+    add(groups.all, "all", errMin);
     add(groups.bucket, bucket, errMin);
     add(groups.hour, hour, errMin);
     add(groups.ligne, r.ligne, errMin);
   }
   const summarize = (m: Map<string, number[]>) =>
-    [...m.entries()].sort(([a], [b]) => a.localeCompare(b, "fr", { numeric: true })).map(([key, errs]) => {
-      const abs = errs.map(Math.abs).sort((a, b) => a - b);
-      const q = (p: number) => abs[Math.min(abs.length - 1, Math.floor(p * abs.length))];
-      return { key, n: errs.length, median: q(0.5), p90: q(0.9), bias: errs.reduce((s, e) => s + e, 0) / errs.length };
-    });
+    [...m.entries()].sort(([a], [b]) => a.localeCompare(b, "fr", { numeric: true })).map(([key, errs]) => ({ key, ...summary(errs)! }));
   res.json({
     predictions: rows.length,
     matched,
+    overall: summary(groups.all.get("all") ?? []),
     byBucket: summarize(groups.bucket),
     byHour: summarize(groups.hour),
     byLigne: summarize(groups.ligne),

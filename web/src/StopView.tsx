@@ -55,7 +55,7 @@ export default function StopView({ code, onSelect, colors }: Props) {
           )}
           {data && <p className="muted small">Annonces Optymo, mises à jour à {time(data.fetched_at)} · actualisé toutes les 30 s</p>}
 
-          <h3 className="ours-title">Notre estimation (GPS des bus en route)</h3>
+          <h3 className="ours-title">Optymouais (notre estimation, GPS des bus en route)</h3>
           {ours && ours.predictions.length === 0 && <p className="muted">Aucun bus en approche détecté.</p>}
           {ours && ours.predictions.length > 0 && (
             <table className="passages">
