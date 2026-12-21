@@ -112,16 +112,14 @@ Deno.test("predict ramène une médiane peu fiable vers distance / vitesse", () 
   assertEquals(predict(m, line, 0, T0, 1)?.eta, T0 + 300_000);
 });
 
-Deno.test("predict suit l'horaire : départ du terminus à l'heure, au plus 1 min d'avance au-delà de 5 min", () => {
+Deno.test("predict suit l'horaire : départ du terminus à l'heure, pas de retenue aux autres arrêts", () => {
   const m = trainModel([...trip("1", T0, 60_000, 120_000), ...trip("2", T0, 60_000, 120_000), ...trip("3", T0, 60_000, 120_000)], new Map([["L", line]]));
   const at = (min: number, first = false) => ({ arr: T0 + min * 60_000, dep: T0 + min * 60_000, first });
   // Bus au terminus a, départ prévu dans 4 min : il l'attend.
   assertEquals(predict(m, line, 0, T0, 2, { times: new Map([["a", at(4, true)]]) })?.eta, T0 + 4 * 60_000 + 180_000);
-  // c prévu à 10 min : notre 3 min est trop tôt, mais c est atteint en moins de 5 min, la position prime.
-  assertEquals(predict(m, line, 0, T0, 2, { times: new Map([["c", at(10)]]) })?.eta, T0 + 180_000);
-  // Départ du terminus à 4 min, c prévu à 12 min : atteint à 7 min (> 5 min), donc retenu jusqu'à 11 min.
+  // Départ du terminus à 4 min, c prévu à 12 min : on garde nos temps de parcours (arrivée à 7 min).
   const trip2 = { times: new Map([["a", at(4, true)], ["c", at(12)]]) };
-  assertEquals(predict(m, line, 0, T0, 2, trip2)?.eta, T0 + 11 * 60_000);
+  assertEquals(predict(m, line, 0, T0, 2, trip2)?.eta, T0 + 7 * 60_000);
 });
 
 // Réponse réelle de siv.optymo.fr/getinfo.php?id=st_d18jdcmrumbh8rh03r6g

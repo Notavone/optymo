@@ -11,10 +11,6 @@ const MAX_SPEED = 70 / 3.6; // m/s
 const MAX_SEGMENT_MS = 20 * 60_000; // au-delà : bus en pause, terminus, trou de données
 const MIN_SLOT_N = 3; // observations minimales pour faire confiance à la médiane d'un créneau
 const PRIOR_WEIGHT = 2; // poids (en observations) de l'estimation distance / vitesse
-// Horaire : un bus ne passe pas plus de 1 min en avance aux arrêts atteints dans plus de 5 min. En deçà, la position GPS
-// en dit plus que l'horaire ; plus tôt, le backtest se dégradait sur les délais courts (bus en avance non retenus).
-const HOLD_AHEAD_MS = 5 * 60_000;
-const HOLD_EARLY_MS = 60_000;
 
 export type Model = {
   seg: Map<string, { median: number; n: number }>; // "shape|de|à" -> médiane ms
@@ -89,8 +85,8 @@ export const nextStopIndex = (shape: Shape, along: number) => shape.stops.findIn
 /**
  * Heure d'arrivée prévue (ms) à l'arrêt d'indice `target` de `shape`, pour un bus à `along` m le long du tracé à `t`.
  * null si l'arrêt est déjà dépassé. `learned` = part des segments estimés à partir de l'historique.
- * `trip` (course théorique, `findTrip`) : le bus ne quitte pas le terminus avant l'heure, et ne passe pas plus de 1 min
- * en avance aux arrêts atteints dans plus de 5 min.
+ * `trip` (course théorique, `findTrip`) : le bus ne quitte pas le terminus avant l'heure. Retenir aussi les bus en avance
+ * aux arrêts suivants aidait certaines heures mais en dégradait d'autres (backtest sur 3 fenêtres) : écarté.
  */
 export function predict(model: Model, shape: Shape, along: number, t: number, target: number, trip?: Trip | null) {
   const stops = shape.stops;
@@ -115,9 +111,7 @@ export function predict(model: Model, shape: Shape, along: number, t: number, ta
   if (i === target) return { eta: t, learned: 1 }; // à l'arrêt
   const hold = (j: number, eta: number) => {
     const s = trip?.times.get(stops[j].code);
-    if (!s) return eta;
-    if (s.first) return Math.max(eta, s.dep);
-    return eta - t >= HOLD_AHEAD_MS ? Math.max(eta, s.dep - HOLD_EARLY_MS) : eta;
+    return s?.first ? Math.max(eta, s.dep) : eta;
   };
   let eta = i >= 0 && along - stops[i].along < 30 ? hold(i, t) : t; // encore au terminus : attend son départ
   if (i < 0) eta += (stops[0].along - along) / speed * 1000;
