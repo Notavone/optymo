@@ -15,13 +15,14 @@ header {
   padding: .6rem 1rem; background: #1d2330; color: #fff;
 }
 header h1 { font-size: 1.1rem; }
-nav { display: flex; gap: .25rem; }
+nav { display: flex; gap: .25rem; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+nav button { flex-shrink: 0; }
 nav button {
   border: 0; background: transparent; color: #c8cdd8; padding: .45rem .9rem;
   border-radius: 6px; font: inherit; cursor: pointer;
 }
 nav button:hover { color: #fff; }
-nav button.active { background: #3b7dd8; color: #fff; }
+nav button.active { background: #2f6bc4; color: #fff; }
 main { flex: 1; min-height: 0; overflow: auto; }
 
 .map-wrap, .map { height: 100%; position: relative; }
@@ -81,15 +82,48 @@ th { color: #6b7280; font-weight: 600; }
 .compare td.best { font-weight: 700; color: #1a7f37; }
 
 .inline { display: flex; gap: .5rem; align-items: center; flex-wrap: wrap; }
-button.primary { background: #3b7dd8; color: #fff; border: 0; }
+button.primary { background: #2f6bc4; color: #fff; border: 0; }
 button.primary:disabled { opacity: .5; }
-button.link { border: 0; background: none; color: #3b7dd8; padding: .3rem 0; cursor: pointer; font: inherit; }
+button.link { border: 0; background: none; color: #2f6bc4; padding: .3rem 0; cursor: pointer; font: inherit; }
 .panel button:not(.link) { font: inherit; padding: .5rem .8rem; border: 1px solid #cfd4dc; border-radius: 6px; cursor: pointer; }
-.panel button.primary { border-color: #3b7dd8; }
+.panel button.primary { border-color: #2f6bc4; }
 .panel button:not(.link):not(.primary) { background: #fff; color: inherit; }
 .defects { list-style: none; margin: 0 0 1rem; padding: 0; }
-.defects li { display: flex; justify-content: space-between; align-items: center; gap: .75rem; flex-wrap: wrap; }
-.defects li.fixed { opacity: .55; }
-.choices { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: .5rem; margin-bottom: .75rem; }
-.choices button { text-align: left; }
-.card textarea { width: 100%; font: inherit; padding: .55rem .7rem; border: 1px solid #cfd4dc; border-radius: 6px; }
+
+/* Signalement de défauts vélo */
+.panel.bike-panel { max-width: 640px; }
+.panel button:not(.link), .panel button.link { min-height: 44px; }
+.panel button:focus-visible, .panel input:focus-visible, .panel textarea:focus-visible { outline: 2px solid #2f6bc4; outline-offset: 2px; }
+.panel h3[tabindex]:focus { outline: none; }
+.hint { min-height: 1.2em; }
+.bike-head { display: flex; align-items: baseline; gap: 1rem; flex-wrap: wrap; }
+.notice { margin: 0 0 .75rem; color: #166534; font-weight: 600; }
+.notice:empty { margin: 0; }
+.defects { list-style: none; margin: 0 0 1rem; padding: 0; }
+.defects li { display: flex; flex-direction: column; gap: .35rem; transition: box-shadow .3s; }
+.defects li.flash { box-shadow: 0 0 0 2px #2f6bc4; }
+.defect-head { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; }
+.status { font-size: .75rem; font-weight: 600; padding: .15rem .55rem; border-radius: 999px; white-space: nowrap; }
+.status.open { background: #fef3c7; color: #92400e; }
+.status.fixed { background: #dcfce7; color: #166534; }
+.vote { display: grid; grid-template-columns: 1fr 1fr; gap: .5rem; margin-top: .25rem; }
+.vote span { grid-column: 1 / -1; color: #4b5563; }
+.voted { margin: .25rem 0 0; color: #166534; }
+.card.add { box-shadow: 0 1px 2px #0000000f, 0 0 0 1px #cfd4dc; }
+.choices { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: .5rem; }
+.panel .choices button { text-align: left; min-height: 52px; }
+.panel .choices button:not(:disabled):hover { background: #eef3fb; border-color: #2f6bc4; }
+.panel .choices button:disabled { color: #6b7280; background: #f4f5f7; cursor: default; }
+.panel .choices button.other { border-style: dashed; color: #2f6bc4; }
+.tag { display: block; margin-top: .15rem; font-size: .75rem; color: #92400e; }
+.recap { background: #f4f5f7; border-radius: 6px; padding: .75rem; }
+.recap p { margin: .35rem 0 0; color: #4b5563; }
+.field { display: flex; flex-direction: column; gap: .35rem; margin-top: .75rem; font-size: .9rem; }
+.field textarea { width: 100%; font: inherit; padding: .55rem .7rem; border: 1px solid #cfd4dc; border-radius: 6px; }
+.actions { display: flex; justify-content: space-between; align-items: center; gap: .5rem; margin-top: .75rem; }
+.actions .primary { margin-left: auto; }
+@media (max-width: 480px) {
+  header { gap: .5rem; padding: .6rem .75rem; }
+  nav { gap: 0; }
+  nav button { padding: .45rem .55rem; }
+}
