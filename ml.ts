@@ -43,13 +43,21 @@ const DEFAULTS: GbmParams = {
 };
 const BINS = 32;
 
-/** Bornes de quantiles (au plus BINS - 1) des valeurs connues d'une colonne. */
+/**
+ * Seuils (au plus BINS - 1) aux quantiles des valeurs connues d'une colonne, à mi-chemin entre deux valeurs distinctes :
+ * posé sur la valeur, un seuil appris à l'horizon 0 envoyait déjà 0,1 min du côté de 5 min.
+ */
 function edgesOf(col: Float64Array) {
   const known = col.filter((v) => !Number.isNaN(v)).sort();
   const edges: number[] = [];
+  let last: number | undefined;
   for (let b = 1; b < BINS; b++) {
-    const v = known[Math.floor((b / BINS) * known.length)];
-    if (v !== undefined && v !== edges.at(-1)) edges.push(v);
+    let k = Math.floor((b / BINS) * known.length);
+    const v = known[k];
+    if (v === last) continue;
+    last = v;
+    while (known[k] === v) k++;
+    if (k < known.length) edges.push((v + known[k]) / 2);
   }
   return edges;
 }
@@ -70,10 +78,17 @@ const huberLoss = (r: number, d: number) => (Math.abs(r) <= d ? r * r / 2 : d * 
 
 /**
  * Apprend y ≈ somme des arbres. `w` : poids des échantillons (récence). `order` : instant de chaque échantillon ; les plus
- * récents servent de validation pour choisir le nombre d'arbres (arrêt précoce), puis le modèle garde ce nombre d'arbres.
+ * récents servent de validation pour choisir le nombre d'arbres (arrêt précoce), puis le modèle est réappris avec ce nombre
+ * d'arbres sur tous les échantillons : sinon les plus récents, les plus utiles, ne serviraient jamais à l'apprentissage.
  * Sans amélioration dès le premier arbre, le modèle reste vide (correction nulle).
  */
-export function trainGbm(X: number[][], y: number[], w: number[], order: number[], params: Partial<GbmParams> = {}) {
+export function trainGbm(
+  X: number[][],
+  y: number[],
+  w: number[],
+  order: number[],
+  params: Partial<GbmParams> = {},
+): { model: Gbm; validLoss: number | null; baseLoss: number | null } {
   const p = { ...DEFAULTS, ...params };
   const n = y.length, nf = X[0]?.length ?? 0;
   const model: Gbm = { lr: p.lr, trees: [] };
@@ -99,7 +114,7 @@ export function trainGbm(X: number[][], y: number[], w: number[], order: number[
   let best = baseLoss, bestTrees = 0, rng = 12345;
   const rand = () => ((rng = (rng * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff);
 
-  for (let it = 0; it < p.trees && it - bestTrees < p.patience; it++) {
+  for (let it = 0; it < p.trees && (!nValid || it - bestTrees < p.patience); it++) {
     for (const i of train) g[i] = huberGrad(y[i] - F[i], p.delta);
     const rows = train.filter(() => rand() < p.subsample);
     const tree: Tree = { f: [], thr: [], nanLeft: [], left: [], right: [], value: [] };
@@ -141,8 +156,9 @@ export function trainGbm(X: number[][], y: number[], w: number[], order: number[
     const one = { lr: p.lr, trees: [tree] };
     for (let i = 0; i < n; i++) F[i] += predictGbm(one, X[i]);
     const loss = validLossOf();
-    if (loss < best - 1e-6) [best, bestTrees] = [loss, model.trees.length];
+    if (!nValid || loss < best - 1e-6) [best, bestTrees] = [loss, model.trees.length];
   }
   model.trees.length = bestTrees;
-  return { model, validLoss: best, baseLoss };
+  if (!nValid || !bestTrees) return { model, validLoss: best, baseLoss };
+  return { model: trainGbm(X, y, w, order, { ...p, trees: bestTrees, validShare: 0 }).model, validLoss: best, baseLoss };
 }

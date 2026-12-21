@@ -1,0 +1,91 @@
+/// <reference lib="deno.worker" />
+// Compare le modèle bus avant / après un changement, sur les mêmes données et les 3 fenêtres de test de validateMl.
+// Avant = référence git (HEAD par défaut), après = fichiers de travail. Les deux lisent une copie figée de la base :
+// le collecteur écrit en continu, et deux backtests à la suite n'auraient pas les mêmes cas.
+// deno run --allow-read --allow-write --allow-run=git .claude/skills/backtest/compare.ts [réf git] [jours]
+import { join, resolve } from "node:path";
+import { backup, DatabaseSync } from "node:sqlite";
+import { pathToFileURL } from "node:url";
+
+const root = resolve(import.meta.dirname!, "../../..");
+const WINDOWS = [[0.4, 0.55], [0.55, 0.7], [0.7, 1]]; // ML_WINDOWS de worker.ts, non importable : il ouvre la vraie base
+
+type Score = { n: number; median: number; p90: number; bias: number; within2: number; early: number } | null;
+type Row = { key: string; model: Score; ml: Score };
+type Result = { overall: Row; byBucket: Row[] };
+type Job = { dir: string; db: string; from: string; split: string; to: string };
+
+const load = (dir: string, file: string) => import(pathToFileURL(join(dir, file)).href);
+
+async function runJob({ dir, db, from, split, to }: Job): Promise<Result> {
+  const [{ backtest }, { shapesFromDb }, { parseGtfs }] = await Promise.all(
+    ["backtest.ts", "collector.ts", "timetable.ts"].map((f) => load(dir, f)),
+  );
+  const conn = new DatabaseSync(db, { readOnly: true });
+  try {
+    const shapes = shapesFromDb(conn);
+    const stops = conn.prepare("SELECT code, lat, lng FROM stops").all();
+    const timetable = await parseGtfs(Deno.readFileSync(join(root, "data/gtfs.zip")), shapes, stops);
+    const { overall, byBucket } = backtest(conn, shapes, from, split, to, timetable);
+    return { overall, byBucket };
+  } finally {
+    conn.close();
+  }
+}
+
+// Un worker par (version, fenêtre) : le backtest est synchrone, et les 6 sont indépendants.
+const inWorker = (job: Job) =>
+  new Promise<Result>((ok, ko) => {
+    const w = new Worker(import.meta.url, { type: "module" });
+    w.onmessage = ({ data }) => (w.terminate(), ok(data));
+    w.onerror = (e) => (e.preventDefault(), w.terminate(), ko(new Error(`${job.dir} : ${e.message}`)));
+    w.postMessage(job);
+  });
+
+async function git(...args: string[]) {
+  const { success, stdout, stderr } = await new Deno.Command("git", { args: ["-C", root, ...args] }).output();
+  if (!success) throw new Error(new TextDecoder().decode(stderr));
+  return new TextDecoder().decode(stdout);
+}
+
+async function main(ref = "HEAD", days = "7") {
+  const tmp = Deno.makeTempDirSync({ prefix: "optymo-backtest-" });
+  try {
+    const files = (await git("ls-tree", "--name-only", ref)).split("\n").filter((f) => f.endsWith(".ts"));
+    await Promise.all(files.map(async (f) => Deno.writeTextFileSync(join(tmp, f), await git("show", `${ref}:${f}`))));
+    const db = join(tmp, "copie.db");
+    const live = new DatabaseSync(join(root, "data/optymo.db"), { readOnly: true });
+    await backup(live, db);
+    live.close();
+    const copy: DatabaseSync = (await load(root, "db.ts")).openDb(db); // applique le schéma de la version « après »
+    const { a, b } = copy.prepare("SELECT MIN(arrived_at) AS a, MAX(arrived_at) AS b FROM arrivals WHERE arrived_at > ?")
+      .get(new Date(Date.now() - Number(days) * 86_400_000).toISOString()) as { a: string | null; b: string | null };
+    copy.close();
+    if (!a || !b) throw new Error(`Aucun passage sur ${days} jours`);
+
+    const at = (share: number) => new Date(Date.parse(a) + share * (Date.parse(b) - Date.parse(a))).toISOString();
+    const jobs = WINDOWS.map(([s, e]) => ({ db, from: a, split: at(s), to: at(e) }));
+    const [before, after] = await Promise.all(
+      [tmp, root].map((dir) => Promise.all(jobs.map((job) => inWorker({ dir, ...job })))),
+    );
+
+    console.log(`Avant : ${(await git("log", "-1", "--format=%h %s", ref)).trim()}\nAprès : fichiers de travail\nDonnées : ${a} → ${b}`);
+    console.log("Erreurs en minutes (médiane, p90, biais) ; parts en % (à 2 min près, passés plus d'1 min en avance)");
+    const cols = [["n", 0], ["median", 2], ["p90", 2], ["bias", 2], ["within2", 1], ["early", 1]] as const;
+    const line = (cells: string[]) => console.log(cells.map((c, i) => c.padEnd([4, 6, 8][i] ?? 15)).join(" ").trimEnd());
+    line(["fen.", "modèle", "délai", ...cols.map(([k]) => k)]);
+    WINDOWS.forEach((_, i) => {
+      const row = (name: "model" | "ml", key: string, x?: Row, y?: Row) =>
+        line([`F${i + 1}`, name, key, ...cols.map(([k, d]) => [x, y].map((r) => r?.[name]?.[k].toFixed(d) ?? "-").join(" → "))]);
+      row("model", "tous", before[i].overall, after[i].overall);
+      for (const y of after[i].byBucket) row("model", y.key, before[i].byBucket.find((x) => x.key === y.key), y);
+      row("ml", "tous", before[i].overall, after[i].overall);
+    });
+  } finally {
+    Deno.removeSync(tmp, { recursive: true });
+  }
+}
+
+if ("DedicatedWorkerGlobalScope" in globalThis) {
+  self.onmessage = async ({ data }: MessageEvent<Job>) => self.postMessage(await runJob(data));
+} else await main(...Deno.args);

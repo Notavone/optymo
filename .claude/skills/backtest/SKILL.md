@@ -1,0 +1,23 @@
+---
+name: backtest
+description: Compare the bus arrival model before and after a change, on one frozen copy of the data and the 3 test windows of validateMl. Use after changing predictor.ts, features.ts, ml.ts, accuracy.ts, timetable.ts or backtest.ts, and before claiming that a model change helps. Buses only, not bikes.
+argument-hint: "[git ref to compare with, default HEAD] [days, default 7]"
+context: fork
+agent: runner
+---
+
+Run this from the repository root, with a shell timeout of 600000 (about 1 minute on one day of data, longer with more):
+
+```bash
+deno run --no-prompt --allow-read --allow-write --allow-run=git .claude/skills/backtest/compare.ts $ARGUMENTS
+```
+
+"Before" is the git ref, "after" is the working tree. The script reads a temporary copy of `data/optymo.db`, never writes to the real one, and deletes the copy at the end.
+
+Return its whole output word for word, in a code block, then these facts only:
+
+- the windows (F1, F2, F3) where `median`, `p90` or `bias` moves away from 0 after the change;
+- any row where `n` differs before and after: the two versions were then not scored on the same cases;
+- whether the `ml` rows equal the `model` rows, which means the ML model is empty (too few days of data).
+
+Do not say whether the change is good: the main model decides.

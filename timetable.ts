@@ -122,8 +122,8 @@ export function findTrip(tt: Timetable | null, shape: Shape, along: number, t: n
   const today = Temporal.Instant.fromEpochMilliseconds(t).toZonedDateTimeISO("Europe/Paris").toPlainDate();
   let best: Trip | null = null, bestGap = TRIP_MATCH_MS;
   for (const day of [today.subtract({ days: 1 }), today]) {
-    // Minuit du jour de service, heure de Paris (les heures GTFS en sont des décalages).
-    const midnight = day.toZonedDateTime({ timeZone: "Europe/Paris" }).epochMilliseconds;
+    // Origine des heures GTFS : midi moins 12 h (et non minuit, décalé d'une heure les jours de changement d'heure).
+    const midnight = day.toZonedDateTime({ timeZone: "Europe/Paris", plainTime: "12:00" }).epochMilliseconds - 12 * 3600_000;
     const services = activeServices(tt!, day);
     for (const trip of trips) {
       if (!services.has(trip.service)) continue;

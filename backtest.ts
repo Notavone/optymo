@@ -3,7 +3,7 @@ import type { Db } from "./db.ts";
 import { projectOnPath } from "./geoUtils.ts";
 import { announcementForStill, announcementsOf, blendWithOptymo, stillDelay } from "./accuracy.ts";
 import { loadExternal } from "./external.ts";
-import { type Ctx, mlFactor, paceIndex, paceObs, trainMl } from "./features.ts";
+import { type Ctx, delayIndex, mlFactor, paceIndex, paceObs, trainMl } from "./features.ts";
 import { emptyModel, loadArrivals, type Model, nextStopIndex, predict, trainModel } from "./predictor.ts";
 import { findTrip, type Timetable } from "./timetable.ts";
 
@@ -55,7 +55,12 @@ export function backtest(db: Db, shapes: Map<string, Shape>, from: string, split
     baseline: emptyModel(), // distance / vitesse fixe, pour mesurer l'apport de l'historique
   };
   const allArr = loadArrivals(db, from, to);
-  const ctx: Ctx = { model: base, pace: paceIndex(paceObs(base, allArr, shapes).map((x) => x.obs)), ext };
+  const ctx: Ctx = {
+    model: base,
+    pace: paceIndex(paceObs(base, allArr, shapes).map((x) => x.obs)),
+    delays: delayIndex(allArr, shapes, timetable),
+    ext,
+  };
   const test = allArr.filter((a) => a.t >= Date.parse(split));
   const positions = new Map<string, Pos[]>();
   for (const p of db.prepare(
@@ -133,7 +138,7 @@ export function backtest(db: Db, shapes: Map<string, Shape>, from: string, split
       for (const name of Object.keys(models)) {
         // La référence distance / vitesse reste brute : elle mesure l'apport de l'historique seul.
         const trip = name !== "baseline" ? findTrip(timetable, shape, al, p.t) : null;
-        const factor = name === "ml" ? mlFactor(ml, ctx, shape, al, p.t, `${p.pupitre}|${p.course}`, trip) : undefined;
+        const factor = name === "ml" ? mlFactor(ml, ctx, shape, p.t, `${p.pupitre}|${p.course}`) : undefined;
         const res = predict(models[name], shape, al, p.t, target, trip, factor);
         if (!res) continue;
         let eta = res.eta;

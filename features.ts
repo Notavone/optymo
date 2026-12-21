@@ -17,7 +17,7 @@ export const FEATURES = [
 const CLIP = 1; // log-ratio borné à [-1, 1] : un trou de données ne fait pas d'un segment un bouchon de 3 h
 const MAX_CORRECTION = 0.7; // facteur appliqué borné à [×0,5, ×2]
 const HORIZONS_MIN = [0, 5, 10, 20]; // délais d'anticipation simulés à l'entraînement
-const MAX_SAMPLES = 100_000; // shortcut: plafonne l'entraînement aux segments les plus récents (≈ 4 s), à revoir si la précision plafonne
+const MAX_SAMPLES = 100_000; // shortcut: au-delà, un segment sur n de toute la période (entraînement ≈ 12 s), à revoir si la précision plafonne
 const HALF_LIFE_MS = 7 * 86_400_000; // récence : un segment d'il y a 7 jours pèse moitié moins
 
 const clip = (x: number) => Math.max(-CLIP, Math.min(CLIP, x));
@@ -75,23 +75,40 @@ export function lastMean(ix: PaceIndex, group: string, q: number, k = 3) {
   return b > a ? (s.cum[b] - s.cum[a]) / (b - a) : NaN;
 }
 
-/** Retard (min) d'un bus à `along` m à `t` sur sa course théorique, horaire interpolé entre arrêts horaires ; NaN sinon. */
-export function scheduleDelay(trip: Trip | null | undefined, shape: Shape, along: number, t: number) {
-  if (!trip) return NaN;
-  const stops = shape.stops;
-  let ia = -1;
-  while (ia + 1 < stops.length && stops[ia + 1].along <= along) ia++;
-  let ib = ia + 1;
-  while (ia >= 0 && !trip.times.has(stops[ia].code)) ia--;
-  while (ib < stops.length && !trip.times.has(stops[ib].code)) ib++;
-  const a = ia >= 0 ? trip.times.get(stops[ia].code) : undefined, b = trip.times.get(stops[ib]?.code);
-  if (!a || !b) return NaN;
-  const sched = a.dep + (b.arr - a.dep) * (along - stops[ia].along) / (stops[ib].along - stops[ia].along || 1);
-  return (t - sched) / 60_000;
+/** Retard (min) sur l'horaire à chaque passage d'un bus ("pupitre|course"), trié par heure ; NaN si inconnu. */
+export type DelayIndex = Map<string, { t: number[]; delay: number[] }>;
+
+/**
+ * Retards de passages triés par (pupitre, t). La course théorique est trouvée une fois, au premier passage de chaque
+ * course de bus : recherchée à chaque position, c'était la plus proche, donc un bus très en retard semblait à l'heure
+ * sur la course suivante. Même calcul à l'entraînement et en direct.
+ */
+export function delayIndex(arrivals: ArrivalRow[], shapes: Map<string, Shape>, timetable: Timetable | null): DelayIndex {
+  const out: DelayIndex = new Map();
+  let trip: Trip | null = null;
+  for (let k = 0; k < arrivals.length; k++) {
+    const a = arrivals[k], p = arrivals[k - 1];
+    const shape = shapes.get(a.shape_id);
+    if (!shape) continue;
+    if (!p || p.pupitre !== a.pupitre || p.course !== a.course || p.shape_id !== a.shape_id || a.t - p.t > 20 * 60_000) {
+      const s = shape.stops.find((x) => x.code === a.stop_code);
+      trip = s ? findTrip(timetable, shape, s.along, a.t) : null;
+    }
+    const sched = trip?.times.get(a.stop_code), bus = `${a.pupitre}|${a.course}`;
+    const d = out.get(bus) ?? out.set(bus, { t: [], delay: [] }).get(bus)!;
+    d.t.push(a.t), d.delay.push(sched ? (a.t - sched.arr) / 60_000 : NaN);
+  }
+  return out;
+}
+/** Retard au dernier passage du bus connu à q (de moins de 30 min) ; NaN sinon. */
+export function delayAt(ix: DelayIndex, bus: string, q: number) {
+  const d = ix.get(bus);
+  const k = d ? firstAfter(d.t, q) - 1 : -1;
+  return k >= 0 && d!.t[k] > q - 30 * 60_000 ? d!.delay[k] : NaN;
 }
 
 /** Contexte connu au moment de la prévision. */
-export type Ctx = { model: Model; pace: PaceIndex; ext: External };
+export type Ctx = { model: Model; pace: PaceIndex; delays: DelayIndex; ext: External };
 export type BusState = { bus: string; delay: number }; // bus = "pupitre|course"
 
 /** Variables du segment `i` -> `i + 1` de `shape`, parcouru à partir de `start`, vu à l'instant `q` (q <= start). */
@@ -101,7 +118,7 @@ export function segmentFeatures(c: Ctx, shape: Shape, i: number, startMs: number
   const slot = slotOf(start);
   const base = segmentTime(c.model, shape, i, slot).ms;
   const a = shape.stops[i].code, b = shape.stops[i + 1].code;
-  const key = `${shape.shape_id}|${a}|${b}`;
+  const key = `${a}|${b}`;
   const w = c.ext.weather.get(Math.floor(start / 3600_000));
   const active = c.ext.disruptions.filter((d) => d.from <= q && q <= d.to);
   return [
@@ -137,7 +154,7 @@ export function paceObs(model: Model | ((t: number) => Model), arrivals: Arrival
     if (!base.learned) return [];
     const obs: PaceObs = {
       end: s.b.t,
-      key: `${s.shape.shape_id}|${s.a.stop_code}|${s.b.stop_code}`,
+      key: `${s.a.stop_code}|${s.b.stop_code}`,
       ligne: s.shape.ligne,
       bus: `${s.a.pupitre}|${s.a.course}`,
       lr: clip(Math.log(s.dt / base.ms)),
@@ -160,33 +177,15 @@ export function trainMl(arrivals: ArrivalRow[], shapes: Map<string, Shape>, time
   const folds = Array.from({ length: FOLDS }, (_, f) => trainModel(arrivals.filter((a) => dayFold(a.t) !== f), shapes));
   const all = paceObs((t) => folds[dayFold(t)], arrivals, shapes);
   const pace = paceIndex(all.map((x) => x.obs));
-  const ctxs: Ctx[] = folds.map((model) => ({ model, pace, ext }));
-  // Retard sur l'horaire à chaque passage : course théorique trouvée une fois par course de bus (premier passage).
-  const delayAt = new Map<ArrivalRow, number>();
-  let trip: Trip | null = null;
-  for (let k = 0; k < arrivals.length; k++) {
-    const a = arrivals[k], p = arrivals[k - 1];
-    const shape = shapes.get(a.shape_id);
-    if (!shape) continue;
-    if (!p || p.pupitre !== a.pupitre || p.course !== a.course || p.shape_id !== a.shape_id || a.t - p.t > 20 * 60_000) {
-      const s = shape.stops.find((x) => x.code === a.stop_code);
-      trip = s ? findTrip(timetable, shape, s.along, a.t) : null;
-    }
-    const sched = trip?.times.get(a.stop_code);
-    if (sched) delayAt.set(a, (a.t - sched.arr) / 60_000);
-  }
-  // Dernier passage connu du bus avant q, sur la même course : sa position et son retard d'alors.
+  const delays = delayIndex(arrivals, shapes, timetable);
+  const ctxs: Ctx[] = folds.map((model) => ({ model, pace, delays, ext }));
   const X: number[][] = [], y: number[] = [], w: number[] = [], order: number[] = [];
-  const recent = [...all].sort((a, b) => a.obs.end - b.obs.end).slice(-Math.ceil(MAX_SAMPLES / HORIZONS_MIN.length));
-  const byBus = Map.groupBy(arrivals, (a) => `${a.pupitre}|${a.course}`); // triés par t
-  const times = new Map([...byBus].map(([k, v]) => [k, v.map((a) => a.t)]));
-  for (const { seg, obs } of recent) {
-    const runs = byBus.get(obs.bus)!;
+  // Répartis sur toute la période : les plus récents seuls couvraient 2 jours, sans week-end ni jour férié à apprendre.
+  const step = Math.ceil(all.length * HORIZONS_MIN.length / MAX_SAMPLES);
+  for (const { seg, obs } of all.filter((_, i) => i % step === 0)) {
     for (const h of HORIZONS_MIN) {
       const q = seg.a.t - h * 60_000;
-      const k = firstAfter(times.get(obs.bus)!, q) - 1;
-      const last = k >= 0 && runs[k].t > q - 30 * 60_000 ? runs[k] : undefined;
-      X.push(segmentFeatures(ctxs[dayFold(seg.a.t)], seg.shape, seg.i, seg.a.t, q, { bus: obs.bus, delay: last ? delayAt.get(last) ?? NaN : NaN }));
+      X.push(segmentFeatures(ctxs[dayFold(seg.a.t)], seg.shape, seg.i, seg.a.t, q, { bus: obs.bus, delay: delayAt(delays, obs.bus, q) }));
       y.push(obs.lr);
       w.push(Math.pow(0.5, (now - obs.end) / HALF_LIFE_MS));
       order.push(obs.end);
@@ -196,10 +195,10 @@ export function trainMl(arrivals: ArrivalRow[], shapes: Map<string, Shape>, time
   return { gbm: r.model, samples: y.length, validLoss: r.validLoss, baseLoss: r.baseLoss, trainedAt: now };
 }
 
-/** Correction ML d'une prévision faite à `t` pour un bus à `along` sur `shape`, à passer à `predict`. */
-export function mlFactor(ml: MlModel, c: Ctx, shape: Shape, along: number, t: number, bus: string, trip: Trip | null): SegmentFactor | undefined {
+/** Correction ML d'une prévision faite à `t` pour un bus sur `shape`, à passer à `predict`. */
+export function mlFactor(ml: MlModel, c: Ctx, shape: Shape, t: number, bus: string): SegmentFactor | undefined {
   if (!ml.gbm.trees.length) return undefined;
-  const st = { bus, delay: scheduleDelay(trip, shape, along, t) };
+  const st = { bus, delay: delayAt(c.delays, bus, t) };
   return (i, start) => {
     const x = segmentFeatures(c, shape, i, Math.max(start, t), t, st);
     return Math.exp(Math.max(-MAX_CORRECTION, Math.min(MAX_CORRECTION, predictGbm(ml.gbm, x))));

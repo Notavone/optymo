@@ -1,12 +1,12 @@
-import { assertAlmostEquals, assertEquals } from "@std/assert";
+import { assert, assertAlmostEquals, assertEquals } from "@std/assert";
 import { alignInOrder, announcementForStill, announcementsOf, blendWithOptymo, matchSnapshot, stillDelay } from "./accuracy.ts";
 import { summarize } from "./backtest.ts";
 import { listDefects, reportDefect, voteDefect } from "./bikeDefects.ts";
 import { openDb } from "./db.ts";
-import { detectArrivals, type Shape } from "./collector.ts";
+import { detectArrivals, movingOn, type Shape, waitingAt } from "./collector.ts";
 import { horodateToIso, parseBikeStation, parsePassages } from "./optymo.ts";
 import { forecastBikes, profileAt, trainBikeModel } from "./bikePredictor.ts";
-import { emptyModel, predict, slotOf, trainModel } from "./predictor.ts";
+import { emptyModel, predict, segmentTime, slotOf, trainModel } from "./predictor.ts";
 
 // Extrait réel de siv.optymo.fr/passage.php?ar=degaulle&type=2
 const HTML = `<h1 class='txtCenter'>Arrêt De Gaulle</h1>
@@ -40,19 +40,20 @@ const shape: Shape = {
   ligne: "1",
   path: [{ lat: 47.63, lng: 6.85 }, { lat: 47.64, lng: 6.85 }],
   stops: [{ code: "a", along: 333.6 }, { code: "b", along: 778.4 }],
+  ends: ["A", "B"],
 };
 const at = (lat: number, t: number) => ({ lat, lng: 6.85, t: Date.parse("2026-12-21T09:00:00Z") + t * 1000 });
 
 Deno.test("detectArrivals interpole le passage aux arrêts franchis", () => {
-  const found = detectArrivals([shape], at(47.632, 0), at(47.636, 60));
+  const found = detectArrivals([shape], at(47.632, 0), at(47.636, 60), "");
   assertEquals(found.map((f) => f.stop_code), ["a"]);
   // 47.632 -> 222 m, 47.636 -> 667 m : l'arrêt à 333,6 m est franchi au quart du trajet
   assertAlmostEquals(Date.parse(found[0].arrived_at) - at(0, 0).t, 15_000, 500);
 });
 
 Deno.test("detectArrivals ignore le sens inverse et les trous > 3 min", () => {
-  assertEquals(detectArrivals([shape], at(47.636, 0), at(47.632, 60)), []);
-  assertEquals(detectArrivals([shape], at(47.632, 0), at(47.636, 181)), []);
+  assertEquals(detectArrivals([shape], at(47.636, 0), at(47.632, 60), ""), []);
+  assertEquals(detectArrivals([shape], at(47.632, 0), at(47.636, 181), ""), []);
 });
 
 Deno.test("matchSnapshot saute un bus non annoncé et n'utilise chaque arrivée qu'une fois", () => {
@@ -72,6 +73,7 @@ Deno.test("matchSnapshot saute un bus non annoncé et n'utilise chaque arrivée 
 const line: Shape = {
   shape_id: "L", ligne: "9", path: [],
   stops: [{ code: "a", along: 0 }, { code: "b", along: 500 }, { code: "c", along: 1000 }],
+  ends: ["A", "C"],
 };
 const T0 = Date.parse("2026-12-21T08:00:00Z"); // lundi 9 h à Paris
 const trip = (pupitre: string, start: number, ab: number, bc: number) => [
@@ -83,8 +85,8 @@ const trip = (pupitre: string, start: number, ab: number, bc: number) => [
 Deno.test("trainModel apprend les médianes par segment et par créneau", () => {
   const m = trainModel([...trip("1", T0, 60_000, 120_000), ...trip("2", T0, 80_000, 120_000), ...trip("3", T0, 70_000, 120_000)], new Map([["L", line]]));
   assertEquals(m.trainedOn, 6);
-  assertEquals(m.seg.get("L|a|b"), { median: 70_000, n: 3 });
-  assertEquals(m.segSlot.get(`L|b|c|${slotOf(T0)}`), 120_000);
+  assertEquals(m.seg.get("a|b"), { median: 70_000, n: 3 });
+  assertEquals(m.segSlot.get(`b|c|${slotOf(T0)}`), { median: 120_000, n: 3 });
   assertEquals(slotOf(T0), "sem|09");
 });
 
@@ -100,9 +102,12 @@ Deno.test("trainModel ignore les arrêts non consécutifs, les autres courses et
 });
 
 Deno.test("predict additionne le reste du segment en cours et les segments suivants", () => {
-  const m = trainModel([...trip("1", T0, 60_000, 120_000), ...trip("2", T0, 60_000, 120_000), ...trip("3", T0, 60_000, 120_000)], new Map([["L", line]]));
-  // À mi-chemin entre a et b : 30 s + 120 s pour atteindre c (médianes du créneau).
-  assertEquals(predict(m, line, 250, T0, 2), { eta: T0 + 150_000, learned: 1 });
+  // Trajets de 90 s : la distance / vitesse du tracé donne aussi 90 s, donc médiane = à priori.
+  const m = trainModel([...trip("1", T0, 90_000, 90_000), ...trip("2", T0, 90_000, 90_000), ...trip("3", T0, 90_000, 90_000)], new Map([["L", line]]));
+  // À mi-chemin entre a et b : 45 s pour finir a -> b, puis 90 s pour b -> c.
+  const r = predict(m, line, 250, T0, 2)!;
+  assertAlmostEquals(r.eta, T0 + 135_000, 1);
+  assertEquals(r.learned, 1);
   assertEquals(predict(m, line, 600, T0, 1), null); // b déjà dépassé
   // Sans historique : distance / 18 km/h (500 m -> 100 s).
   assertEquals(predict(emptyModel(), line, 0, T0, 1)?.eta, T0 + 100_000);
@@ -116,13 +121,13 @@ Deno.test("predict ramène une médiane peu fiable vers distance / vitesse", () 
 });
 
 Deno.test("predict suit l'horaire : départ du terminus à l'heure, pas de retenue aux autres arrêts", () => {
-  const m = trainModel([...trip("1", T0, 60_000, 120_000), ...trip("2", T0, 60_000, 120_000), ...trip("3", T0, 60_000, 120_000)], new Map([["L", line]]));
+  const m = trainModel([...trip("1", T0, 90_000, 90_000), ...trip("2", T0, 90_000, 90_000), ...trip("3", T0, 90_000, 90_000)], new Map([["L", line]]));
   const at = (min: number, first = false) => ({ arr: T0 + min * 60_000, dep: T0 + min * 60_000, first });
-  // Bus au terminus a, départ prévu dans 4 min : il l'attend.
-  assertEquals(predict(m, line, 0, T0, 2, { times: new Map([["a", at(4, true)]]) })?.eta, T0 + 4 * 60_000 + 180_000);
+  // Bus au terminus a, départ prévu dans 4 min : il l'attend, puis 90 s + 90 s.
+  assertAlmostEquals(predict(m, line, 0, T0, 2, { times: new Map([["a", at(4, true)]]) })!.eta, T0 + 4 * 60_000 + 180_000, 1);
   // Départ du terminus à 4 min, c prévu à 12 min : on garde nos temps de parcours (arrivée à 7 min).
   const trip2 = { times: new Map([["a", at(4, true)], ["c", at(12)]]) };
-  assertEquals(predict(m, line, 0, T0, 2, trip2)?.eta, T0 + 7 * 60_000);
+  assertAlmostEquals(predict(m, line, 0, T0, 2, trip2)!.eta, T0 + 7 * 60_000, 1);
 });
 
 // Réponse réelle de siv.optymo.fr/getinfo.php?id=st_d18jdcmrumbh8rh03r6g
@@ -223,4 +228,74 @@ Deno.test("summarize : part à 2 min près et part de bus en avance", () => {
   const s = summarize([-3, -1, 0, 2, 5])!;
   assertAlmostEquals(s.within2, 60); // -1, 0, 2 : bornes incluses
   assertAlmostEquals(s.early, 20); // -3 seulement : 1 min d'avance ne compte pas
+});
+
+Deno.test("trainModel mutualise un segment commun à plusieurs tracés", () => {
+  const m = trainModel(trip("1", T0, 60_000, 120_000), new Map([["L", line]]));
+  const M: Shape = { ...line, shape_id: "M", ligne: "8", ends: ["A", "B"], stops: [{ code: "a", along: 0 }, { code: "b", along: 500 }] };
+  const r = predict(m, M, 0, T0, 1)!;
+  assertEquals(r.learned, 1); // le segment a -> b, appris sur L, est connu de M
+  // M n'a pas de vitesse apprise : à priori 500 m / 18 km/h = 100 s. Médiane tous créneaux (60 s, n = 1) : (60 + 2 × 100) / 3
+  // = 86,7 s ; médiane du créneau (60 s, n = 1) : (60 + 2 × 86,7) / 3 = 77,8 s.
+  assertAlmostEquals(r.eta, T0 + 700_000 / 9, 1);
+});
+
+Deno.test("trainModel ramène la médiane d'un créneau peu observé vers la médiane tous créneaux", () => {
+  // Un passage a -> b à 9 h (120 s), trois à 10 h (60 s) : médiane tous créneaux 60 s, n = 4.
+  const m = trainModel([
+    ...trip("1", T0, 120_000, 120_000),
+    ...trip("2", T0 + 3600_000, 60_000, 120_000),
+    ...trip("3", T0 + 3600_000, 60_000, 120_000),
+    ...trip("4", T0 + 3600_000, 60_000, 120_000),
+  ], new Map([["L", line]]));
+  // Vitesse du tracé : 4 000 m en 780 s, donc a -> b à priori 500 / (4000 / 780) = 97,5 s.
+  const prior = 500 / (4000 / 780) * 1000;
+  const all = (4 * 60_000 + 2 * prior) / 6; // ramenée vers l'à priori : (4 × 60 + 2 × 97,5) / 6 = 72,5 s
+  const expected = (120_000 + 2 * all) / 3; // créneau de 9 h, n = 1 : (120 + 2 × 72,5) / 3 = 88,3 s
+  assertAlmostEquals(segmentTime(m, line, 0, slotOf(T0)).ms, expected, 1);
+});
+
+Deno.test("predict prend le créneau de l'heure où chaque segment est parcouru, pas celui du départ", () => {
+  // b -> c : 60 s à 9 h, 120 s à 10 h (20 passages chacun). a -> b : 60 s partout.
+  const at9 = Array.from({ length: 20 }, (_, k) => trip(`p${k}`, T0 + k * 1000, 60_000, 60_000)).flat();
+  const at10 = Array.from({ length: 20 }, (_, k) => trip(`q${k}`, T0 + 3600_000 + k * 1000, 60_000, 120_000)).flat();
+  const m = trainModel([...at9, ...at10], new Map([["L", line]]));
+  const start = T0 + 59 * 60_000; // 9 h 59 à Paris
+  const arrivalB = start + segmentTime(m, line, 0, slotOf(start)).ms; // 10 h 00 : le segment suivant est parcouru à 10 h
+  assertEquals(slotOf(arrivalB), "sem|10");
+  const bc = segmentTime(m, line, 1, "sem|10").ms;
+  assert(Math.abs(bc - segmentTime(m, line, 1, "sem|09").ms) > 30_000); // les deux créneaux se distinguent
+  assertAlmostEquals(predict(m, line, 0, start, 2)!.eta, arrivalB + bc, 1);
+});
+
+Deno.test("slotOf : jours fériés et lundi de Pâques, Ascension, Pentecôte comptés comme dimanche", () => {
+  const day = (d: string) => slotOf(Date.parse(`${d}T12:00:00Z`)).split("|")[0];
+  assertEquals(["2026-12-25", "2027-03-29", "2027-05-06", "2027-05-17"].map(day), ["dim", "dim", "dim", "dim"]);
+  assertEquals(day("2026-12-24"), "sem");
+});
+
+Deno.test("blendWithOptymo : poids 0 à 5 min, 15 % à 7,5 min, 30 % dès 10 min", () => {
+  const m = (min: number) => min * 60_000;
+  assertEquals(blendWithOptymo(m(20), m(5), 0), m(5));
+  assertAlmostEquals(blendWithOptymo(m(20), m(7.5), 0), m(7.5) + 0.15 * m(12.5), 1);
+  assertAlmostEquals(blendWithOptymo(m(20), m(10), 0), m(10) + 0.3 * m(10), 1);
+  assertAlmostEquals(blendWithOptymo(m(20), m(12), 0), m(12) + 0.3 * m(8), 1);
+});
+
+Deno.test("movingOn : le tracé qui mène à la destination l'emporte, jamais un tracé qui en part", () => {
+  const trunk: Shape = { ...shape, shape_id: "C", ends: ["Sud", "Centre"] };
+  const toNord: Shape = { ...shape, shape_id: "N", ends: ["Sud", "Nord"] };
+  const fromNord: Shape = { ...shape, shape_id: "R", ends: ["Nord", "Sud"] };
+  const prev = at(47.632, 0), cur = at(47.636, 60);
+  assertEquals(movingOn([trunk, toNord], prev, cur, "Nord")?.shape.shape_id, "N"); // listé en second, mais mène à Nord
+  assertEquals(movingOn([fromNord], prev, cur, "Nord"), null); // part de Nord : rejeté
+  assert(movingOn([fromNord], prev, cur, "Aéroparc/République") !== null); // suburbain : rien n'est écarté
+});
+
+Deno.test("waitingAt : un bus au premier arrêt du tracé vers sa destination, ni au milieu ni sur un autre tracé", () => {
+  const toNord: Shape = { ...shape, shape_id: "N", ends: ["Sud", "Nord"] };
+  const au = (lat: number) => ({ lat, lng: 6.85 });
+  assertEquals(waitingAt([toNord], au(47.633), "Nord")?.shape.shape_id, "N"); // à 334 m, premier arrêt
+  assertEquals(waitingAt([toNord], au(47.636), "Nord"), null); // à 667 m : déjà en route
+  assertEquals(waitingAt([toNord], au(47.633), "Ouest"), null); // aucun tracé ne mène à Ouest
 });

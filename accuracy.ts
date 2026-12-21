@@ -67,16 +67,20 @@ export function announcementForStill(etas: number[], others: (number | null)[], 
 export const stillDelay = (own: number | null, oursNext: number) => Math.max(0, (own ?? oursNext) - oursNext);
 
 const BLEND_AHEAD_MS = 5 * MIN; // en deçà, notre position GPS est plus sûre que l'annonce
-const BLEND_WEIGHT = 0.7; // part de notre estimation
+const BLEND_WEIGHT = 0.3; // part de l'annonce, atteinte à 2 × BLEND_AHEAD_MS
 
 /**
- * Notre estimation `ours` (ms) pour un bus vu à `t`, mêlée à 30 % à son annonce Optymo à cet arrêt (`own`) :
+ * Notre estimation `ours` (ms) pour un bus vu à `t`, mêlée jusqu'à 30 % à son annonce Optymo à cet arrêt (`own`) :
  * nos erreurs (horaire ignoré) et celles d'Optymo (longs trajets) sont assez indépendantes pour se compenser en partie.
- * Seulement au-delà de 5 min. Backtest sur 3 fenêtres : p90 meilleur partout à 6-10 et 11-30 min. Depuis que l'annonce
+ * Seulement au-delà de 5 min, avec un poids qui monte de 0 à 30 % entre 5 et 10 min : appliqué d'un coup, il faisait
+ * sauter l'heure affichée quand le bus franchissait les 5 min. Backtest sur 3 fenêtres : p90 meilleur partout à 6-10 et 11-30 min. Depuis que l'annonce
  * vient de `announcementsOf`, l'ancien plafond de 5 min d'écart est inutile (le retirer améliore un peu le p90).
  */
-export const blendWithOptymo = (own: number | null, ours: number, t: number) =>
-  own === null || ours - t < BLEND_AHEAD_MS ? ours : BLEND_WEIGHT * ours + (1 - BLEND_WEIGHT) * own;
+export function blendWithOptymo(own: number | null, ours: number, t: number) {
+  if (own === null) return ours;
+  const w = BLEND_WEIGHT * Math.max(0, Math.min(1, (ours - t) / BLEND_AHEAD_MS - 1));
+  return ours + w * (own - ours);
+}
 
 /**
  * Associe les annonces d'une page (même arrêt, ligne et destination, triées) aux passages détectés ensuite (triés), par

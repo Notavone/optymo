@@ -9,5 +9,5 @@
     "express": "npm:express@^5.1.0"
   },
   "unstable": ["temporal"],
-  "exclude": ["web/"]
+  "exclude": ["web/", ".claude/"]
 }

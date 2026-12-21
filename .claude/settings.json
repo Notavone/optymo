@@ -1,0 +1,18 @@
+{
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "deno",
+            "args": ["run", "--allow-read", "--allow-run=deno", "${CLAUDE_PROJECT_DIR}/.claude/hooks/fmt-lint.ts"],
+            "timeout": 30,
+            "statusMessage": "deno fmt + lint"
+          }
+        ]
+      }
+    ]
+  }
+}

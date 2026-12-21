@@ -3,9 +3,10 @@ import { BIKE_FEATURES, bikeBacktest, bikeFeatures, bikeSeries, emptyBikeMl, for
 import { trainBikeModel } from "./bikePredictor.ts";
 import type { Shape } from "./collector.ts";
 import { emptyExternal, parseTrafficFeed } from "./external.ts";
-import { emptyMl, FEATURES, lastMean, mlFactor, paceIndex, scheduleDelay, segmentFeatures, trainMl, windowMean } from "./features.ts";
+import { delayAt, delayIndex, emptyMl, FEATURES, lastMean, mlFactor, paceIndex, segmentFeatures, trainMl, windowMean } from "./features.ts";
 import { predictGbm, trainGbm } from "./ml.ts";
 import { emptyModel, predict } from "./predictor.ts";
+import type { Timetable } from "./timetable.ts";
 
 // Générateur pseudo-aléatoire déterministe.
 const rng = (seed: number) => () => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff);
@@ -55,12 +56,39 @@ Deno.test("windowMean et lastMean : fenêtres glissantes sans regarder l'avenir"
 const shape: Shape = {
   shape_id: "S", ligne: "1", path: [{ lat: 47.63, lng: 6.85 }, { lat: 47.65, lng: 6.85 }],
   stops: [{ code: "a", along: 0 }, { code: "b", along: 500 }, { code: "c", along: 1000 }],
+  ends: ["A", "C"],
 };
 
-Deno.test("scheduleDelay interpole l'horaire entre arrêts horaires", () => {
-  const trip = { times: new Map([["a", { arr: 0, dep: 0, first: true }], ["c", { arr: 10 * min, dep: 10 * min, first: false }]]) };
-  assertAlmostEquals(scheduleDelay(trip, shape, 500, 7 * min), 2); // horaire à mi-chemin : 5 min, bus à 7 min
-  assert(Number.isNaN(scheduleDelay(null, shape, 500, 0)));
+Deno.test("delayIndex et delayAt : un bus en retard de 8 min le reste sur la course suivante", () => {
+  const day = "2026-12-21";
+  const at = (hms: string) => Date.parse(`${day}T${hms}+01:00`);
+  // Deux courses à 10 min d'écart, à 8 h et 8 h 10 (secondes depuis minuit, jour de service).
+  const tt: Timetable = {
+    trips: new Map([["S", [
+      { service: "S1", times: new Map([["a", { arr: 28800, dep: 28800, first: true }], ["c", { arr: 29400, dep: 29400, first: false }]]) },
+      { service: "S1", times: new Map([["a", { arr: 29400, dep: 29400, first: true }], ["c", { arr: 30000, dep: 30000, first: false }]]) },
+    ]]]),
+    calendar: [{ service_id: "S1", monday: "1", tuesday: "1", wednesday: "1", thursday: "1", friday: "1", saturday: "1", sunday: "1", start_date: "20260101", end_date: "20261231" }],
+    dates: [],
+    active: new Map(),
+  };
+  const pass = (stop_code: string, hms: string) => ({ pupitre: "p1", course: "C", shape_id: "S", stop_code, t: at(hms) });
+  // Passe a à l'heure (8 h), puis c à 8 h 18 : 8 min de retard sur la course de 8 h, pas 2 min d'avance sur celle de 8 h 10.
+  const ix = delayIndex([pass("a", "08:00:00"), pass("c", "08:18:00")], new Map([["S", shape]]), tt);
+  assertAlmostEquals(delayAt(ix, "p1|C", at("08:00:30")), 0, 1e-6);
+  assertAlmostEquals(delayAt(ix, "p1|C", at("08:19:00")), 8, 1e-6);
+  assert(Number.isNaN(delayAt(ix, "p1|C", at("07:59:00")))); // avant le premier passage
+  assert(Number.isNaN(delayAt(ix, "p9|C", at("08:19:00")))); // bus inconnu
+});
+
+Deno.test("trainGbm : seuils à mi-chemin entre valeurs distinctes", () => {
+  // x ne vaut que 0 ou 5 : une valeur entre les deux ne doit pas tomber d'un côté du seuil.
+  const X: number[][] = [], y: number[] = [];
+  for (let i = 0; i < 400; i++) (X.push([i % 2 ? 5 : 0]), y.push(i % 2 ? 0.3 : -0.3));
+  const { model } = trainGbm(X, y, y.map(() => 1), y.map((_, i) => i));
+  assert(model.trees.length > 0);
+  assertEquals(predictGbm(model, [1]), predictGbm(model, [0]));
+  assertEquals(predictGbm(model, [4]), predictGbm(model, [5]));
 });
 
 Deno.test("segmentFeatures : une valeur par variable, météo et perturbations lues", () => {
@@ -69,7 +97,7 @@ Deno.test("segmentFeatures : une valeur par variable, météo et perturbations l
   ext.weather.set(Math.floor(t / 3600_000), [1.5, 0, 3]);
   ext.disruptions.push({ kind: "info", label: "Travaux", lignes: ["1"], shape: null, stop: null, from: t - min, to: t + min });
   ext.holidays.add("2026-12-21");
-  const x = segmentFeatures({ model: emptyModel(), pace: paceIndex([]), ext }, shape, 0, t, t, { bus: "b", delay: 1 });
+  const x = segmentFeatures({ model: emptyModel(), pace: paceIndex([]), delays: new Map(), ext }, shape, 0, t, t, { bus: "b", delay: 1 });
   assertEquals(x.length, FEATURES.length);
   const at = (f: (typeof FEATURES)[number]) => x[FEATURES.indexOf(f)];
   assertEquals([at("heure"), at("pluie"), at("ferie"), at("perturbation_ligne"), at("retard_horaire")], [9, 1.5, 1, 1, 1]);
@@ -80,7 +108,7 @@ Deno.test("predict applique le facteur ML à chaque segment ; modèle ML vide = 
   const base = predict(emptyModel(), shape, 0, t, 2)!.eta - t;
   const doubled = predict(emptyModel(), shape, 0, t, 2, null, () => 2)!.eta - t;
   assertAlmostEquals(doubled, 2 * base, 1);
-  assertEquals(mlFactor(emptyMl(), { model: emptyModel(), pace: paceIndex([]), ext: emptyExternal() }, shape, 0, t, "b", null), undefined);
+  assertEquals(mlFactor(emptyMl(), { model: emptyModel(), pace: paceIndex([]), delays: new Map(), ext: emptyExternal() }, shape, t, "b"), undefined);
 });
 
 Deno.test("parseTrafficFeed lit titre et lignes du flux Optymo", () => {

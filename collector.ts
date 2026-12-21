@@ -17,27 +17,60 @@ import type { Coords, OptymoItrObj } from "./types.ts";
 
 const STOP_ON_SHAPE_M = 40; // un arrêt appartient au tracé s'il est à moins de 40 m
 const BUS_ON_SHAPE_M = 50;
+const AT_START_M = 100; // un bus attend son départ jusqu'à 100 m après le premier arrêt
 const MAX_GAP_MS = 3 * 60_000; // au-delà, on n'interpole pas (PC éteint, trou de données)
 const STOPS_ROUND_MS = 2 * 60_000;
 const POSITIONS_MS = 30_000;
 const LINES_REFRESH_MS = 24 * 3600_000;
 const BIKES_ROUND_MS = 2 * 60_000;
 
-/** stops : arrêts à moins de 40 m du tracé, triés par distance le long du tracé (m). */
-export type Shape = { shape_id: string; ligne: string; path: Coords[]; stops: { code: string; along: number }[] };
+/** stops : arrêts à moins de 40 m du tracé, triés par distance le long du tracé (m). ends : noms du premier et du dernier. */
+export type Shape = { shape_id: string; ligne: string; path: Coords[]; stops: { code: string; along: number }[]; ends: [string, string] };
 export type Sample = { lat: number; lng: number; t: number }; // t en ms epoch
 
-/** Arrêts franchis entre deux positions successives d'un bus, avec heure interpolée. */
-export function detectArrivals(shapes: Shape[], prev: Sample, cur: Sample) {
-  const dt = cur.t - prev.t;
-  if (dt <= 0 || dt > MAX_GAP_MS) return [];
-  let best: { shape: Shape; a0: number; a1: number; off: number } | null = null;
+/** 1 si le tracé finit à la destination affichée `course`, -1 s'il en part (sens inverse), 0 si les noms ne le disent pas. */
+function heading(shape: Shape, course: string) {
+  if (course.includes("/")) return 0; // suburbain ("Aéroparc/République") : nos tracés n'en connaissent que les arrêts urbains
+  const c = course.toLowerCase();
+  const [from, to] = shape.ends.map((n) => c !== "" && n !== "" && (n.toLowerCase().includes(c) || c.includes(n.toLowerCase())));
+  return to ? 1 : from ? -1 : 0;
+}
+
+/**
+ * Tracé sur lequel un bus a avancé de `prev` à `cur`. Plusieurs tracés d'une ligne partagent un tronc commun, où l'écart
+ * au tracé ne les distingue pas : celui qui mène à la destination passe d'abord, puis le plus proche.
+ */
+export function movingOn(shapes: Shape[], prev: Coords, cur: Coords, course: string) {
+  let best: { shape: Shape; a0: number; a1: number; off: number; to: number } | null = null;
   for (const shape of shapes) {
+    const to = heading(shape, course);
+    if (to < 0) continue;
     const p0 = projectOnPath(shape.path, prev);
     const p1 = projectOnPath(shape.path, cur);
     if (p0.offset > BUS_ON_SHAPE_M || p1.offset > BUS_ON_SHAPE_M || p1.along <= p0.along) continue;
-    if (!best || p0.offset + p1.offset < best.off) best = { shape, a0: p0.along, a1: p1.along, off: p0.offset + p1.offset };
+    const off = p0.offset + p1.offset;
+    if (!best || to > best.to || (to === best.to && off < best.off)) best = { shape, a0: p0.along, a1: p1.along, off, to };
   }
+  return best;
+}
+
+/** Tracé au départ duquel un bus attend : il mène à sa destination et commence là où est le bus. */
+export function waitingAt(shapes: Shape[], p: Coords, course: string) {
+  let best: { shape: Shape; along: number; off: number } | null = null;
+  for (const shape of shapes) {
+    if (!shape.stops.length || heading(shape, course) < 1) continue;
+    const { along, offset } = projectOnPath(shape.path, p);
+    if (offset > BUS_ON_SHAPE_M || along > shape.stops[0].along + AT_START_M) continue;
+    if (!best || offset < best.off) best = { shape, along, off: offset };
+  }
+  return best;
+}
+
+/** Arrêts franchis entre deux positions successives d'un bus vers `course`, avec heure interpolée. */
+export function detectArrivals(shapes: Shape[], prev: Sample, cur: Sample, course: string) {
+  const dt = cur.t - prev.t;
+  if (dt <= 0 || dt > MAX_GAP_MS) return [];
+  const best = movingOn(shapes, prev, cur, course);
   if (!best) return [];
   const { shape, a0, a1 } = best;
   return shape.stops
@@ -50,22 +83,23 @@ export function detectArrivals(shapes: Shape[], prev: Sample, cur: Sample) {
 }
 
 /** Tracé + arrêts qu'il dessert (à moins de 40 m), triés dans l'ordre de passage. */
-export function makeShape(shape_id: string, ligne: string, path: Coords[], stops: { code: string; lat: number; lng: number }[]): Shape {
+export function makeShape(shape_id: string, ligne: string, path: Coords[], stops: { code: string; nom: string; lat: number; lng: number }[]): Shape {
+  const on = stops
+    .map((s) => ({ code: s.code, nom: s.nom, ...projectOnPath(path, s) }))
+    .filter((s) => s.offset <= STOP_ON_SHAPE_M)
+    .sort((a, b) => a.along - b.along);
   return {
     shape_id,
     ligne,
     path,
-    stops: stops
-      .map((s) => ({ code: s.code, ...projectOnPath(path, s) }))
-      .filter((s) => s.offset <= STOP_ON_SHAPE_M)
-      .map(({ code, along }) => ({ code, along }))
-      .sort((a, b) => a.along - b.along),
+    stops: on.map(({ code, along }) => ({ code, along })),
+    ends: [on[0]?.nom ?? "", on.at(-1)?.nom ?? ""],
   };
 }
 
 /** Tous les tracés connus en base, par shape_id. */
 export function shapesFromDb(db: Db) {
-  const stops = db.prepare("SELECT code, lat, lng FROM stops").all() as { code: string; lat: number; lng: number }[];
+  const stops = db.prepare("SELECT code, nom, lat, lng FROM stops").all() as { code: string; nom: string; lat: number; lng: number }[];
   const rows = db.prepare("SELECT shape_id, ligne, path FROM lines").all() as { shape_id: string; ligne: string; path: string }[];
   return new Map(rows.map((r) => [r.shape_id, makeShape(r.shape_id, r.ligne, JSON.parse(r.path), stops)]));
 }
@@ -154,6 +188,7 @@ export function startCollector(db: Db) {
           shapesByLine.get(b.ligne) ?? [],
           { lat: prev.lat, lng: prev.lng, t: Date.parse(prev.horodate) },
           { lat: Number(b.lat), lng: Number(b.lng), t: Date.parse(horodate) },
+          course ?? "",
         );
         for (const a of found) {
           arrived += Number(insertArrival.run(b.pupitre, b.ligne, course, a.shape_id, a.stop_code, a.arrived_at).changes);

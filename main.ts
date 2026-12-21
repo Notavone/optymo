@@ -3,10 +3,10 @@ import { announcementForStill, announcementsOf, blendWithOptymo, stillDelay } fr
 import { listDefects, reportDefect, voteDefect } from "./bikeDefects.ts";
 import { type BikeMl, bikeSeries, type BikeSeries, emptyBikeMl, forecastBikesMl } from "./bikeMl.ts";
 import { type BikeModel, forecastBikes, loadBikeObs, profileAt, trainBikeModel } from "./bikePredictor.ts";
-import { type Shape, startCollector } from "./collector.ts";
+import { movingOn, type Shape, startCollector, waitingAt } from "./collector.ts";
 import { openDb } from "./db.ts";
 import { detectDisruptions, loadExternal } from "./external.ts";
-import { type Ctx, emptyMl, mlFactor, type MlModel, paceIndex, paceObs } from "./features.ts";
+import { type Ctx, delayIndex, emptyMl, mlFactor, type MlModel, paceIndex, paceObs } from "./features.ts";
 import { projectOnPath } from "./geoUtils.ts";
 import { loadArrivals, type Model, nextStopIndex, predict, trainModel } from "./predictor.ts";
 import { findTrip, type Timetable, type Trip } from "./timetable.ts";
@@ -77,7 +77,7 @@ function liveCtx(): Ctx {
   if (!ctxCache || now - ctxCache.at > 30_000 || ctxCache.ctx.model !== model) {
     const arr = loadArrivals(db, minutesAgo(90), new Date(now).toISOString());
     const pace = paceIndex(paceObs(model, arr, shapesById()).map((x) => x.obs));
-    ctxCache = { at: now, ctx: { model, pace, ext: loadExternal(db, now - 3600_000) } };
+    ctxCache = { at: now, ctx: { model, pace, delays: delayIndex(arr, shapesById(), timetable), ext: loadExternal(db, now - 3600_000) } };
   }
   return ctxCache.ctx;
 }
@@ -105,7 +105,7 @@ function trackLive() {
   const c = liveCtx();
   for (const me of seenBuses()) {
     const t = Date.parse(me.b.horodate);
-    const factor = mlFactor(ml, c, me.shape, me.along, t, `${me.b.pupitre}|${me.b.course}`, me.trip);
+    const factor = mlFactor(ml, c, me.shape, t, `${me.b.pupitre}|${me.b.course}`);
     const next = nextStopIndex(me.shape, me.along);
     for (let k = next; k >= 0 && k < Math.min(next + 6, me.shape.stops.length); k++) {
       const a = predict(model, me.shape, me.along, t, k, me.trip), b = predict(model, me.shape, me.along, t, k, me.trip, factor);
@@ -275,7 +275,8 @@ function liveBuses() {
     ) WHERE rn <= 2 ORDER BY pupitre, rn`).all(minutesAgo(5)) as LiveBus[];
 }
 
-// Sens du bus : tracé de son dernier passage détecté sur cette course, sinon celui où il avance.
+// Sens du bus : tracé de son dernier passage détecté sur cette course, sinon celui où il avance, sinon celui au départ
+// duquel il attend, si l'horaire y prévoit une course (sans elle, 299 positions sur 346 étaient celles de bus garés).
 function locate(b: LiveBus, prev: LiveBus | null, shapes: Map<string, Shape>) {
   const last = db.prepare(
     "SELECT shape_id FROM arrivals WHERE pupitre = ? AND course = ? AND arrived_at > ? ORDER BY arrived_at DESC LIMIT 1",
@@ -285,12 +286,11 @@ function locate(b: LiveBus, prev: LiveBus | null, shapes: Map<string, Shape>) {
     const p = projectOnPath(shape.path, b);
     return p.offset <= 50 ? { shape, along: p.along } : null;
   }
-  if (!prev) return null;
-  for (const s of shapesByLine.get(b.ligne) ?? []) {
-    const p0 = projectOnPath(s.path, prev), p1 = projectOnPath(s.path, b);
-    if (p0.offset <= 50 && p1.offset <= 50 && p1.along > p0.along) return { shape: s, along: p1.along };
-  }
-  return null;
+  const onLine = shapesByLine.get(b.ligne) ?? [];
+  const moving = prev && movingOn(onLine, prev, b, b.course ?? "");
+  if (moving) return { shape: moving.shape, along: moving.a1 };
+  const start = waitingAt(onLine, b, b.course ?? "");
+  return start && findTrip(timetable, start.shape, start.along, Date.parse(b.horodate)) ? start : null;
 }
 
 // Bus actifs placés sur leur tracé, avec leur course théorique.
@@ -330,7 +330,7 @@ function estimate(me: Seen, all: Seen[], target: number) {
   const { b, prev, shape, along, trip } = me;
   const t = Date.parse(b.horodate);
   // Correction ML seulement quand le garde-fou l'a validée (mlStatus).
-  const factor = mlActive ? mlFactor(ml, liveCtx(), shape, along, t, `${b.pupitre}|${b.course}`, trip) : undefined;
+  const factor = mlActive ? mlFactor(ml, liveCtx(), shape, t, `${b.pupitre}|${b.course}`) : undefined;
   const r = predict(model, shape, along, t, target, trip, factor);
   if (!r) return null;
   const next = Math.min(nextStopIndex(shape, along), target);
