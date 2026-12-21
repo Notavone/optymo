@@ -6,6 +6,8 @@ import { backtest, bucketOf, parisHour, summarize as summary } from "./backtest.
 import { loadBikeObs, trainBikeModel } from "./bikePredictor.ts";
 import { shapesFromDb } from "./collector.ts";
 import { openDb } from "./db.ts";
+import { loadExternal } from "./external.ts";
+import { trainMl } from "./features.ts";
 import { loadArrivals, trainModel } from "./predictor.ts";
 import { loadTimetable, type Timetable } from "./timetable.ts";
 
@@ -13,15 +15,20 @@ const db = openDb();
 const minutesAgo = (m: number) => new Date(Date.now() - m * 60_000).toISOString();
 let timetable: Timetable | null = null;
 
-function train(days: number) {
-  const since = minutesAgo(days * 1440);
+// Modèle de médianes puis sa correction ML (features.ts), pondérée par récence, sur les mêmes passages.
+export function train(days: number) {
+  const since = minutesAgo(days * 1440), now = Date.now();
+  const shapes = shapesFromDb(db);
+  const arrivals = loadArrivals(db, since, new Date(now).toISOString());
+  const model = trainModel(arrivals, shapes);
   return {
-    model: trainModel(loadArrivals(db, since, new Date().toISOString()), shapesFromDb(db)),
+    model,
+    ml: trainMl(model, arrivals, shapes, timetable, loadExternal(db, Date.parse(since)), now),
     bikeModel: trainBikeModel(loadBikeObs(db, since)),
   };
 }
 
-async function refreshTimetable() {
+export async function refreshTimetable() {
   const stops = db.prepare("SELECT code, lat, lng FROM stops").all() as { code: string; lat: number; lng: number }[];
   timetable = await loadTimetable(shapesFromDb(db), stops) ?? timetable;
   return timetable;
@@ -29,7 +36,7 @@ async function refreshTimetable() {
 
 // Backtest : testHours > 0, notés sur les N dernières heures, entraînés sur les `days` jours d'avant ;
 // sinon 70 % / 30 % de la période.
-function runBacktest(days: number, testHours: number) {
+export function runBacktest(days: number, testHours: number) {
   const r = db.prepare("SELECT MIN(arrived_at) AS a, MAX(arrived_at) AS b FROM arrivals WHERE arrived_at > ?")
     .get(minutesAgo(days * 1440 + testHours * 60)) as { a: string | null; b: string | null };
   if (!r.a || !r.b) return null;
@@ -39,6 +46,36 @@ function runBacktest(days: number, testHours: number) {
       : Date.parse(r.a) + 0.7 * (Date.parse(r.b) - Date.parse(r.a)),
   ).toISOString();
   return backtest(db, shapesFromDb(db), r.a, split, r.b, timetable);
+}
+
+const ML_WINDOWS = [[0.4, 0.55], [0.55, 0.7], [0.7, 1]];
+
+/**
+ * Validation du modèle ML sur 3 fenêtres de test disjointes des `days` derniers jours (entraîné sur tout ce qui précède
+ * chacune) : ML, modèle de médianes et Optymo, par tranche de délai. `beats` : le ML fait au moins aussi bien que les
+ * médianes en médiane et p90 sur les 3 fenêtres, et mieux sur l'une des deux, avec 30 cas au moins par fenêtre.
+ */
+export function validateMl(days: number) {
+  const r = db.prepare("SELECT MIN(arrived_at) AS a, MAX(arrived_at) AS b FROM arrivals WHERE arrived_at > ?")
+    .get(minutesAgo(days * 1440)) as { a: string | null; b: string | null };
+  if (!r.a || !r.b) return null;
+  const a = Date.parse(r.a), span = Date.parse(r.b) - a, shapes = shapesFromDb(db);
+  type S = ReturnType<typeof summary>;
+  const windows = ML_WINDOWS.map(([s, e]) => {
+    const split = new Date(a + s * span).toISOString(), to = new Date(a + e * span).toISOString();
+    const bt = backtest(db, shapes, r.a!, split, to, timetable);
+    const optymo = accuracy(split, to);
+    const pick = (row: Record<string, unknown> | undefined) => ({ model: (row?.model ?? null) as S, ml: (row?.ml ?? null) as S });
+    return {
+      split, to, trees: bt.ml.trees, samples: bt.ml.samples,
+      overall: { ...pick(bt.overall), optymo: optymo.overall },
+      byBucket: bt.byBucket.map((row) => ({ key: row.key, ...pick(row), optymo: optymo.byBucket.find((o) => o.key === row.key) ?? null })),
+    };
+  });
+  const beats = windows.every(({ trees, overall: { model: m, ml: l } }) =>
+    !!m && !!l && l.n >= 30 && trees > 0 && l.median <= m.median && l.p90 <= m.p90 && (l.median < m.median || l.p90 < m.p90)
+  );
+  return { at: new Date().toISOString(), days, windows, beats };
 }
 
 // Erreur des estimations Optymo : arrivée réelle (détectée par GPS) - heure annoncée, sur les annonces faites entre
@@ -110,7 +147,7 @@ function accuracy(since: string, until: string) {
   };
 }
 
-const jobs: Record<string, (...args: never[]) => unknown> = { train, refreshTimetable, runBacktest, accuracy };
+const jobs: Record<string, (...args: never[]) => unknown> = { train, refreshTimetable, runBacktest, accuracy, validateMl };
 
 // Une erreur est renvoyée à l'appelant au lieu de tuer le worker.
 self.onmessage = async ({ data: { id, kind, args } }: MessageEvent<{ id: number; kind: string; args: never[] }>) => {

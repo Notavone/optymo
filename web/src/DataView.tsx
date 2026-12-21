@@ -6,6 +6,13 @@ const fmt = (n: number) => n.toLocaleString("fr-FR", { maximumFractionDigits: 1 
 const signed = (n: number) => (Math.abs(n) < 0.05 ? "0" : `${n > 0 ? "+" : ""}${fmt(n)}`);
 const OPTYMO = "#9aa3b2";
 const OURS = "#3b7dd8";
+const ML = "#e08a2c";
+type SeriesKey = "optymo" | "ours" | "ml";
+const SERIES: { key: SeriesKey; label: string; color: string }[] = [
+  { key: "optymo", label: "Optymo", color: OPTYMO },
+  { key: "ours", label: "Optymouais", color: OURS },
+  { key: "ml", label: "Optymouais ML", color: ML },
+];
 
 type Metric = "median" | "p90" | "bias";
 const METRICS: { key: Metric; label: string; help: string }[] = [
@@ -16,7 +23,13 @@ const METRICS: { key: Metric; label: string; help: string }[] = [
 // Plus petit = meilleur ; pour le biais, c'est l'écart à zéro qui compte. Arrondi comme affiché : pas de vainqueur à égalité visible.
 const score = (s: Summary, m: Metric) => (s ? Math.abs(Math.round(s[m] * 10)) : Infinity);
 
-type Row = { key: string; optymo: Summary; ours: Summary };
+type Row = { key: string; optymo: Summary; ours: Summary; ml: Summary };
+/** La série gagnante d'une ligne pour une métrique : strictement meilleure que les autres. */
+const winner = (r: Row, m: Metric) => {
+  const s = SERIES.map((x) => score(r[x.key], m));
+  const best = Math.min(...s);
+  return s.filter((v) => v === best).length === 1 ? SERIES[s.indexOf(best)].key : null;
+};
 
 /** Associe les groupes Optymo et Optymouais de même clé (délai, heure, ligne). */
 function merge(optymo: Group[] = [], ours: BacktestRow[] = []): Row[] {
@@ -26,6 +39,7 @@ function merge(optymo: Group[] = [], ours: BacktestRow[] = []): Row[] {
     key,
     optymo: optymo.find((g) => g.key === key) ?? null,
     ours: ours.find((r) => r.key === key)?.model ?? null,
+    ml: ours.find((r) => r.key === key)?.ml ?? null,
   }));
 }
 
@@ -45,7 +59,7 @@ function CompareSection({ title, keyLabel, label, rows }: {
   title: string; keyLabel: string; label: (k: string) => string; rows: Row[];
 }) {
   const [metric, setMetric] = useState<Metric>("median");
-  const chart = rows.map((r) => ({ key: label(r.key), Optymo: r.optymo?.[metric], Optymouais: r.ours?.[metric] }));
+  const chart = rows.map((r) => ({ key: label(r.key), ...Object.fromEntries(SERIES.map((x) => [x.label, r[x.key]?.[metric]])) }));
   return (
     <section className="card">
       <div className="row">
@@ -63,8 +77,7 @@ function CompareSection({ title, keyLabel, label, rows }: {
               <YAxis width={56} tickFormatter={(v) => `${fmt(v)} min`} />
               <Tooltip formatter={(v) => `${fmt(Number(v))} min`} />
               <Legend />
-              <Bar dataKey="Optymo" fill={OPTYMO} />
-              <Bar dataKey="Optymouais" fill={OURS} />
+              {SERIES.map((x) => <Bar key={x.key} dataKey={x.label} fill={x.color} />)}
             </BarChart>
           </ResponsiveContainer>
           <div className="scroll-x">
@@ -72,24 +85,20 @@ function CompareSection({ title, keyLabel, label, rows }: {
               <thead>
                 <tr>
                   <th rowSpan={2}>{keyLabel}</th>
-                  {METRICS.map((m) => <th key={m.key} colSpan={2} title={m.help}>{m.label}</th>)}
-                  <th colSpan={2}>Prévisions évaluées</th>
+                  {METRICS.map((m) => <th key={m.key} colSpan={SERIES.length} title={m.help}>{m.label}</th>)}
+                  <th colSpan={SERIES.length}>Prévisions évaluées</th>
                 </tr>
-                <tr>{[...METRICS, null].flatMap((_, i) => [<th key={`o${i}`}>Optymo</th>, <th key={`m${i}`}>Optymouais</th>])}</tr>
+                <tr>{[...METRICS, null].flatMap((_, i) => SERIES.map((x) => <th key={`${x.key}${i}`}>{x.label}</th>))}</tr>
               </thead>
               <tbody>
                 {rows.map((r) => (
                   <tr key={r.key}>
                     <td>{label(r.key)}</td>
                     {METRICS.map((m) => {
-                      const [o, y] = [score(r.optymo, m.key), score(r.ours, m.key)];
-                      return [
-                        <Value key={`o${m.key}`} s={r.optymo} m={m.key} best={o < y} />,
-                        <Value key={`m${m.key}`} s={r.ours} m={m.key} best={y < o} />,
-                      ];
+                      const w = winner(r, m.key);
+                      return SERIES.map((x) => <Value key={`${x.key}${m.key}`} s={r[x.key]} m={m.key} best={w === x.key} />);
                     })}
-                    <td>{r.optymo ? fmt(r.optymo.n) : "–"}</td>
-                    <td>{r.ours ? fmt(r.ours.n) : "–"}</td>
+                    {SERIES.map((x) => <td key={`n${x.key}`}>{r[x.key] ? fmt(r[x.key]!.n) : "–"}</td>)}
                   </tr>
                 ))}
               </tbody>
@@ -101,18 +110,20 @@ function CompareSection({ title, keyLabel, label, rows }: {
   );
 }
 
-function Overview({ optymo, ours, baseline }: { optymo: Summary; ours: Summary; baseline: Summary }) {
+function Overview({ optymo, ours, ml, baseline }: { optymo: Summary; ours: Summary; ml: Summary; baseline: Summary }) {
+  const row: Row = { key: "all", optymo, ours, ml };
   return (
     <div className="cards">
       {METRICS.map((m) => {
-        const [o, y] = [score(optymo, m.key), score(ours, m.key)];
+        const w = winner(row, m.key);
         const show = (s: Summary) => (s ? `${m.key === "bias" ? signed(s[m.key]) : fmt(s[m.key])} min` : "–");
         return (
           <section key={m.key} className="card versus">
             <h3>{m.label}</h3>
             <div className="versus-values">
-              <div className={o < y ? "best" : ""}><b>{show(optymo)}</b><span>Optymo</span></div>
-              <div className={y < o ? "best" : ""}><b>{show(ours)}</b><span>Optymouais</span></div>
+              {SERIES.map((x) => (
+                <div key={x.key} className={w === x.key ? "best" : ""}><b>{show(row[x.key])}</b><span>{x.label}</span></div>
+              ))}
             </div>
             <p className="muted small">{m.help}</p>
             {m.key !== "bias" && baseline && (
@@ -124,8 +135,7 @@ function Overview({ optymo, ours, baseline }: { optymo: Summary; ours: Summary; 
       <section className="card versus">
         <h3>Prévisions évaluées</h3>
         <div className="versus-values">
-          <div><b>{optymo ? fmt(optymo.n) : "–"}</b><span>Optymo</span></div>
-          <div><b>{ours ? fmt(ours.n) : "–"}</b><span>Optymouais</span></div>
+          {SERIES.map((x) => <div key={x.key}><b>{row[x.key] ? fmt(row[x.key]!.n) : "–"}</b><span>{x.label}</span></div>)}
         </div>
         <p className="muted small">
           Optymo est relevé toutes les 2 min par arrêt, la position des bus toutes les 30 s : Optymouais a donc plus de
@@ -169,7 +179,25 @@ export default function DataView() {
         <ul className="small">
           <li><b>Optymo</b> : les temps d'attente affichés aux arrêts et sur le site officiel.</li>
           <li><b>Optymouais</b> : notre estimation, apprise sur les trajets passés et la position GPS des bus.</li>
+          <li>
+            <b>Optymouais ML</b> : la même, corrigée par un modèle d'apprentissage automatique qui tient compte de
+            l'allure récente des bus (bouchons), du retard sur l'horaire, de la météo, du calendrier et des perturbations.
+          </li>
         </ul>
+        {stats?.ml && (
+          <p className="muted small">
+            {stats.ml.active
+              ? "La correction ML est utilisée en direct : elle fait mieux que Optymouais sur les tests et sur la dernière heure."
+              : "La correction ML n'est pas encore utilisée en direct : elle doit d'abord faire mieux que Optymouais sur 3 périodes de test et sur la dernière heure."}
+            {stats.ml.live.n > 0 &&
+              ` Dernière heure : écart moyen ${fmt(stats.ml.live.model)} min sans ML, ${fmt(stats.ml.live.ml)} min avec (${fmt(stats.ml.live.n)} passages).`}
+          </p>
+        )}
+        {stats && stats.disruptions.length > 0 && (
+          <p className="small">
+            Perturbations en cours : {stats.disruptions.map((d) => `${d.label}${d.lignes.length ? ` (lignes ${d.lignes.join(", ")})` : ""}`).join(" ; ")}.
+          </p>
+        )}
         {bt && (
           <p className="muted small">
             Optymouais a appris sur {fmt(bt.trainSegments)} trajets entre arrêts jusqu'au {dateTime(bt.split)}. Les deux
@@ -182,7 +210,7 @@ export default function DataView() {
       {error && <p className="error">{error}</p>}
       {!bt ? <p className="muted">Pas encore assez de passages détectés.</p> : (
         <>
-          <Overview optymo={acc?.overall ?? null} ours={bt.overall.model} baseline={bt.overall.baseline} />
+          <Overview optymo={acc?.overall ?? null} ours={bt.overall.model} ml={bt.overall.ml} baseline={bt.overall.baseline} />
           <CompareSection
             title="Selon l'attente réelle" keyLabel="Attente"
             label={(k) => `${k.replace("-", " à ")} min`} rows={merge(acc?.byBucket, bt.byBucket)}

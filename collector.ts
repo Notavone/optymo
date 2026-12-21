@@ -1,5 +1,6 @@
 import { arrets } from "./arrets.ts";
 import type { Db } from "./db.ts";
+import { refreshCalendar, refreshTrafficInfos, refreshWeather } from "./external.ts";
 import { projectOnPath } from "./geoUtils.ts";
 import {
   fetchBikeStationHtml,
@@ -225,6 +226,16 @@ export function startCollector(db: Db) {
     }
     setTimeout(bikesTick, delay);
   }
+
+  // Données externes du modèle ML : météo chaque heure, infos trafic toutes les 10 min, calendrier chaque jour.
+  const every = (name: string, f: (db: Db) => Promise<void>, ms: number) => {
+    const run = () => f(db).catch((e) => console.error(`${name}:`, (e as Error).message));
+    run();
+    setInterval(run, ms);
+  };
+  every("météo", refreshWeather, 3600_000);
+  every("infos trafic", refreshTrafficInfos, 10 * 60_000);
+  every("calendrier", refreshCalendar, LINES_REFRESH_MS);
 
   refreshBikeStations().then(bikesTick);
   setInterval(refreshBikeStations, LINES_REFRESH_MS);

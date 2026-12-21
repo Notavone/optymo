@@ -98,7 +98,7 @@ export async function loadTimetable(shapes: Map<string, Shape>, ourStops: { code
   }
 }
 
-function activeServices(tt: Timetable, date: Temporal.PlainDate) {
+export function activeServices(tt: Timetable, date: Temporal.PlainDate) {
   const ymd = date.toString().replaceAll("-", "");
   if (!tt.active.has(ymd)) {
     const dow = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"][date.dayOfWeek - 1];

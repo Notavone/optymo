@@ -4,8 +4,10 @@ import { listDefects, reportDefect, voteDefect } from "./bikeDefects.ts";
 import { type BikeModel, forecastBikes, profileAt, trainBikeModel } from "./bikePredictor.ts";
 import { type Shape, startCollector } from "./collector.ts";
 import { openDb } from "./db.ts";
+import { detectDisruptions, loadExternal } from "./external.ts";
+import { type Ctx, emptyMl, mlFactor, type MlModel, paceIndex, paceObs } from "./features.ts";
 import { projectOnPath } from "./geoUtils.ts";
-import { type Model, nextStopIndex, predict, trainModel } from "./predictor.ts";
+import { loadArrivals, type Model, nextStopIndex, predict, trainModel } from "./predictor.ts";
 import { findTrip, type Timetable, type Trip } from "./timetable.ts";
 
 const db = openDb();
@@ -36,10 +38,11 @@ const inWorker = <T>(kind: string, ...args: unknown[]) =>
 const TRAIN_DAYS = 28;
 let model: Model = trainModel([], new Map());
 let bikeModel: BikeModel = trainBikeModel([]);
+let ml: MlModel = emptyMl();
 let modelAt = new Date().toISOString();
 const retrain = () =>
-  inWorker<{ model: Model; bikeModel: BikeModel }>("train", TRAIN_DAYS).then((r) => {
-    ({ model, bikeModel } = r);
+  inWorker<{ model: Model; ml: MlModel; bikeModel: BikeModel }>("train", TRAIN_DAYS).then((r) => {
+    ({ model, ml, bikeModel } = r);
     modelAt = new Date().toISOString();
   }).catch((e) => console.error("entraînement :", e.message));
 retrain();
@@ -51,6 +54,75 @@ const refreshTimetable = () =>
     .catch((e) => console.error("GTFS :", e.message));
 refreshTimetable();
 setInterval(refreshTimetable, 24 * 3600_000);
+
+// Correction ML (features.ts) : servie en direct seulement si elle bat le modèle de médianes à la fois sur les 3 fenêtres
+// du backtest (`validateMl`, chaque heure) et sur les arrivées réelles de la dernière heure (`trackLive`).
+type MlValidation = { at: string; beats: boolean; windows: unknown[] } | null;
+let mlValidation: MlValidation = null;
+const validate = () =>
+  inWorker<MlValidation>("validateMl", 7).then((v) => void (mlValidation = v)).catch((e) => console.error("validation ML :", e.message));
+setTimeout(validate, 5 * 60_000); // après le premier entraînement et le chargement du GTFS
+setInterval(validate, 3600_000);
+
+// Contexte des variables ML : allures des 90 dernières minutes et données externes, recalculé au plus toutes les 30 s.
+let ctxCache: { at: number; ctx: Ctx } | null = null;
+function liveCtx(): Ctx {
+  const now = Date.now();
+  if (!ctxCache || now - ctxCache.at > 30_000 || ctxCache.ctx.model !== model) {
+    const arr = loadArrivals(db, minutesAgo(90), new Date(now).toISOString());
+    const pace = paceIndex(paceObs(model, arr, shapesById()).map((x) => x.obs));
+    ctxCache = { at: now, ctx: { model, pace, ext: loadExternal(db, now - 3600_000) } };
+  }
+  return ctxCache.ctx;
+}
+
+// Suivi en direct : toutes les 2 min, prévisions brutes (médianes et ML) des 6 prochains arrêts de chaque bus, notées
+// quand le bus y passe. Erreurs absolues (min) gardées une heure.
+type Pending = { pupitre: string; stop: string; at: number; model: number; ml: number };
+let pendingLive: Pending[] = [];
+let liveErrs: { at: number; model: number; ml: number }[] = [];
+const LIVE_MIN_N = 30;
+const arrivalAfter = db.prepare("SELECT MIN(arrived_at) AS t FROM arrivals WHERE pupitre = ? AND stop_code = ? AND arrived_at > ? AND arrived_at < ?");
+function trackLive() {
+  const now = Date.now();
+  pendingLive = pendingLive.filter((p) => {
+    const r = arrivalAfter.get(p.pupitre, p.stop, new Date(p.at).toISOString(), new Date(p.at + 45 * 60_000).toISOString()) as { t: string | null };
+    if (r.t) {
+      const t = Date.parse(r.t);
+      liveErrs.push({ at: now, model: Math.abs(t - p.model) / 60_000, ml: Math.abs(t - p.ml) / 60_000 });
+      return false;
+    }
+    return now - p.at < 50 * 60_000;
+  });
+  liveErrs = liveErrs.filter((e) => e.at > now - 3600_000);
+  if (!ml.gbm.trees.length) return;
+  const c = liveCtx();
+  for (const me of seenBuses()) {
+    const t = Date.parse(me.b.horodate);
+    const factor = mlFactor(ml, c, me.shape, me.along, t, `${me.b.pupitre}|${me.b.course}`, me.trip);
+    const next = nextStopIndex(me.shape, me.along);
+    for (let k = next; k >= 0 && k < Math.min(next + 6, me.shape.stops.length); k++) {
+      const a = predict(model, me.shape, me.along, t, k, me.trip), b = predict(model, me.shape, me.along, t, k, me.trip, factor);
+      if (a && b) pendingLive.push({ pupitre: me.b.pupitre, stop: me.shape.stops[k].code, at: t, model: a.eta, ml: b.eta });
+    }
+  }
+}
+const mean = (xs: number[]) => xs.reduce((s, x) => s + x, 0) / (xs.length || 1);
+function mlStatus() {
+  const live = { n: liveErrs.length, model: mean(liveErrs.map((e) => e.model)), ml: mean(liveErrs.map((e) => e.ml)) };
+  const active = !!mlValidation?.beats && ml.gbm.trees.length > 0 && live.n >= LIVE_MIN_N && live.ml < live.model;
+  return { active, live, validation: mlValidation, trees: ml.gbm.trees.length, samples: ml.samples, trainedAt: ml.trainedAt ? new Date(ml.trainedAt).toISOString() : null };
+}
+let mlActive = false;
+setInterval(() => {
+  try {
+    trackLive();
+    mlActive = mlStatus().active;
+    detectDisruptions(db, shapesByLine, timetable, Date.now());
+  } catch (e) {
+    console.error("suivi ML / perturbations :", (e as Error).message);
+  }
+}, 2 * 60_000);
 
 // Dernière position de chaque bus actif + la précédente (pour le cap).
 app.get("/api/bus", (_, res) => {
@@ -197,13 +269,15 @@ const optymoEtas = (stop: string, b: LiveBus) =>
 function estimate(me: Seen, all: Seen[], target: number) {
   const { b, prev, shape, along, trip } = me;
   const t = Date.parse(b.horodate);
-  const r = predict(model, shape, along, t, target, trip);
+  // Correction ML seulement quand le garde-fou l'a validée (mlStatus).
+  const factor = mlActive ? mlFactor(ml, liveCtx(), shape, along, t, `${b.pupitre}|${b.course}`, trip) : undefined;
+  const r = predict(model, shape, along, t, target, trip, factor);
   if (!r) return null;
   const next = Math.min(nextStopIndex(shape, along), target);
   let delay = 0;
   if (prev && prev.lat === b.lat && prev.lng === b.lng && next >= 0) {
     const code = shape.stops[next].code;
-    const oursNext = predict(model, shape, along, t, next, trip)!.eta;
+    const oursNext = predict(model, shape, along, t, next, trip, factor)!.eta;
     delay = stillDelay(announcementForStill(optymoEtas(code, b), othersTo(code, me, all), oursNext, t), oursNext);
   }
   const code = shape.stops[target].code;
@@ -255,7 +329,7 @@ app.get("/api/stops/:code/predictions", (req, res) => {
       from_optymo,
     });
   }
-  res.json({ model_at: modelAt, segments: model.trainedOn, predictions: out.sort((a, b) => a.eta_at.localeCompare(b.eta_at)) });
+  res.json({ model_at: modelAt, segments: model.trainedOn, ml_active: mlActive, predictions: out.sort((a, b) => a.eta_at.localeCompare(b.eta_at)) });
 });
 
 // Backtest : entraîne sur les premiers 70 % de la période, évalue sur les 30 % suivants.
@@ -295,7 +369,11 @@ app.get("/api/stats", (req, res) => {
     }
   }
   const total = (t: string) => (db.prepare(`SELECT COUNT(*) AS n FROM ${t}`).get() as { n: number }).n;
+  const disruptions = loadExternal(db, Date.now()).disruptions.filter((d) => d.from <= Date.now() && Date.now() <= d.to)
+    .map(({ kind, label, lignes }) => ({ kind, label, lignes }));
   res.json({
+    ml: mlStatus(),
+    disruptions,
     totals: { positions: total("positions"), passages: total("passages"), arrivals: total("arrivals") },
     first: fetches.length ? new Date(fetches[0]).toISOString() : null,
     last: fetches.length ? new Date(fetches.at(-1)!).toISOString() : null,

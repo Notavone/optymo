@@ -46,6 +46,16 @@ export function openDb(path = "data/optymo.db") {
       defect_id INTEGER NOT NULL, present INTEGER NOT NULL, at TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS bike_defect_votes_defect ON bike_defect_votes (defect_id);
+    CREATE TABLE IF NOT EXISTS weather (
+      hour TEXT PRIMARY KEY, precip REAL, snow REAL, temp REAL
+    );
+    CREATE TABLE IF NOT EXISTS holidays (day TEXT PRIMARY KEY, label TEXT);
+    CREATE TABLE IF NOT EXISTS vacations (start TEXT NOT NULL, end TEXT NOT NULL, label TEXT, UNIQUE (start, end));
+    CREATE TABLE IF NOT EXISTS disruptions (
+      id INTEGER PRIMARY KEY, source TEXT NOT NULL, ref TEXT NOT NULL, kind TEXT NOT NULL, label TEXT,
+      lignes TEXT NOT NULL, shape_id TEXT, stop_code TEXT, first_seen TEXT NOT NULL, last_seen TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS disruptions_ref ON disruptions (source, ref, last_seen);
   `);
   return db;
 }

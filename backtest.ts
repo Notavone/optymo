@@ -2,6 +2,8 @@ import type { Shape } from "./collector.ts";
 import type { Db } from "./db.ts";
 import { projectOnPath } from "./geoUtils.ts";
 import { announcementForStill, announcementsOf, blendWithOptymo, stillDelay } from "./accuracy.ts";
+import { loadExternal } from "./external.ts";
+import { type Ctx, mlFactor, paceIndex, paceObs, trainMl } from "./features.ts";
 import { emptyModel, loadArrivals, type Model, nextStopIndex, predict, trainModel } from "./predictor.ts";
 import { findTrip, type Timetable } from "./timetable.ts";
 
@@ -31,13 +33,22 @@ type Pos = { pupitre: string; ligne: string; course: string; t: number; lat: num
  * Comme en direct, le modèle suit l'horaire théorique de la course (`findTrip`) et le départ d'un bus à l'arrêt est calé
  * sur l'annonce Optymo à son prochain arrêt (`stillDelay`), puis mêlé à l'annonce à l'arrêt visé (`blendWithOptymo`).
  * L'annonce d'un bus est retrouvée comme en direct, en alignant la page sur tous les bus de la ligne (`announcementsOf`).
+ * `ml` = le modèle de médianes corrigé par le modèle ML (features.ts) appris sur la même période, avec le même
+ * post-traitement ; ses variables ne voient que les passages finis avant chaque position.
  */
 export function backtest(db: Db, shapes: Map<string, Shape>, from: string, split: string, to: string, timetable: Timetable | null = null) {
+  const trainArr = loadArrivals(db, from, split);
+  const base = trainModel(trainArr, shapes);
+  const ext = loadExternal(db, Date.parse(from));
+  const ml = trainMl(base, trainArr, shapes, timetable, ext, Date.parse(split));
   const models: Record<string, Model> = {
-    model: trainModel(loadArrivals(db, from, split), shapes),
+    model: base,
+    ml: base,
     baseline: emptyModel(), // distance / vitesse fixe, pour mesurer l'apport de l'historique
   };
-  const test = loadArrivals(db, split, to);
+  const allArr = loadArrivals(db, from, to);
+  const ctx: Ctx = { model: base, pace: paceIndex(paceObs(base, allArr, shapes).map((x) => x.obs)), ext };
+  const test = allArr.filter((a) => a.t >= Date.parse(split));
   const positions = new Map<string, Pos[]>();
   for (const p of db.prepare(
     `SELECT pupitre, ligne, course, horodate, lat, lng FROM positions WHERE horodate >= ? AND horodate < ? ORDER BY pupitre, horodate`,
@@ -113,14 +124,15 @@ export function backtest(db: Db, shapes: Map<string, Shape>, from: string, split
       const still = prev?.course === p.course && prev.lat === p.lat && prev.lng === p.lng && next >= 0;
       for (const name of Object.keys(models)) {
         // La référence distance / vitesse reste brute : elle mesure l'apport de l'historique seul.
-        const trip = name === "model" ? findTrip(timetable, shape, al, p.t) : null;
-        const res = predict(models[name], shape, al, p.t, target, trip);
+        const trip = name !== "baseline" ? findTrip(timetable, shape, al, p.t) : null;
+        const factor = name === "ml" ? mlFactor(ml, ctx, shape, al, p.t, `${p.pupitre}|${p.course}`, trip) : undefined;
+        const res = predict(models[name], shape, al, p.t, target, trip, factor);
         if (!res) continue;
         let eta = res.eta;
-        if (name === "model") {
+        if (name !== "baseline") {
           if (still) {
             const code = shape.stops[next].code;
-            const oursNext = predict(models[name], shape, al, p.t, next, trip)!.eta;
+            const oursNext = predict(models[name], shape, al, p.t, next, trip, factor)!.eta;
             const own = announcementForStill(etasAt(code, p.t, shape.ligne, a.course), othersTo(models[name], code, p), oursNext, p.t);
             eta += stillDelay(own, oursNext);
           }
@@ -132,13 +144,15 @@ export function backtest(db: Db, shapes: Map<string, Shape>, from: string, split
     }
   }
 
+  const names = Object.keys(models);
   const rows = (d: (typeof dims)[number]) =>
-    [...new Set([...errors.model[d].keys(), ...errors.baseline[d].keys()])]
+    [...new Set(names.flatMap((n) => [...errors[n][d].keys()]))]
       .sort((x, y) => x.localeCompare(y, "fr", { numeric: true }))
-      .map((key) => ({ key, model: summarize(errors.model[d].get(key) ?? []), baseline: summarize(errors.baseline[d].get(key) ?? []) }));
+      .map((key) => ({ key, ...Object.fromEntries(names.map((n) => [n, summarize(errors[n][d].get(key) ?? [])])) }));
   return {
     from, split, to, trainSegments: models.model.trainedOn, testArrivals: test.length,
-    overall: rows("all")[0] ?? { key: "all", model: null, baseline: null },
+    ml: { samples: ml.samples, trees: ml.gbm.trees.length, validLoss: ml.validLoss, baseLoss: ml.baseLoss },
+    overall: rows("all")[0] ?? { key: "all", model: null, ml: null, baseline: null },
     byBucket: rows("bucket"), byHour: rows("hour"), byLigne: rows("ligne"),
   };
 }
