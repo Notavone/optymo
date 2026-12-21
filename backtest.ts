@@ -54,13 +54,12 @@ export function backtest(db: Db, shapes: Map<string, Shape>, from: string, split
       }
       const al = along.get(ck);
       if (al === null || al === undefined) continue;
+      // Horizon réel (et non prévu) : les deux modèles sont notés sur les mêmes cas.
+      const b = bucketOf(Math.round((a.t - p.t) / 60_000));
       for (const name of Object.keys(models)) {
         const res = predict(models[name], shape, al, p.t, target);
         if (!res) continue;
-        const horizonMin = Math.round((res.eta - p.t) / 60_000);
-        if (horizonMin > 30) continue;
         const m = errors[name];
-        const b = bucketOf(horizonMin);
         (m.get(b) ?? m.set(b, []).get(b)!).push((a.t - res.eta) / 60_000);
       }
     }

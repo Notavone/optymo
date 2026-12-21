@@ -20,7 +20,7 @@ export type BikeDefect = {
   id: number; label: string; created_at: string; present: number; fixed: number; last_vote_at: string; isFixed: boolean;
 };
 export type Passage = { rank: number; ligne: string; destination: string; raw: string; eta_at: string | null };
-export type Prediction = { pupitre: string; ligne: string; course: string; eta_at: string; minutes: number; learned: number };
+export type Prediction = { pupitre: string; ligne: string; course: string; eta_at: string; minutes: number; learned: number; from_optymo: boolean };
 export type Summary = { n: number; median: number; p90: number; bias: number } | null;
 export type Backtest = {
   from: string; split: string; to: string; trainSegments: number; testArrivals: number;

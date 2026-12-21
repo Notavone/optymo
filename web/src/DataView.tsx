@@ -41,7 +41,7 @@ function Comparison({ bt, acc }: { bt: NonNullable<Backtest>; acc: Accuracy | nu
         {fmt(bt.testArrivals)} passages réels jusqu'au {dateTime(bt.to)}. Erreur absolue médiane / 90 % en minutes (nombre de prévisions).
       </p>
       <table className="compare">
-        <thead><tr><th>Délai prévu (min)</th><th>Optymo</th><th>Notre modèle</th><th>Base distance/vitesse</th></tr></thead>
+        <thead><tr><th>Délai réel (min)</th><th>Optymo</th><th>Notre modèle</th><th>Base distance/vitesse</th></tr></thead>
         <tbody>
           {rows.map((r) => {
             const meds = [r.optymo, r.model, r.baseline].map((s) => s?.median ?? Infinity);
@@ -143,7 +143,7 @@ export default function DataView() {
       )}
       {acc && (
         <>
-          <ErrorChart title="Selon le délai annoncé (min)" data={acc.byBucket} />
+          <ErrorChart title="Selon le délai réel (min)" data={acc.byBucket} />
           <ErrorChart title="Selon l'heure de la journée" data={acc.byHour} />
           <section className="card">
             <h3>Par ligne</h3>

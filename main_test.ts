@@ -1,5 +1,5 @@
 import { assertAlmostEquals, assertEquals } from "@std/assert";
-import { matchSnapshot } from "./accuracy.ts";
+import { announcementForStill, matchSnapshot } from "./accuracy.ts";
 import { listDefects, reportDefect, voteDefect } from "./bikeDefects.ts";
 import { openDb } from "./db.ts";
 import { detectArrivals, type Shape } from "./collector.ts";
@@ -159,4 +159,13 @@ Deno.test("défauts vélo : vote majoritaire et re-signalement", () => {
   assertEquals(again !== id, true);
   assertEquals(listDefects(db, "123").map((d) => [d.id, d.isFixed]), [[again, false], [id, true]]);
   assertEquals(listDefects(db, "456"), []);
+});
+
+Deno.test("announcementForStill saute les bus qui précèdent un bus à l'arrêt", () => {
+  const m = (min: number) => min * 60_000;
+  // Notre modèle dit 5 min (bus supposé repartir aussitôt) ; Optymo annonce 1 min (bus devant) puis 9 min.
+  assertEquals(announcementForStill([m(1), m(9)], m(5)), m(9));
+  // Annonce un peu plus tôt que notre estimation (moins de 3 min) : c'est bien ce bus.
+  assertEquals(announcementForStill([m(1), m(4)], m(5)), m(4));
+  assertEquals(announcementForStill([m(1)], m(5)), null); // 4 min plus tôt : le bus devant
 });

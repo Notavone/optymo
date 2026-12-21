@@ -1,6 +1,6 @@
 import express from "express";
-import { matchSnapshot } from "./accuracy.ts";
-import { backtest } from "./backtest.ts";
+import { announcementForStill, matchSnapshot } from "./accuracy.ts";
+import { backtest, bucketOf } from "./backtest.ts";
 import { listDefects, reportDefect, voteDefect } from "./bikeDefects.ts";
 import { forecastBikes, loadBikeObs, profileAt, trainBikeModel } from "./bikePredictor.ts";
 import { type Shape, startCollector } from "./collector.ts";
@@ -138,10 +138,24 @@ function locate(b: LiveBus, prev: LiveBus | null, shapes: Map<string, Shape>) {
   return null;
 }
 
+// Notre estimation (ms), sauf pour un bus à l'arrêt (même position que la précédente) : le modèle ignore l'horaire
+// et sous-estime l'attente au terminus ou aux points de régulation, on reprend alors l'annonce Optymo de ce bus.
+function estimate(b: LiveBus, prev: LiveBus | null, stop: string, eta: number) {
+  if (!prev || prev.lat !== b.lat || prev.lng !== b.lng) return { eta, from_optymo: false };
+  const etas = (db.prepare(`
+    SELECT eta_at FROM passages
+    WHERE stop_code = ? AND fetched_at = (SELECT MAX(fetched_at) FROM passages WHERE stop_code = ?) AND fetched_at > ?
+      AND ligne = ? AND lower(destination) = lower(?) AND eta_at IS NOT NULL
+    ORDER BY rank`).all(stop, stop, minutesAgo(3), b.ligne, b.course) as { eta_at: string }[]).map((r) => Date.parse(r.eta_at));
+  const o = announcementForStill(etas, eta);
+  return o === null ? { eta, from_optymo: false } : { eta: Math.max(o, Date.now()), from_optymo: true };
+}
+
 // Prochain arrêt d'un bus : notre prévision et la dernière annonce Optymo pour ce bus (ligne + destination).
 app.get("/api/bus/:pupitre/next", (req, res) => {
   const [b, p] = liveBuses(req.params.pupitre);
-  const loc = b && locate(b, p?.course === b.course ? p : null, shapesById());
+  const prev = b && p?.course === b.course ? p : null;
+  const loc = b && locate(b, prev, shapesById());
   const target = loc ? loc.shape.stops.findIndex((s) => s.along >= loc.along) : -1;
   if (!loc || target < 0) {
     res.json({ stop: null });
@@ -150,6 +164,7 @@ app.get("/api/bus/:pupitre/next", (req, res) => {
   const stop = db.prepare("SELECT code, nom FROM stops WHERE code = ?").get(loc.shape.stops[target].code) as
     { code: string; nom: string } | undefined;
   const r = predict(model, loc.shape, loc.along, Date.parse(b.horodate), target);
+  const e = r && estimate(b, prev, loc.shape.stops[target].code, Math.max(r.eta, Date.now()));
   const optymo = db.prepare(`
     SELECT raw, eta_at, fetched_at FROM passages
     WHERE stop_code = ? AND fetched_at = (SELECT MAX(fetched_at) FROM passages WHERE stop_code = ?)
@@ -157,7 +172,7 @@ app.get("/api/bus/:pupitre/next", (req, res) => {
     ORDER BY rank LIMIT 1`).get(loc.shape.stops[target].code, loc.shape.stops[target].code, b.ligne, b.course) ?? null;
   res.json({
     stop: stop ?? { code: loc.shape.stops[target].code, nom: loc.shape.stops[target].code },
-    model: r ? { eta_at: new Date(Math.max(r.eta, Date.now())).toISOString() } : null,
+    model: e ? { eta_at: new Date(e.eta).toISOString(), from_optymo: e.from_optymo } : null,
     optymo,
   });
 });
@@ -181,7 +196,8 @@ app.get("/api/stops/:code/predictions", (req, res) => {
     if (target < 0) continue;
     const r = predict(model, shape, along, Date.parse(b.horodate), target);
     if (!r) continue;
-    const eta = Math.max(r.eta, now); // position vieille d'au plus 1 min : jamais dans le passé
+    // Position vieille d'au plus 1 min : jamais dans le passé.
+    const { eta, from_optymo } = estimate(b, prev, code, Math.max(r.eta, now));
     if (eta - now > 45 * 60_000) continue;
     out.push({
       pupitre: b.pupitre,
@@ -190,6 +206,7 @@ app.get("/api/stops/:code/predictions", (req, res) => {
       eta_at: new Date(eta).toISOString(),
       minutes: Math.round((eta - now) / 60_000),
       learned: Math.round(r.learned * 100) / 100,
+      from_optymo,
     });
   }
   res.json({ model_at: modelAt, segments: model.trainedOn, predictions: out.sort((a, b) => a.eta_at.localeCompare(b.eta_at)) });
@@ -298,8 +315,8 @@ app.get("/api/accuracy", (req, res) => {
   for (const { r, actual } of scored) {
     matched++;
     const errMin = (actual - Date.parse(r.eta_at)) / 60_000;
-    const etaMin = (Date.parse(r.eta_at) - Date.parse(r.fetched_at)) / 60_000;
-    const bucket = etaMin <= 2 ? "0-2" : etaMin <= 5 ? "3-5" : etaMin <= 10 ? "6-10" : "11-30";
+    // Délai réel, comme le backtest : Optymo et notre modèle sont classés de la même façon.
+    const bucket = bucketOf(Math.round((actual - Date.parse(r.fetched_at)) / 60_000));
     const hour = new Date(r.fetched_at).toLocaleString("fr-FR", { timeZone: "Europe/Paris", hour: "2-digit" });
     add(groups.bucket, bucket, errMin);
     add(groups.hour, hour, errMin);

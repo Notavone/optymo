@@ -64,7 +64,7 @@ function BikeForecastView({ code }: { code: string }) {
 
 type Next = { stop: null } | {
   stop: { code: string; nom: string };
-  model: { eta_at: string } | null;
+  model: { eta_at: string; from_optymo: boolean } | null;
   optymo: { raw: string; eta_at: string | null } | null;
 };
 
@@ -81,6 +81,7 @@ function NextStop({ pupitre }: { pupitre: string }) {
       Prochain arrêt : <b>{data.stop.nom}</b><br />
       Optymo : {data.optymo ? (data.optymo.eta_at ? inMin(data.optymo.eta_at) : data.optymo.raw) : "—"}<br />
       Modèle : {data.model ? inMin(data.model.eta_at) : "—"}
+      {data.model?.from_optymo && <span className="muted"> (bus à l'arrêt : horaire Optymo)</span>}
     </>
   );
 }

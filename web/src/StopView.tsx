@@ -63,8 +63,10 @@ export default function StopView({ code, onSelect, colors }: Props) {
                 {ours.predictions.map((p) => (
                   <tr key={p.pupitre}>
                     <td><Badge ligne={p.ligne} colors={colors} /></td>
-                    <td>{p.course} <span className="muted small">· véhicule {p.pupitre}</span></td>
-                    <td className="eta" title={`${Math.round(p.learned * 100)} % du trajet estimé à partir de l'historique`}>
+                    <td>
+                      {p.course} <span className="muted small">· véhicule {p.pupitre}{p.from_optymo && " · à l'arrêt, horaire Optymo"}</span>
+                    </td>
+                    <td className="eta" title={p.from_optymo ? "Bus à l'arrêt : heure reprise de l'annonce Optymo" : `${Math.round(p.learned * 100)} % du trajet estimé à partir de l'historique`}>
                       {p.minutes === 0 ? "A l'approche" : `${p.minutes} min`}
                     </td>
                   </tr>
