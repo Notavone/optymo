@@ -5,7 +5,7 @@ const COMMON = [
   "Selle qui descend toute seule", "Frein avant ne fonctionne pas", "Frein arrière ne fonctionne pas",
   "Frein qui frotte sur la roue", "Assistance électrique ne fonctionne pas", "Pneu crevé ou dégonflé",
   "Chaîne qui saute ou déraille", "Éclairage ne fonctionne pas", "Sonnette ne fonctionne pas", "Béquille cassée",
-  "Écran ou batterie ne fonctionne pas",
+  "Écran ou batterie ne fonctionne pas", "Le vélo ne se déverrouille pas", "Le vélo ne se verrouille pas",
 ];
 
 // Parcours guidé pour un défaut hors liste : zone → pièce → symptôme.
