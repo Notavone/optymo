@@ -65,7 +65,7 @@ function BikeForecastView({ code }: { code: string }) {
 type Next = { stop: null } | {
   stop: { code: string; nom: string };
   model: { eta_at: string; from_optymo: boolean } | null;
-  optymo: { raw: string; eta_at: string | null } | null;
+  optymo: { eta_at: string } | null; // annonce de ce bus (alignée côté serveur), absente si Optymo ne le liste pas
 };
 
 const inMin = (iso: string) => `${time(iso)} (${Math.max(0, Math.round((Date.parse(iso) - Date.now()) / 60_000))} min)`;
@@ -79,7 +79,7 @@ function NextStop({ pupitre }: { pupitre: string }) {
   return (
     <>
       Prochain arrêt : <b>{data.stop.nom}</b><br />
-      Optymo : {data.optymo ? (data.optymo.eta_at ? inMin(data.optymo.eta_at) : data.optymo.raw) : "—"}<br />
+      Optymo : {data.optymo ? inMin(data.optymo.eta_at) : "—"}<br />
       Modèle : {data.model ? inMin(data.model.eta_at) : "—"}
       {data.model?.from_optymo && <span className="muted"> (bus à l'arrêt : horaire Optymo)</span>}
     </>

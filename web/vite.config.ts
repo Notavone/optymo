@@ -3,5 +3,6 @@ import { defineConfig } from "vite";
 
 export default defineConfig({
   plugins: [react()],
-  server: { proxy: { "/api": "http://localhost:8000" } },
+  // fs.allow : StopView importe l'appariement du serveur (../accuracy.ts).
+  server: { proxy: { "/api": "http://localhost:8000" }, fs: { allow: [".."] } },
 });

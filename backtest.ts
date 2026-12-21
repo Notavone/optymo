@@ -1,7 +1,7 @@
 import type { Shape } from "./collector.ts";
 import type { Db } from "./db.ts";
 import { projectOnPath } from "./geoUtils.ts";
-import { blendWithOptymo, stillDelay } from "./accuracy.ts";
+import { announcementForStill, announcementsOf, blendWithOptymo, stillDelay } from "./accuracy.ts";
 import { emptyModel, loadArrivals, type Model, nextStopIndex, predict, trainModel } from "./predictor.ts";
 import { findTrip, type Timetable } from "./timetable.ts";
 
@@ -21,7 +21,7 @@ export function summarize(errs: number[]) {
   return { n: errs.length, median: q(0.5), p90: q(0.9), bias: errs.reduce((s, e) => s + e, 0) / errs.length };
 }
 
-type Pos = { pupitre: string; course: string; t: number; lat: number; lng: number };
+type Pos = { pupitre: string; ligne: string; course: string; t: number; lat: number; lng: number };
 
 /**
  * Entraîne sur les passages avant `split`, puis rejoue les positions après `split` :
@@ -29,6 +29,7 @@ type Pos = { pupitre: string; course: string; t: number; lat: number; lng: numbe
  * (même course, sans changement de course entre les deux). Erreur = réel - prévu, en minutes.
  * Comme en direct, le modèle suit l'horaire théorique de la course (`findTrip`) et le départ d'un bus à l'arrêt est calé
  * sur l'annonce Optymo à son prochain arrêt (`stillDelay`), puis mêlé à l'annonce à l'arrêt visé (`blendWithOptymo`).
+ * L'annonce d'un bus est retrouvée comme en direct, en alignant la page sur tous les bus de la ligne (`announcementsOf`).
  */
 export function backtest(db: Db, shapes: Map<string, Shape>, from: string, split: string, to: string, timetable: Timetable | null = null) {
   const models: Record<string, Model> = {
@@ -38,8 +39,8 @@ export function backtest(db: Db, shapes: Map<string, Shape>, from: string, split
   const test = loadArrivals(db, split, to);
   const positions = new Map<string, Pos[]>();
   for (const p of db.prepare(
-    `SELECT pupitre, course, horodate, lat, lng FROM positions WHERE horodate >= ? AND horodate < ? ORDER BY pupitre, horodate`,
-  ).iterate(new Date(Date.parse(split) - HORIZON_MS).toISOString(), to) as Iterable<{ pupitre: string; course: string; horodate: string; lat: number; lng: number }>) {
+    `SELECT pupitre, ligne, course, horodate, lat, lng FROM positions WHERE horodate >= ? AND horodate < ? ORDER BY pupitre, horodate`,
+  ).iterate(new Date(Date.parse(split) - HORIZON_MS).toISOString(), to) as Iterable<{ pupitre: string; ligne: string; course: string; horodate: string; lat: number; lng: number }>) {
     (positions.get(p.pupitre) ?? positions.set(p.pupitre, []).get(p.pupitre)!).push({ ...p, t: Date.parse(p.horodate) });
   }
 
@@ -54,6 +55,39 @@ export function backtest(db: Db, shapes: Map<string, Shape>, from: string, split
       .map((r) => Date.parse(r.eta_at));
 
   const along = new Map<string, number | null>(); // cache projection "pupitre|t|shape"
+  const alongOf = (p: Pos, shape: Shape) => {
+    const ck = `${p.pupitre}|${p.t}|${shape.shape_id}`;
+    if (!along.has(ck)) {
+      const pr = projectOnPath(shape.path, p);
+      along.set(ck, pr.offset <= BUS_ON_SHAPE_M ? pr.along : null);
+    }
+    return along.get(ck)!;
+  };
+
+  // Autres bus vus à t (dernière position de moins de 5 min, comme en direct), placés sur le tracé de leur prochain
+  // passage : l'annonce d'un bus se retrouve en alignant la page sur tous ceux de sa ligne et destination.
+  const testBy = new Map<string, typeof test>();
+  for (const a of test) (testBy.get(a.pupitre) ?? testBy.set(a.pupitre, []).get(a.pupitre)!).push(a);
+  const seenCache = new Map<number, { p: Pos; shape: Shape; al: number; trip: ReturnType<typeof findTrip> }[]>();
+  const seenAt = (t: number) => {
+    if (seenCache.has(t)) return seenCache.get(t)!;
+    const out = [];
+    for (const [pupitre, list] of positions) {
+      const p = list.findLast((x) => x.t <= t);
+      if (!p || p.t <= t - 5 * 60_000) continue;
+      const next = testBy.get(pupitre)?.find((a) => a.t >= p.t && a.course === p.course);
+      const shape = next && next.t - p.t <= HORIZON_MS ? shapes.get(next.shape_id) : undefined;
+      const al = shape ? alongOf(p, shape) : null;
+      if (shape && al !== null) out.push({ p, shape, al, trip: findTrip(timetable, shape, al, p.t) });
+    }
+    seenCache.set(t, out);
+    return out;
+  };
+  // Nos estimations à l'arrêt `stop` pour les autres bus de la ligne et destination de `p` (null : n'y vont pas).
+  const othersTo = (model: Model, stop: string, p: Pos) =>
+    seenAt(p.t).filter((x) => x.p.pupitre !== p.pupitre && x.p.ligne === p.ligne && x.p.course === p.course).map((x) =>
+      predict(model, x.shape, x.al, x.p.t, x.shape.stops.findIndex((s) => s.code === stop && s.along >= x.al), x.trip)?.eta ?? null
+    );
   // Erreurs par modèle, par découpage ("all", délai, heure, ligne) puis par clé.
   const dims = ["all", "bucket", "hour", "ligne"] as const;
   const errors = Object.fromEntries(Object.keys(models).map((n) => [n, Object.fromEntries(dims.map((d) => [d, new Map<string, number[]>()]))]));
@@ -69,13 +103,8 @@ export function backtest(db: Db, shapes: Map<string, Shape>, from: string, split
     let k = list.findLastIndex((p) => p.t < a.t);
     for (; k >= 0 && list[k].course === a.course && list[k].t >= Math.max(a.t - HORIZON_MS, Date.parse(split)); k--) {
       const p = list[k];
-      const ck = `${p.pupitre}|${p.t}|${shape.shape_id}`;
-      if (!along.has(ck)) {
-        const pr = projectOnPath(shape.path, p);
-        along.set(ck, pr.offset <= BUS_ON_SHAPE_M ? pr.along : null);
-      }
-      const al = along.get(ck);
-      if (al === null || al === undefined) continue;
+      const al = alongOf(p, shape);
+      if (al === null) continue;
       // Horizon réel (et non prévu) : les deux modèles sont notés sur les mêmes cas.
       const keys = { all: "all", bucket: bucketOf(Math.round((a.t - p.t) / 60_000)), hour: parisHour(p.t), ligne: shape.ligne };
       const prev = list[k - 1];
@@ -86,12 +115,17 @@ export function backtest(db: Db, shapes: Map<string, Shape>, from: string, split
         const trip = name === "model" ? findTrip(timetable, shape, al, p.t) : null;
         const res = predict(models[name], shape, al, p.t, target, trip);
         if (!res) continue;
-        const delay = still && name === "model"
-          ? stillDelay(etasAt(shape.stops[next].code, p.t, shape.ligne, a.course), predict(models[name], shape, al, p.t, next, trip)!.eta)
-          : 0;
-        const eta = name === "model"
-          ? blendWithOptymo(etasAt(a.stop_code, p.t, shape.ligne, a.course), res.eta + delay, p.t)
-          : res.eta;
+        let eta = res.eta;
+        if (name === "model") {
+          if (still) {
+            const code = shape.stops[next].code;
+            const oursNext = predict(models[name], shape, al, p.t, next, trip)!.eta;
+            const own = announcementForStill(etasAt(code, p.t, shape.ligne, a.course), othersTo(models[name], code, p), oursNext, p.t);
+            eta += stillDelay(own, oursNext);
+          }
+          const etas = etasAt(a.stop_code, p.t, shape.ligne, a.course);
+          eta = blendWithOptymo(announcementsOf(etas, [res.eta, ...othersTo(models[name], a.stop_code, p)], p.t)[0], eta, p.t);
+        }
         for (const d of dims) add(errors[name][d], keys[d], (a.t - eta) / 60_000);
       }
     }

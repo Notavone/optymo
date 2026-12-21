@@ -1,52 +1,89 @@
-const MAX_ERR_MS = 30 * 60_000;
-const STILL_TOLERANCE_MS = 3 * 60_000; // calé sur l'historique : 2 min prend trop souvent le bus suivant
+const MIN = 60_000;
 
 /**
- * Annonce Optymo (ms, triées) à reprendre pour un bus à l'arrêt, dont notre modèle prévoit `ours` :
- * la première qui ne tombe pas plus de 3 min avant `ours`. Le modèle ignore l'horaire et suppose que le bus repart
- * aussitôt, donc le bus ne peut guère arriver plus tôt ; les annonces plus tôt sont celles des bus qui le précèdent.
+ * Alignement global dans l'ordre de deux listes triées d'heures (ms) : chaque élément est associé au plus une fois et
+ * les paires ne se croisent pas, car les bus d'une même ligne et destination ne se doublent pas. Une paire coûte
+ * écart / tol(j) (≤ 1, sinon interdite), un élément laissé seul 0,5 : une paire n'est retenue que si elle vaut mieux
+ * que deux orphelins. Renvoie, pour chaque b[j], l'indice de son associé dans `a`, ou -1.
+ * Les appariements gloutons (le plus proche d'abord) prenaient l'annonce du bus suivant quand Optymo avait déjà retiré
+ * un bus de sa liste (mesuré sur l'historique : 7 % d'erreurs sous 2 min, 1 % ainsi).
  */
-export const announcementForStill = (etas: number[], ours: number) => etas.find((e) => e >= ours - STILL_TOLERANCE_MS) ?? null;
+export function alignInOrder(a: number[], b: number[], tol: (j: number) => number): number[] {
+  const SKIP = 0.5;
+  const cost = (i: number, j: number) => {
+    const c = Math.abs(a[i] - b[j]) / tol(j);
+    return c <= 1 ? c : Infinity;
+  };
+  const dp = Array.from({ length: a.length + 1 }, (_, i) => Array.from({ length: b.length + 1 }, (_, j) => (i + j) * SKIP));
+  for (let i = 1; i <= a.length; i++) {
+    for (let j = 1; j <= b.length; j++) {
+      dp[i][j] = Math.min(dp[i - 1][j] + SKIP, dp[i][j - 1] + SKIP, dp[i - 1][j - 1] + cost(i - 1, j - 1));
+    }
+  }
+  const out: number[] = new Array(b.length).fill(-1);
+  for (let i = a.length, j = b.length; i > 0 && j > 0;) {
+    if (dp[i][j] === dp[i - 1][j - 1] + cost(i - 1, j - 1)) out[--j] = --i;
+    else if (dp[i][j] === dp[i - 1][j] + SKIP) i--;
+    else j--;
+  }
+  return out;
+}
 
 /**
- * Retard (ms, ≥ 0) à ajouter au départ d'un bus à l'arrêt, d'après les annonces Optymo (`etas`) à son prochain arrêt,
- * où notre modèle le prévoit à `oursNext`. Il attend son horaire au terminus ou à un point de régulation, que seul
- * Optymo connaît ; le reste du trajet garde nos temps de parcours. Sans ce calage, l'attente manque à toutes les
- * prévisions lointaines (biais +7 min au-delà de 10 min pour un bus à l'arrêt).
+ * Annonce Optymo (ms) de chacun de nos bus à un arrêt : `etas` = annonces de la page pour une ligne et une destination,
+ * `ours` = nos estimations pour tous les bus de cette ligne et destination qui vont y passer (null : bus ignoré),
+ * vues à `now`. Tolérance 5 min + 30 % de l'horizon, calée sur l'historique. null : pas d'annonce pour ce bus
+ * (Optymo l'a déjà retiré, ou l'omet).
  */
-export const stillDelay = (etas: number[], oursNext: number) =>
-  Math.max(0, (announcementForStill(etas, oursNext) ?? oursNext) - oursNext);
+export function announcementsOf(etas: number[], ours: (number | null)[], now: number): (number | null)[] {
+  const a = [...etas].sort((x, y) => x - y);
+  const idx = ours.flatMap((x, i) => (x === null ? [] : [i])).sort((i, j) => ours[i]! - ours[j]!);
+  const b = idx.map((i) => ours[i]!);
+  const out: (number | null)[] = ours.map(() => null);
+  alignInOrder(a, b, (j) => 5 * MIN + 0.3 * Math.max(0, b[j] - now)).forEach((k, j) => k >= 0 && (out[idx[j]] = a[k]));
+  return out;
+}
 
-const BLEND_AHEAD_MS = 5 * 60_000; // en deçà, notre position GPS est plus sûre que l'annonce
-const BLEND_TOL_MS = 5 * 60_000; // au-delà, l'annonce est sans doute celle d'un autre bus
+const STILL_TOLERANCE_MS = 3 * MIN; // calé sur l'historique : 2 min prend trop souvent le bus suivant
+
+/**
+ * Annonce (ms) d'un bus à l'arrêt, que notre modèle prévoit à `ours` à son prochain arrêt : la première qui ne tombe pas
+ * plus de 3 min avant `ours`, parmi celles que `announcementsOf` n'attribue pas aux autres bus (`others` : nos
+ * estimations des autres bus de la ligne et destination, vus à `now`). Le modèle ignore l'attente à l'horaire, donc
+ * sa vraie annonce tombe souvent plus tard que `ours`, hors de la tolérance de `announcementsOf` (l'y soumettre
+ * dégradait le p90 à 11-30 min de 4,9 à 8,3 min au backtest).
+ */
+export function announcementForStill(etas: number[], others: (number | null)[], ours: number, now: number) {
+  const taken = new Set(announcementsOf(etas, others, now));
+  return [...etas].sort((x, y) => x - y).find((e) => !taken.has(e) && e >= ours - STILL_TOLERANCE_MS) ?? null;
+}
+
+/**
+ * Retard (ms, ≥ 0) à ajouter au départ d'un bus à l'arrêt, d'après son annonce Optymo `own` (`announcementForStill`) à son
+ * prochain arrêt, où notre modèle le prévoit à `oursNext`. Il attend son horaire au terminus ou à un point de
+ * régulation, que seul Optymo connaît ; le reste du trajet garde nos temps de parcours. Sans ce calage, l'attente manque
+ * à toutes les prévisions lointaines (biais +7 min au-delà de 10 min pour un bus à l'arrêt).
+ */
+export const stillDelay = (own: number | null, oursNext: number) => Math.max(0, (own ?? oursNext) - oursNext);
+
+const BLEND_AHEAD_MS = 5 * MIN; // en deçà, notre position GPS est plus sûre que l'annonce
 const BLEND_WEIGHT = 0.7; // part de notre estimation
 
 /**
- * Notre estimation `ours` (ms) pour un bus vu à `t`, mêlée à 30 % à l'annonce Optymo de ce bus à cet arrêt (`etas`) :
+ * Notre estimation `ours` (ms) pour un bus vu à `t`, mêlée à 30 % à son annonce Optymo à cet arrêt (`own`) :
  * nos erreurs (horaire ignoré) et celles d'Optymo (longs trajets) sont assez indépendantes pour se compenser en partie.
- * Seulement au-delà de 5 min. Backtest sur 3 fenêtres : p90 meilleur partout à 6-10 et 11-30 min.
+ * Seulement au-delà de 5 min. Backtest sur 3 fenêtres : p90 meilleur partout à 6-10 et 11-30 min. Depuis que l'annonce
+ * vient de `announcementsOf`, l'ancien plafond de 5 min d'écart est inutile (le retirer améliore un peu le p90).
  */
-export function blendWithOptymo(etas: number[], ours: number, t: number) {
-  if (ours - t < BLEND_AHEAD_MS) return ours;
-  const o = etas.reduce((best, e) => Math.abs(e - ours) < Math.abs(best - ours) ? e : best, Infinity);
-  return Math.abs(o - ours) <= BLEND_TOL_MS ? BLEND_WEIGHT * ours + (1 - BLEND_WEIGHT) * o : ours;
-}
+export const blendWithOptymo = (own: number | null, ours: number, t: number) =>
+  own === null || ours - t < BLEND_AHEAD_MS ? ours : BLEND_WEIGHT * ours + (1 - BLEND_WEIGHT) * own;
 
 /**
- * Associe les annonces d'une même page (même arrêt, ligne et destination, triées par rang)
- * aux arrivées détectées ensuite (triées), une arrivée par annonce, dans l'ordre.
- * Chaque annonce prend l'arrivée la plus proche de l'heure annoncée : un bus jamais annoncé
- * (ça arrive chez Optymo) est sauté au lieu de décaler toutes les associations.
- * Temps en ms epoch ; null = pas d'arrivée à moins de 30 min de l'heure annoncée.
+ * Associe les annonces d'une page (même arrêt, ligne et destination, triées) aux passages détectés ensuite (triés), par
+ * `alignInOrder` : un bus jamais annoncé (ça arrive chez Optymo) est sauté. Temps en ms epoch ; null = pas de passage
+ * à moins de 30 min. Tolérance large exprès : la resserrer (3 min + 30 % de l'horizon) écartait 11 % des annonces à
+ * 11-30 min et ramenait le p90 d'Optymo de 9 à 3 min, sans qu'on sache si c'était le mauvais bus ou une vraie grosse
+ * erreur ; notre backtest, lui, ne censure rien.
  */
-export function matchSnapshot(etas: number[], arrivals: number[]): (number | null)[] {
-  let p = 0;
-  return etas.map((eta) => {
-    if (p >= arrivals.length) return null;
-    let best = p;
-    while (best + 1 < arrivals.length && Math.abs(arrivals[best + 1] - eta) <= Math.abs(arrivals[best] - eta)) best++;
-    if (Math.abs(arrivals[best] - eta) > MAX_ERR_MS) return null;
-    p = best + 1;
-    return arrivals[best];
-  });
-}
+export const matchSnapshot = (etas: number[], arrivals: number[]): (number | null)[] =>
+  alignInOrder(arrivals, etas, () => 30 * MIN).map((i) => (i >= 0 ? arrivals[i] : null));

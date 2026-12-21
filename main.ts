@@ -1,5 +1,5 @@
 import express from "express";
-import { blendWithOptymo, matchSnapshot, stillDelay } from "./accuracy.ts";
+import { announcementForStill, announcementsOf, blendWithOptymo, matchSnapshot, stillDelay } from "./accuracy.ts";
 import { backtest, bucketOf, parisHour, summarize as summary } from "./backtest.ts";
 import { listDefects, reportDefect, voteDefect } from "./bikeDefects.ts";
 import { forecastBikes, loadBikeObs, profileAt, trainBikeModel } from "./bikePredictor.ts";
@@ -7,7 +7,7 @@ import { type Shape, startCollector } from "./collector.ts";
 import { openDb } from "./db.ts";
 import { projectOnPath } from "./geoUtils.ts";
 import { loadArrivals, nextStopIndex, predict, trainModel } from "./predictor.ts";
-import { findTrip, loadTimetable, type Timetable } from "./timetable.ts";
+import { findTrip, loadTimetable, type Timetable, type Trip } from "./timetable.ts";
 
 const db = openDb();
 const { recordStop, shapesByLine } = startCollector(db);
@@ -119,14 +119,14 @@ app.get("/api/stops/:code/passages", async (req, res) => {
 
 type LiveBus = { pupitre: string; ligne: string; course: string; horodate: string; lat: number; lng: number; rn: number };
 
-// Deux dernières positions (< 5 min) des bus, ou d'un seul bus.
-function liveBuses(pupitre?: string) {
+// Deux dernières positions (< 5 min) des bus.
+function liveBuses() {
   return db.prepare(`
     SELECT * FROM (
       SELECT pupitre, ligne, course, horodate, lat, lng,
         ROW_NUMBER() OVER (PARTITION BY pupitre ORDER BY horodate DESC) AS rn
-      FROM positions WHERE horodate > ? ${pupitre ? "AND pupitre = ?" : ""}
-    ) WHERE rn <= 2 ORDER BY pupitre, rn`).all(...(pupitre ? [minutesAgo(5), pupitre] : [minutesAgo(5)])) as LiveBus[];
+      FROM positions WHERE horodate > ?
+    ) WHERE rn <= 2 ORDER BY pupitre, rn`).all(minutesAgo(5)) as LiveBus[];
 }
 
 // Sens du bus : tracé de son dernier passage détecté sur cette course, sinon celui où il avance.
@@ -147,6 +147,26 @@ function locate(b: LiveBus, prev: LiveBus | null, shapes: Map<string, Shape>) {
   return null;
 }
 
+// Bus actifs placés sur leur tracé, avec leur course théorique.
+type Seen = { b: LiveBus; prev: LiveBus | null; shape: Shape; along: number; trip: Trip | null };
+function seenBuses(): Seen[] {
+  const shapes = shapesById();
+  const buses = liveBuses();
+  return buses.flatMap((b, i) => {
+    if (b.rn !== 1) return [];
+    const prev = buses[i + 1]?.pupitre === b.pupitre && buses[i + 1].course === b.course ? buses[i + 1] : null;
+    const loc = locate(b, prev, shapes);
+    return loc ? [{ b, prev, ...loc, trip: findTrip(timetable, loc.shape, loc.along, Date.parse(b.horodate)) }] : [];
+  });
+}
+
+// Nos estimations brutes à l'arrêt `stop` pour les autres bus de la ligne et destination de `me` (null : n'y vont pas).
+const othersTo = (stop: string, me: Seen, all: Seen[]) =>
+  all.filter((x) => x !== me && x.b.ligne === me.b.ligne && x.b.course === me.b.course).map((x) =>
+    predict(model, x.shape, x.along, Date.parse(x.b.horodate), x.shape.stops.findIndex((s) => s.code === stop && s.along >= x.along), x.trip)
+      ?.eta ?? null
+  );
+
 // Annonces Optymo (ms, par rang) pour ce bus à cet arrêt : dernière page lue, de moins de 3 min.
 const optymoEtas = (stop: string, b: LiveBus) =>
   (db.prepare(`
@@ -159,61 +179,55 @@ const optymoEtas = (stop: string, b: LiveBus) =>
 // vieille d'au plus 1 min). Bus à l'arrêt (même position que la précédente) : il peut attendre plus que l'horaire ne le
 // dit (régulation), on cale alors son départ sur l'annonce Optymo de ce bus à son prochain arrêt.
 // Au-delà de 5 min, l'estimation est mêlée à l'annonce Optymo à l'arrêt visé (`blendWithOptymo`).
-function estimate(b: LiveBus, prev: LiveBus | null, shape: Shape, along: number, target: number) {
+// L'annonce d'un bus est celle que lui attribue l'alignement de la page sur tous les bus de sa ligne (`all`).
+function estimate(me: Seen, all: Seen[], target: number) {
+  const { b, prev, shape, along, trip } = me;
   const t = Date.parse(b.horodate);
-  const trip = findTrip(timetable, shape, along, t);
   const r = predict(model, shape, along, t, target, trip);
   if (!r) return null;
   const next = Math.min(nextStopIndex(shape, along), target);
-  const still = prev && prev.lat === b.lat && prev.lng === b.lng && next >= 0;
-  const delay = still ? stillDelay(optymoEtas(shape.stops[next].code, b), predict(model, shape, along, t, next, trip)!.eta) : 0;
-  const eta = blendWithOptymo(optymoEtas(shape.stops[target].code, b), r.eta + delay, t);
-  return { eta: Math.max(eta, Date.now()), learned: r.learned, from_optymo: delay > 0 };
+  let delay = 0;
+  if (prev && prev.lat === b.lat && prev.lng === b.lng && next >= 0) {
+    const code = shape.stops[next].code;
+    const oursNext = predict(model, shape, along, t, next, trip)!.eta;
+    delay = stillDelay(announcementForStill(optymoEtas(code, b), othersTo(code, me, all), oursNext, t), oursNext);
+  }
+  const code = shape.stops[target].code;
+  const own = announcementsOf(optymoEtas(code, b), [r.eta, ...othersTo(code, me, all)], t)[0];
+  const eta = blendWithOptymo(own, r.eta + delay, t);
+  return { eta: Math.max(eta, Date.now()), learned: r.learned, from_optymo: delay > 0, own };
 }
 
-// Prochain arrêt d'un bus : notre prévision et la dernière annonce Optymo pour ce bus (ligne + destination).
+// Prochain arrêt d'un bus : notre prévision et l'annonce Optymo de ce bus (`estimate`), s'il en a une.
 app.get("/api/bus/:pupitre/next", (req, res) => {
-  const [b, p] = liveBuses(req.params.pupitre);
-  const prev = b && p?.course === b.course ? p : null;
-  const loc = b && locate(b, prev, shapesById());
-  const target = loc ? loc.shape.stops.findIndex((s) => s.along >= loc.along) : -1;
-  if (!loc || target < 0) {
+  const all = seenBuses();
+  const me = all.find((x) => x.b.pupitre === req.params.pupitre);
+  const target = me ? me.shape.stops.findIndex((s) => s.along >= me.along) : -1;
+  if (!me || target < 0) {
     res.json({ stop: null });
     return;
   }
-  const stop = db.prepare("SELECT code, nom FROM stops WHERE code = ?").get(loc.shape.stops[target].code) as
-    { code: string; nom: string } | undefined;
-  const e = estimate(b, prev, loc.shape, loc.along, target);
-  const optymo = db.prepare(`
-    SELECT raw, eta_at, fetched_at FROM passages
-    WHERE stop_code = ? AND fetched_at = (SELECT MAX(fetched_at) FROM passages WHERE stop_code = ?)
-      AND ligne = ? AND lower(destination) = lower(?)
-    ORDER BY rank LIMIT 1`).get(loc.shape.stops[target].code, loc.shape.stops[target].code, b.ligne, b.course) ?? null;
+  const code = me.shape.stops[target].code;
+  const stop = db.prepare("SELECT code, nom FROM stops WHERE code = ?").get(code) as { code: string; nom: string } | undefined;
+  const e = estimate(me, all, target);
   res.json({
-    stop: stop ?? { code: loc.shape.stops[target].code, nom: loc.shape.stops[target].code },
+    stop: stop ?? { code, nom: code },
     model: e ? { eta_at: new Date(e.eta).toISOString(), from_optymo: e.from_optymo } : null,
-    optymo,
+    optymo: e?.own ? { eta_at: new Date(e.own).toISOString() } : null,
   });
 });
 
 // Nos prévisions pour un arrêt, à partir des positions GPS actuelles et du modèle.
 app.get("/api/stops/:code/predictions", (req, res) => {
   const code = req.params.code;
-  const shapes = shapesById();
-  const buses = liveBuses();
-
+  const all = seenBuses();
   const now = Date.now();
   const out = [];
-  for (let i = 0; i < buses.length; i++) {
-    const b = buses[i];
-    if (b.rn !== 1) continue;
-    const prev = buses[i + 1]?.pupitre === b.pupitre && buses[i + 1].course === b.course ? buses[i + 1] : null;
-    const loc = locate(b, prev, shapes);
-    if (!loc) continue;
-    const { shape, along } = loc;
-    const target = shape.stops.findIndex((s) => s.code === code && s.along >= along);
+  for (const me of all) {
+    const b = me.b;
+    const target = me.shape.stops.findIndex((s) => s.code === code && s.along >= me.along);
     if (target < 0) continue;
-    const r = estimate(b, prev, shape, along, target);
+    const r = estimate(me, all, target);
     if (!r) continue;
     const { eta, from_optymo } = r;
     if (eta - now > 45 * 60_000) continue;

@@ -1,5 +1,5 @@
 import { assertAlmostEquals, assertEquals } from "@std/assert";
-import { announcementForStill, blendWithOptymo, matchSnapshot, stillDelay } from "./accuracy.ts";
+import { alignInOrder, announcementForStill, announcementsOf, blendWithOptymo, matchSnapshot, stillDelay } from "./accuracy.ts";
 import { listDefects, reportDefect, voteDefect } from "./bikeDefects.ts";
 import { openDb } from "./db.ts";
 import { detectArrivals, type Shape } from "./collector.ts";
@@ -60,9 +60,11 @@ Deno.test("matchSnapshot saute un bus non annoncé et n'utilise chaque arrivée 
   assertEquals(matchSnapshot([m(9)], [m(2.5), m(8.5)]), [m(8.5)]);
   // Deux annonces proches : chaque arrivée ne sert qu'une fois.
   assertEquals(matchSnapshot([m(3), m(4)], [m(3), m(12)]), [m(3), m(12)]);
-  // Une seule arrivée : la 2e annonce reste sans correspondance si elle est à plus de 30 min.
+  // Une seule arrivée : la 2e annonce reste sans correspondance ; au-delà de 30 min, aucune.
   assertEquals(matchSnapshot([m(3), m(9)], [m(3)]), [m(3), null]);
   assertEquals(matchSnapshot([m(3)], [m(40)]), [null]);
+  // Global plutôt que glouton : 5,5 est plus près de 5 que 4, mais le prendre laisserait 6 sans passage.
+  assertEquals(matchSnapshot([m(5), m(6)], [m(4), m(5.5)]), [m(4), m(5.5)]);
 });
 
 // Ligne fictive : arrêts a (0 m), b (500 m), c (1000 m).
@@ -171,25 +173,44 @@ Deno.test("défauts vélo : vote majoritaire et re-signalement", () => {
   assertEquals(listDefects(db, "456"), []);
 });
 
-Deno.test("announcementForStill saute les bus qui précèdent un bus à l'arrêt", () => {
+Deno.test("alignInOrder associe dans l'ordre, sans croisement, chaque élément au plus une fois", () => {
+  assertEquals(alignInOrder([1, 5, 9], [2, 8], () => 3), [0, 2]); // 5 reste seul : 8 est plus près de 9
+  assertEquals(alignInOrder([1, 5], [6, 2], () => 3), [-1, 0]); // pas de croisement : listes supposées triées
+  assertEquals(alignInOrder([10], [1], () => 3), [-1]); // au-delà de la tolérance
+});
+
+Deno.test("announcementsOf : un bus qu'Optymo a retiré de sa liste ne prend pas l'annonce du suivant", () => {
+  const m = (min: number) => min * 60_000;
+  // Cas réel (Rubans, 21/12 16h07) : le véhicule 3 arrive (nous : 1 min) ; Optymo ne liste plus que le suivant, à 9 min.
+  assertEquals(announcementsOf([m(9)], [m(1)], 0), [null]);
+  // Le suivant, s'il est vu, prend bien son annonce ; l'ordre de `ours` est libre.
+  assertEquals(announcementsOf([m(9)], [m(10), m(1)], 0), [m(9), null]);
+  assertEquals(announcementsOf([m(1.5), m(9)], [m(1), m(10)], 0), [m(1.5), m(9)]);
+  assertEquals(announcementsOf([m(9)], [null, m(8)], 0), [null, m(9)]);
+});
+
+Deno.test("announcementForStill saute les annonces des bus qui précèdent un bus à l'arrêt", () => {
   const m = (min: number) => min * 60_000;
   // Notre modèle dit 5 min (bus supposé repartir aussitôt) ; Optymo annonce 1 min (bus devant) puis 9 min.
-  assertEquals(announcementForStill([m(1), m(9)], m(5)), m(9));
-  // Annonce un peu plus tôt que notre estimation (moins de 3 min) : c'est bien ce bus.
-  assertEquals(announcementForStill([m(1), m(4)], m(5)), m(4));
-  assertEquals(announcementForStill([m(1)], m(5)), null); // 4 min plus tôt : le bus devant
+  assertEquals(announcementForStill([m(1), m(9)], [], m(5), 0), m(9));
+  // Annonce un peu plus tôt que notre estimation (moins de 3 min) : c'est bien ce bus...
+  assertEquals(announcementForStill([m(1), m(4)], [], m(5), 0), m(4));
+  // ... sauf si elle revient à un autre bus vu sur la ligne.
+  assertEquals(announcementForStill([m(1), m(4), m(12)], [m(3.5)], m(5), 0), m(12));
+  assertEquals(announcementForStill([m(1), m(9), m(20)], [m(8.5)], m(5), 0), m(20)); // 9 min : le bus derrière
+  assertEquals(announcementForStill([m(1)], [], m(5), 0), null); // 4 min plus tôt : le bus devant
 });
 
 Deno.test("stillDelay retarde un bus à l'arrêt jusqu'à son annonce au prochain arrêt, jamais l'avance", () => {
   const m = (min: number) => min * 60_000;
-  assertEquals(stillDelay([m(1), m(9)], m(5)), m(4)); // attend son horaire : 4 min de plus
-  assertEquals(stillDelay([m(4)], m(5)), 0); // annoncé plus tôt que nous : on garde notre temps
-  assertEquals(stillDelay([], m(5)), 0);
+  assertEquals(stillDelay(m(9), m(5)), m(4)); // attend son horaire : 4 min de plus
+  assertEquals(stillDelay(m(4), m(5)), 0); // annoncé plus tôt que nous : on garde notre temps
+  assertEquals(stillDelay(null, m(5)), 0);
 });
 
 Deno.test("blendWithOptymo mêle 30 % de l'annonce de ce bus, seulement au-delà de 5 min", () => {
   const m = (min: number) => min * 60_000;
-  assertAlmostEquals(blendWithOptymo([m(2), m(14)], m(10), 0), 0.7 * m(10) + 0.3 * m(14)); // l'annonce la plus proche
-  assertEquals(blendWithOptymo([m(5)], m(4), 0), m(4)); // moins de 5 min : notre position prime
-  assertEquals(blendWithOptymo([m(20)], m(10), 0), m(10)); // 10 min d'écart : sans doute un autre bus
+  assertAlmostEquals(blendWithOptymo(m(14), m(10), 0), 0.7 * m(10) + 0.3 * m(14));
+  assertEquals(blendWithOptymo(m(5), m(4), 0), m(4)); // moins de 5 min : notre position prime
+  assertEquals(blendWithOptymo(null, m(10), 0), m(10)); // pas d'annonce pour ce bus
 });

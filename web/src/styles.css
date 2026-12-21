@@ -78,7 +78,6 @@ th { color: #6b7280; font-weight: 600; }
 .kpi b { font-size: 1.4rem; font-variant-numeric: tabular-nums; }
 .kpi span { color: #6b7280; font-size: .85rem; }
 .gaps { margin: 0; padding-left: 1.1rem; font-size: .9rem; }
-.ours-title { margin-top: 1.5rem; }
 .compare td.best, .best { font-weight: 700; color: #1a7f37; }
 .compare th { text-align: center; }
 .scroll-x { overflow-x: auto; }
