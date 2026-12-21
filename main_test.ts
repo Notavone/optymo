@@ -152,9 +152,12 @@ Deno.test("trainBikeModel : médiane par créneau, repli sur l'heure puis sur la
 
   const now = Date.parse("2026-12-21T07:00:00Z");
   assertEquals(forecastBikes(m, "A", 6, 20, now, 0), 6); // maintenant = état actuel
-  assertAlmostEquals(forecastBikes(m, "A", 6, 20, now, 60), 10 + 4 * Math.exp(-60 / 45), 0.06); // l'écart s'estompe
+  assertEquals(forecastBikes(m, "A", 6, 20, now, 60), 14); // + variation habituelle de 8 h à 9 h (2 -> 10), vue 3 jours
   assertEquals(forecastBikes(m, "A", 12, 12, now, 60), 12); // jamais au-delà de la capacité
   assertEquals(forecastBikes(m, "C", 3, 10, now, 30), 3); // sans historique : état actuel
+  // Un seul jour connu : pas de variation fiable, état actuel.
+  const one = trainBikeModel([0, 1, 2].flatMap((k) => [at(`2026-12-14T07:0${k}:00Z`, 2), at(`2026-12-14T08:0${k}:00Z`, 10)]));
+  assertEquals(forecastBikes(one, "A", 6, 20, Date.parse("2026-12-21T07:00:00Z"), 60), 6);
 });
 
 Deno.test("défauts vélo : vote majoritaire et re-signalement", () => {

@@ -3,16 +3,17 @@ import { slotOf } from "./predictor.ts";
 
 // Profil de remplissage des stations e-VLS : médiane des vélos disponibles par station et créneau
 // (type de jour + heure de Paris), repli sur la médiane de l'heure tous jours confondus, puis de la station.
-// À court terme, l'écart actuel au profil s'estompe exponentiellement.
+// Prévision : état actuel + variation habituelle du profil d'ici l'échéance (voir forecastBikes).
 
 const MIN_N = 3; // observations minimales pour faire confiance à une médiane de créneau ou d'heure
-const DECAY_MIN = 45; // constante de temps (min) de l'écart au profil
+const MIN_DAYS = 3; // jours distincts avant de croire qu'une variation du profil se répète
 
 export type BikeObs = { station_code: string; t: number; available: number; capacity?: number };
 export type BikeModel = {
   slot: Map<string, number>; // "station|sem|07" -> médiane
   hour: Map<string, number>; // "station|07" -> médiane
   all: Map<string, number>; // station -> médiane
+  days: Map<string, number>; // clé de `slot` ou `hour` -> jours distincts observés
 };
 
 const median = (xs: number[]) => {
@@ -22,16 +23,22 @@ const median = (xs: number[]) => {
 
 export function trainBikeModel(obs: BikeObs[]): BikeModel {
   const slot = new Map<string, number[]>(), hour = new Map<string, number[]>(), all = new Map<string, number[]>();
+  const days = new Map<string, Set<number>>();
   const push = (m: Map<string, number[]>, k: string, v: number) => (m.get(k) ?? m.set(k, []).get(k)!).push(v);
   for (const o of obs) {
-    const s = slotOf(o.t);
-    push(slot, `${o.station_code}|${s}`, o.available);
-    push(hour, `${o.station_code}|${s.slice(4)}`, o.available);
+    const s = slotOf(o.t), day = Math.floor(o.t / 86_400_000);
+    for (const [m, k] of [[slot, `${o.station_code}|${s}`], [hour, `${o.station_code}|${s.slice(4)}`]] as const) {
+      push(m, k, o.available);
+      (days.get(k) ?? days.set(k, new Set()).get(k)!).add(day);
+    }
     push(all, o.station_code, o.available);
   }
   const medians = (m: Map<string, number[]>, minN: number) =>
     new Map([...m].filter(([, v]) => v.length >= minN).map(([k, v]) => [k, median(v)]));
-  return { slot: medians(slot, MIN_N), hour: medians(hour, MIN_N), all: medians(all, 1) };
+  return {
+    slot: medians(slot, MIN_N), hour: medians(hour, MIN_N), all: medians(all, 1),
+    days: new Map([...days].map(([k, v]) => [k, v.size])),
+  };
 }
 
 /** Vélos disponibles habituels à l'instant t (ms), null si la station n'a aucun historique. */
@@ -40,11 +47,21 @@ export function profileAt(m: BikeModel, code: string, t: number): number | null 
   return m.slot.get(`${code}|${s}`) ?? m.hour.get(`${code}|${s.slice(4)}`) ?? m.all.get(code) ?? null;
 }
 
-/** Prévision à now + minutes : profil + écart actuel au profil, amorti. Bornée à [0, capacité]. */
+/**
+ * Prévision à now + minutes : état actuel + variation habituelle du profil entre maintenant et l'échéance, lue au même
+ * niveau (créneau, sinon heure tous jours) et apprise sur au moins 3 jours ; sinon l'état actuel. Bornée à [0, capacité].
+ * L'ancienne formule (profil + écart actuel amorti en 45 min) tirait vers des profils d'un seul jour, ou vers la médiane
+ * de la station pour une heure jamais vue : sur 3 fenêtres de test, elle se trompait deux fois plus que l'état actuel.
+ */
 export function forecastBikes(m: BikeModel, code: string, available: number, capacity: number, now: number, minutes: number) {
-  const p0 = profileAt(m, code, now), p1 = profileAt(m, code, now + minutes * 60_000);
-  if (p0 === null || p1 === null) return available;
-  const v = p1 + (available - p0) * Math.exp(-minutes / DECAY_MIN);
+  const s0 = slotOf(now), s1 = slotOf(now + minutes * 60_000);
+  let v = available;
+  for (const [map, k0, k1] of [[m.slot, `${code}|${s0}`, `${code}|${s1}`], [m.hour, `${code}|${s0.slice(4)}`, `${code}|${s1.slice(4)}`]] as const) {
+    const p0 = map.get(k0), p1 = map.get(k1);
+    if (p0 === undefined || p1 === undefined || (m.days.get(k0) ?? 0) < MIN_DAYS || (m.days.get(k1) ?? 0) < MIN_DAYS) continue;
+    v = available + p1 - p0;
+    break;
+  }
   return Math.round(Math.min(capacity, Math.max(0, v)) * 10) / 10;
 }
 
