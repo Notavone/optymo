@@ -93,8 +93,8 @@ export default function MapView({ lines, colors, onStop, onReportBike }: Props) 
   const { data: stops } = usePoll<Stop[]>("/api/stops");
   const { data: bikes } = usePoll<BikeStation[]>("/api/bikes", 60_000);
   const [showBuses, setShowBuses] = useState(true);
-  const [showBikes, setShowBikes] = useState(true);
-  const [showSub, setShowSub] = useState(true);
+  const [showBikes, setShowBikes] = useState(false);
+  const [showSub, setShowSub] = useState(false);
   // Lignes suburbaines : tracés "SN…" chez Optymo (urbain : "UN…").
   const sub = new Set(lines.filter((l) => l.shape_id.startsWith("SN")).map((l) => l.ligne));
 
