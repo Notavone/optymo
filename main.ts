@@ -1,5 +1,5 @@
 import express from "express";
-import { matchSnapshot, stillDelay } from "./accuracy.ts";
+import { blendWithOptymo, matchSnapshot, stillDelay } from "./accuracy.ts";
 import { backtest, bucketOf, parisHour, summarize as summary } from "./backtest.ts";
 import { listDefects, reportDefect, voteDefect } from "./bikeDefects.ts";
 import { forecastBikes, loadBikeObs, profileAt, trainBikeModel } from "./bikePredictor.ts";
@@ -147,26 +147,28 @@ function locate(b: LiveBus, prev: LiveBus | null, shapes: Map<string, Shape>) {
   return null;
 }
 
+// Annonces Optymo (ms, par rang) pour ce bus à cet arrêt : dernière page lue, de moins de 3 min.
+const optymoEtas = (stop: string, b: LiveBus) =>
+  (db.prepare(`
+    SELECT eta_at FROM passages
+    WHERE stop_code = ? AND fetched_at = (SELECT MAX(fetched_at) FROM passages WHERE stop_code = ?) AND fetched_at > ?
+      AND ligne = ? AND lower(destination) = lower(?) AND eta_at IS NOT NULL
+    ORDER BY rank`).all(stop, stop, minutesAgo(3), b.ligne, b.course) as { eta_at: string }[]).map((r) => Date.parse(r.eta_at));
+
 // Notre estimation (ms) pour l'arrêt `target`, avec l'horaire théorique de la course, jamais dans le passé (position
 // vieille d'au plus 1 min). Bus à l'arrêt (même position que la précédente) : il peut attendre plus que l'horaire ne le
 // dit (régulation), on cale alors son départ sur l'annonce Optymo de ce bus à son prochain arrêt.
+// Au-delà de 5 min, l'estimation est mêlée à l'annonce Optymo à l'arrêt visé (`blendWithOptymo`).
 function estimate(b: LiveBus, prev: LiveBus | null, shape: Shape, along: number, target: number) {
   const t = Date.parse(b.horodate);
   const trip = findTrip(timetable, shape, along, t);
   const r = predict(model, shape, along, t, target, trip);
   if (!r) return null;
   const next = Math.min(nextStopIndex(shape, along), target);
-  if (!prev || prev.lat !== b.lat || prev.lng !== b.lng || next < 0) {
-    return { eta: Math.max(r.eta, Date.now()), learned: r.learned, from_optymo: false };
-  }
-  const stop = shape.stops[next].code;
-  const etas = (db.prepare(`
-    SELECT eta_at FROM passages
-    WHERE stop_code = ? AND fetched_at = (SELECT MAX(fetched_at) FROM passages WHERE stop_code = ?) AND fetched_at > ?
-      AND ligne = ? AND lower(destination) = lower(?) AND eta_at IS NOT NULL
-    ORDER BY rank`).all(stop, stop, minutesAgo(3), b.ligne, b.course) as { eta_at: string }[]).map((r) => Date.parse(r.eta_at));
-  const delay = stillDelay(etas, predict(model, shape, along, t, next, trip)!.eta);
-  return { eta: Math.max(r.eta + delay, Date.now()), learned: r.learned, from_optymo: delay > 0 };
+  const still = prev && prev.lat === b.lat && prev.lng === b.lng && next >= 0;
+  const delay = still ? stillDelay(optymoEtas(shape.stops[next].code, b), predict(model, shape, along, t, next, trip)!.eta) : 0;
+  const eta = blendWithOptymo(optymoEtas(shape.stops[target].code, b), r.eta + delay, t);
+  return { eta: Math.max(eta, Date.now()), learned: r.learned, from_optymo: delay > 0 };
 }
 
 // Prochain arrêt d'un bus : notre prévision et la dernière annonce Optymo pour ce bus (ligne + destination).

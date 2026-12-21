@@ -1,7 +1,7 @@
 import type { Shape } from "./collector.ts";
 import type { Db } from "./db.ts";
 import { projectOnPath } from "./geoUtils.ts";
-import { stillDelay } from "./accuracy.ts";
+import { blendWithOptymo, stillDelay } from "./accuracy.ts";
 import { emptyModel, loadArrivals, type Model, nextStopIndex, predict, trainModel } from "./predictor.ts";
 import { findTrip, type Timetable } from "./timetable.ts";
 
@@ -28,7 +28,7 @@ type Pos = { pupitre: string; course: string; t: number; lat: number; lng: numbe
  * pour chaque passage réel, prédit l'arrivée depuis chaque position du même bus dans les 30 min précédentes
  * (même course, sans changement de course entre les deux). Erreur = réel - prévu, en minutes.
  * Comme en direct, le modèle suit l'horaire théorique de la course (`findTrip`) et le départ d'un bus à l'arrêt est calé
- * sur l'annonce Optymo à son prochain arrêt (`stillDelay`).
+ * sur l'annonce Optymo à son prochain arrêt (`stillDelay`), puis mêlé à l'annonce à l'arrêt visé (`blendWithOptymo`).
  */
 export function backtest(db: Db, shapes: Map<string, Shape>, from: string, split: string, to: string, timetable: Timetable | null = null) {
   const models: Record<string, Model> = {
@@ -89,7 +89,10 @@ export function backtest(db: Db, shapes: Map<string, Shape>, from: string, split
         const delay = still && name === "model"
           ? stillDelay(etasAt(shape.stops[next].code, p.t, shape.ligne, a.course), predict(models[name], shape, al, p.t, next, trip)!.eta)
           : 0;
-        for (const d of dims) add(errors[name][d], keys[d], (a.t - res.eta - delay) / 60_000);
+        const eta = name === "model"
+          ? blendWithOptymo(etasAt(a.stop_code, p.t, shape.ligne, a.course), res.eta + delay, p.t)
+          : res.eta;
+        for (const d of dims) add(errors[name][d], keys[d], (a.t - eta) / 60_000);
       }
     }
   }

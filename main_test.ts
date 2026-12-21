@@ -1,5 +1,5 @@
 import { assertAlmostEquals, assertEquals } from "@std/assert";
-import { announcementForStill, matchSnapshot, stillDelay } from "./accuracy.ts";
+import { announcementForStill, blendWithOptymo, matchSnapshot, stillDelay } from "./accuracy.ts";
 import { listDefects, reportDefect, voteDefect } from "./bikeDefects.ts";
 import { openDb } from "./db.ts";
 import { detectArrivals, type Shape } from "./collector.ts";
@@ -185,4 +185,11 @@ Deno.test("stillDelay retarde un bus à l'arrêt jusqu'à son annonce au prochai
   assertEquals(stillDelay([m(1), m(9)], m(5)), m(4)); // attend son horaire : 4 min de plus
   assertEquals(stillDelay([m(4)], m(5)), 0); // annoncé plus tôt que nous : on garde notre temps
   assertEquals(stillDelay([], m(5)), 0);
+});
+
+Deno.test("blendWithOptymo mêle 30 % de l'annonce de ce bus, seulement au-delà de 5 min", () => {
+  const m = (min: number) => min * 60_000;
+  assertAlmostEquals(blendWithOptymo([m(2), m(14)], m(10), 0), 0.7 * m(10) + 0.3 * m(14)); // l'annonce la plus proche
+  assertEquals(blendWithOptymo([m(5)], m(4), 0), m(4)); // moins de 5 min : notre position prime
+  assertEquals(blendWithOptymo([m(20)], m(10), 0), m(10)); // 10 min d'écart : sans doute un autre bus
 });

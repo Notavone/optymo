@@ -17,6 +17,21 @@ export const announcementForStill = (etas: number[], ours: number) => etas.find(
 export const stillDelay = (etas: number[], oursNext: number) =>
   Math.max(0, (announcementForStill(etas, oursNext) ?? oursNext) - oursNext);
 
+const BLEND_AHEAD_MS = 5 * 60_000; // en deçà, notre position GPS est plus sûre que l'annonce
+const BLEND_TOL_MS = 5 * 60_000; // au-delà, l'annonce est sans doute celle d'un autre bus
+const BLEND_WEIGHT = 0.7; // part de notre estimation
+
+/**
+ * Notre estimation `ours` (ms) pour un bus vu à `t`, mêlée à 30 % à l'annonce Optymo de ce bus à cet arrêt (`etas`) :
+ * nos erreurs (horaire ignoré) et celles d'Optymo (longs trajets) sont assez indépendantes pour se compenser en partie.
+ * Seulement au-delà de 5 min. Backtest sur 3 fenêtres : p90 meilleur partout à 6-10 et 11-30 min.
+ */
+export function blendWithOptymo(etas: number[], ours: number, t: number) {
+  if (ours - t < BLEND_AHEAD_MS) return ours;
+  const o = etas.reduce((best, e) => Math.abs(e - ours) < Math.abs(best - ours) ? e : best, Infinity);
+  return Math.abs(o - ours) <= BLEND_TOL_MS ? BLEND_WEIGHT * ours + (1 - BLEND_WEIGHT) * o : ours;
+}
+
 /**
  * Associe les annonces d'une même page (même arrêt, ligne et destination, triées par rang)
  * aux arrivées détectées ensuite (triées), une arrivée par annonce, dans l'ordre.
