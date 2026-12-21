@@ -802,5 +802,6 @@ app.post("/api/bike-defects/:bike", (req, res) => {
 
 app.use(express.static("web/dist"));
 
-app.listen(8000);
-console.log(`Server is running on http://localhost:8000`);
+const port = Number(Deno.env.get("OPTYMO_PORT") || 8000);
+app.listen(port);
+console.log(`Server is running on http://localhost:${port}`);
