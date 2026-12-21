@@ -28,6 +28,18 @@ export function openDb(path = "data/optymo.db") {
       UNIQUE (pupitre, stop_code, arrived_at)
     );
     CREATE INDEX IF NOT EXISTS arrivals_stop ON arrivals (stop_code, ligne, arrived_at);
+    -- Pas de doublons, même si une collecte lente finit après la suivante ou si deux serveurs tournent : une position
+    -- plus ancienne que la dernière du bus est ignorée, comme un passage déjà vu dans les 10 min (même course, même tracé).
+    CREATE TRIGGER IF NOT EXISTS positions_in_order BEFORE INSERT ON positions
+    WHEN EXISTS (SELECT 1 FROM positions WHERE pupitre = NEW.pupitre AND horodate >= NEW.horodate)
+    BEGIN SELECT RAISE(IGNORE); END;
+    CREATE TRIGGER IF NOT EXISTS arrivals_once BEFORE INSERT ON arrivals
+    WHEN EXISTS (
+      SELECT 1 FROM arrivals WHERE pupitre = NEW.pupitre AND stop_code = NEW.stop_code
+        AND course IS NEW.course AND shape_id IS NEW.shape_id
+        AND arrived_at > strftime('%Y-%m-%dT%H:%M:%fZ', NEW.arrived_at, '-10 minutes')
+        AND arrived_at < strftime('%Y-%m-%dT%H:%M:%fZ', NEW.arrived_at, '+10 minutes'))
+    BEGIN SELECT RAISE(IGNORE); END;
     CREATE TABLE IF NOT EXISTS bike_stations (
       code TEXT PRIMARY KEY, nom TEXT NOT NULL, lat REAL NOT NULL, lng REAL NOT NULL, capacity INTEGER
     );

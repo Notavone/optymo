@@ -1,7 +1,22 @@
 import type { Shape } from "./collector.ts";
 import type { External } from "./external.ts";
-import { dayFold, emptyGbm, FOLDS, type Gbm, predictGbm, trainGbm } from "./ml.ts";
-import { type ArrivalRow, type Model, type SegmentFactor, segmentsOf, segmentTime, slotOf, trainModel } from "./predictor.ts";
+import {
+  dayFold,
+  emptyGbm,
+  FOLDS,
+  type Gbm,
+  predictGbm,
+  trainGbm,
+} from "./ml.ts";
+import {
+  type ArrivalRow,
+  type Model,
+  type SegmentFactor,
+  segmentsOf,
+  segmentTime,
+  slotOf,
+  trainModel,
+} from "./predictor.ts";
 import { findTrip, type Timetable, type Trip } from "./timetable.ts";
 
 // Correction ML des temps de parcours : pour chaque segment, le modèle apprend log(temps réel / temps du modèle de
@@ -9,29 +24,60 @@ import { findTrip, type Timetable, type Trip } from "./timetable.ts";
 // du bus, retard sur l'horaire, météo, calendrier, perturbations). Une correction nulle redonne le modèle de médianes.
 
 export const FEATURES = [
-  "heure", "jour", "distance", "log_base", "horizon", "allure_segment_15", "allure_ligne_30", "allure_reseau_30",
-  "allure_bus", "retard_horaire", "pluie", "neige", "temperature", "ferie", "vacances", "perturbation_ligne",
+  "heure",
+  "jour",
+  "distance",
+  "log_base",
+  "horizon",
+  "allure_segment_15",
+  "allure_ligne_30",
+  "allure_reseau_30",
+  "allure_bus",
+  "retard_horaire",
+  "pluie",
+  "neige",
+  "temperature",
+  "ferie",
+  "vacances",
+  "perturbation_ligne",
   "arret_saute",
 ] as const;
 
 const CLIP = 1; // log-ratio borné à [-1, 1] : un trou de données ne fait pas d'un segment un bouchon de 3 h
 const MAX_CORRECTION = 0.7; // facteur appliqué borné à [×0,5, ×2]
 const HORIZONS_MIN = [0, 5, 10, 20]; // délais d'anticipation simulés à l'entraînement
-const MAX_SAMPLES = 100_000; // shortcut: au-delà, un segment sur n de toute la période (entraînement ≈ 12 s), à revoir si la précision plafonne
+const MAX_SAMPLES = 100_000; // shortcut: au-delà, un segment sur n de toute la période (entraînement ≈ 6 s), à revoir si la précision plafonne
 const HALF_LIFE_MS = 7 * 86_400_000; // récence : un segment d'il y a 7 jours pèse moitié moins
 
 const clip = (x: number) => Math.max(-CLIP, Math.min(CLIP, x));
 const PARIS = new Intl.DateTimeFormat("fr-FR", {
-  timeZone: "Europe/Paris", hour: "2-digit", minute: "2-digit", hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit",
+  timeZone: "Europe/Paris",
+  hour: "2-digit",
+  minute: "2-digit",
+  hourCycle: "h23",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
 });
 /** "2026-12-21" et heure décimale à Paris. */
 export function parisTime(t: number) {
-  const p = Object.fromEntries(PARIS.formatToParts(t).map((x) => [x.type, x.value]));
-  return { day: `${p.year}-${p.month}-${p.day}`, hour: Number(p.hour) + Number(p.minute) / 60 };
+  const p = Object.fromEntries(
+    PARIS.formatToParts(t).map((x) => [x.type, x.value]),
+  );
+  return {
+    day: `${p.year}-${p.month}-${p.day}`,
+    hour: Number(p.hour) + Number(p.minute) / 60,
+  };
 }
 
 /** Segment parcouru : fin, clé, ligne, bus et log-ratio réel / modèle. */
-export type PaceObs = { end: number; key: string; ligne: string; bus: string; lr: number };
+export type PaceObs = {
+  end: number;
+  key: string;
+  ligne: string;
+  bus: string;
+  lr: number;
+};
 
 type Series = { ends: number[]; cum: number[] };
 /** Index des allures observées, pour des moyennes sur fenêtre glissante en O(log n). */
@@ -44,7 +90,10 @@ export function paceIndex(obs: PaceObs[]): PaceIndex {
     s.ends.push(o.end), s.cum.push(s.cum.at(-1)! + o.lr);
   };
   for (const o of [...obs].sort((a, b) => a.end - b.end)) {
-    add("net", o), add(`l|${o.ligne}`, o), add(`s|${o.key}`, o), add(`b|${o.bus}`, o);
+    add("net", o),
+      add(`l|${o.ligne}`, o),
+      add(`s|${o.key}`, o),
+      add(`b|${o.bus}`, o);
   }
   return { groups };
 }
@@ -59,7 +108,13 @@ const firstAfter = (xs: number[], t: number) => {
   return lo;
 };
 /** Moyenne des log-ratios du groupe finis dans ]q - win, q] ; NaN sous `minN` observations. */
-export function windowMean(ix: PaceIndex, group: string, q: number, winMs: number, minN = 1) {
+export function windowMean(
+  ix: PaceIndex,
+  group: string,
+  q: number,
+  winMs: number,
+  minN = 1,
+) {
   const s = ix.groups.get(group);
   if (!s) return NaN;
   const a = firstAfter(s.ends, q - winMs), b = firstAfter(s.ends, q);
@@ -83,18 +138,26 @@ export type DelayIndex = Map<string, { t: number[]; delay: number[] }>;
  * course de bus : recherchée à chaque position, c'était la plus proche, donc un bus très en retard semblait à l'heure
  * sur la course suivante. Même calcul à l'entraînement et en direct.
  */
-export function delayIndex(arrivals: ArrivalRow[], shapes: Map<string, Shape>, timetable: Timetable | null): DelayIndex {
+export function delayIndex(
+  arrivals: ArrivalRow[],
+  shapes: Map<string, Shape>,
+  timetable: Timetable | null,
+): DelayIndex {
   const out: DelayIndex = new Map();
   let trip: Trip | null = null;
   for (let k = 0; k < arrivals.length; k++) {
     const a = arrivals[k], p = arrivals[k - 1];
     const shape = shapes.get(a.shape_id);
     if (!shape) continue;
-    if (!p || p.pupitre !== a.pupitre || p.course !== a.course || p.shape_id !== a.shape_id || a.t - p.t > 20 * 60_000) {
+    if (
+      !p || p.pupitre !== a.pupitre || p.course !== a.course ||
+      p.shape_id !== a.shape_id || a.t - p.t > 20 * 60_000
+    ) {
       const s = shape.stops.find((x) => x.code === a.stop_code);
       trip = s ? findTrip(timetable, shape, s.along, a.t) : null;
     }
-    const sched = trip?.times.get(a.stop_code), bus = `${a.pupitre}|${a.course}`;
+    const sched = trip?.times.get(a.stop_code),
+      bus = `${a.pupitre}|${a.course}`;
     const d = out.get(bus) ?? out.set(bus, { t: [], delay: [] }).get(bus)!;
     d.t.push(a.t), d.delay.push(sched ? (a.t - sched.arr) / 60_000 : NaN);
   }
@@ -108,11 +171,23 @@ export function delayAt(ix: DelayIndex, bus: string, q: number) {
 }
 
 /** Contexte connu au moment de la prévision. */
-export type Ctx = { model: Model; pace: PaceIndex; delays: DelayIndex; ext: External };
+export type Ctx = {
+  model: Model;
+  pace: PaceIndex;
+  delays: DelayIndex;
+  ext: External;
+};
 export type BusState = { bus: string; delay: number }; // bus = "pupitre|course"
 
 /** Variables du segment `i` -> `i + 1` de `shape`, parcouru à partir de `start`, vu à l'instant `q` (q <= start). */
-export function segmentFeatures(c: Ctx, shape: Shape, i: number, startMs: number, q: number, st: BusState): number[] {
+export function segmentFeatures(
+  c: Ctx,
+  shape: Shape,
+  i: number,
+  startMs: number,
+  q: number,
+  st: BusState,
+): number[] {
   const start = Math.round(startMs);
   const { day, hour } = parisTime(start);
   const slot = slotOf(start);
@@ -138,7 +213,11 @@ export function segmentFeatures(c: Ctx, shape: Shape, i: number, startMs: number
     c.ext.holidays.has(day) ? 1 : 0,
     c.ext.vacations.some(([s, e]) => s <= start && start < e) ? 1 : 0,
     active.filter((d) => !d.stop && d.lignes.includes(shape.ligne)).length,
-    active.some((d) => d.shape === shape.shape_id && (d.stop === a || d.stop === b)) ? 1 : 0,
+    active.some((d) =>
+        d.shape === shape.shape_id && (d.stop === a || d.stop === b)
+      )
+      ? 1
+      : 0,
   ];
 }
 
@@ -147,7 +226,11 @@ export function segmentFeatures(c: Ctx, shape: Shape, i: number, startMs: number
  * Seuls les segments dont le modèle a un historique comptent : rapportée à distance / vitesse, l'allure ne dit rien du
  * trafic, et le ML apprenait sur cette référence des corrections qu'il appliquait ensuite aux médianes.
  */
-export function paceObs(model: Model | ((t: number) => Model), arrivals: ArrivalRow[], shapes: Map<string, Shape>) {
+export function paceObs(
+  model: Model | ((t: number) => Model),
+  arrivals: ArrivalRow[],
+  shapes: Map<string, Shape>,
+) {
   const modelAt = typeof model === "function" ? model : () => model;
   return segmentsOf(arrivals, shapes).flatMap((s) => {
     const base = segmentTime(modelAt(s.a.t), s.shape, s.i, slotOf(s.a.t));
@@ -163,8 +246,20 @@ export function paceObs(model: Model | ((t: number) => Model), arrivals: Arrival
   });
 }
 
-export type MlModel = { gbm: Gbm; samples: number; validLoss: number | null; baseLoss: number | null; trainedAt: number };
-export const emptyMl = (): MlModel => ({ gbm: emptyGbm(), samples: 0, validLoss: null, baseLoss: null, trainedAt: 0 });
+export type MlModel = {
+  gbm: Gbm;
+  samples: number;
+  validLoss: number | null;
+  baseLoss: number | null;
+  trainedAt: number;
+};
+export const emptyMl = (): MlModel => ({
+  gbm: emptyGbm(),
+  samples: 0,
+  validLoss: null,
+  baseLoss: null,
+  trainedAt: 0,
+});
 
 /**
  * Entraîne la correction sur des passages triés par (pupitre, t).
@@ -173,34 +268,68 @@ export const emptyMl = (): MlModel => ({ gbm: emptyGbm(), samples: 0, validLoss:
  * elles incluent le temps à prévoir. Les segments sans historique hors de leur jour sont écartés (`paceObs`) : avec un
  * seul jour de données, le modèle reste vide et les prévisions sont celles des médianes.
  */
-export function trainMl(arrivals: ArrivalRow[], shapes: Map<string, Shape>, timetable: Timetable | null, ext: External, now: number): MlModel {
-  const folds = Array.from({ length: FOLDS }, (_, f) => trainModel(arrivals.filter((a) => dayFold(a.t) !== f), shapes));
+export function trainMl(
+  arrivals: ArrivalRow[],
+  shapes: Map<string, Shape>,
+  timetable: Timetable | null,
+  ext: External,
+  now: number,
+): MlModel {
+  const folds = Array.from(
+    { length: FOLDS },
+    (_, f) => trainModel(arrivals.filter((a) => dayFold(a.t) !== f), shapes),
+  );
   const all = paceObs((t) => folds[dayFold(t)], arrivals, shapes);
   const pace = paceIndex(all.map((x) => x.obs));
   const delays = delayIndex(arrivals, shapes, timetable);
   const ctxs: Ctx[] = folds.map((model) => ({ model, pace, delays, ext }));
-  const X: number[][] = [], y: number[] = [], w: number[] = [], order: number[] = [];
+  const X: number[][] = [],
+    y: number[] = [],
+    w: number[] = [],
+    order: number[] = [];
   // Répartis sur toute la période : les plus récents seuls couvraient 2 jours, sans week-end ni jour férié à apprendre.
   const step = Math.ceil(all.length * HORIZONS_MIN.length / MAX_SAMPLES);
   for (const { seg, obs } of all.filter((_, i) => i % step === 0)) {
     for (const h of HORIZONS_MIN) {
       const q = seg.a.t - h * 60_000;
-      X.push(segmentFeatures(ctxs[dayFold(seg.a.t)], seg.shape, seg.i, seg.a.t, q, { bus: obs.bus, delay: delayAt(delays, obs.bus, q) }));
+      X.push(
+        segmentFeatures(ctxs[dayFold(seg.a.t)], seg.shape, seg.i, seg.a.t, q, {
+          bus: obs.bus,
+          delay: delayAt(delays, obs.bus, q),
+        }),
+      );
       y.push(obs.lr);
       w.push(Math.pow(0.5, (now - obs.end) / HALF_LIFE_MS));
       order.push(obs.end);
     }
   }
   const r = trainGbm(X, y, w, order);
-  return { gbm: r.model, samples: y.length, validLoss: r.validLoss, baseLoss: r.baseLoss, trainedAt: now };
+  return {
+    gbm: r.model,
+    samples: y.length,
+    validLoss: r.validLoss,
+    baseLoss: r.baseLoss,
+    trainedAt: now,
+  };
 }
 
 /** Correction ML d'une prévision faite à `t` pour un bus sur `shape`, à passer à `predict`. */
-export function mlFactor(ml: MlModel, c: Ctx, shape: Shape, t: number, bus: string): SegmentFactor | undefined {
+export function mlFactor(
+  ml: MlModel,
+  c: Ctx,
+  shape: Shape,
+  t: number,
+  bus: string,
+): SegmentFactor | undefined {
   if (!ml.gbm.trees.length) return undefined;
   const st = { bus, delay: delayAt(c.delays, bus, t) };
   return (i, start) => {
     const x = segmentFeatures(c, shape, i, Math.max(start, t), t, st);
-    return Math.exp(Math.max(-MAX_CORRECTION, Math.min(MAX_CORRECTION, predictGbm(ml.gbm, x))));
+    return Math.exp(
+      Math.max(
+        -MAX_CORRECTION,
+        Math.min(MAX_CORRECTION, predictGbm(ml.gbm, x)),
+      ),
+    );
   };
 }

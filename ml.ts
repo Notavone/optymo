@@ -3,7 +3,14 @@
 // nœud apprend de quel côté l'envoyer.
 
 /** Arbre à plat : nœud n feuille si f[n] < 0. Sinon x[f[n]] <= thr[n] (ou NaN et nanLeft[n]) va à left[n], le reste à right[n]. */
-export type Tree = { f: number[]; thr: number[]; nanLeft: boolean[]; left: number[]; right: number[]; value: number[] };
+export type Tree = {
+  f: number[];
+  thr: number[];
+  nanLeft: boolean[];
+  left: number[];
+  right: number[];
+  value: number[];
+};
 export type Gbm = { lr: number; trees: Tree[] };
 export const emptyGbm = (): Gbm => ({ lr: 0, trees: [] });
 
@@ -20,7 +27,9 @@ export function predictGbm(m: Gbm, x: number[]) {
     let n = 0;
     while (t.f[n] >= 0) {
       const v = x[t.f[n]];
-      n = (Number.isNaN(v) ? t.nanLeft[n] : v <= t.thr[n]) ? t.left[n] : t.right[n];
+      n = (Number.isNaN(v) ? t.nanLeft[n] : v <= t.thr[n])
+        ? t.left[n]
+        : t.right[n];
     }
     y += m.lr * t.value[n];
   }
@@ -39,7 +48,15 @@ export type GbmParams = {
   validShare: number; // part des échantillons les plus récents gardée pour la validation
 };
 const DEFAULTS: GbmParams = {
-  trees: 150, depth: 3, lr: 0.1, minLeaf: 30, delta: 0.3, lambda: 10, subsample: 0.6, patience: 20, validShare: 0.2,
+  trees: 150,
+  depth: 3,
+  lr: 0.1,
+  minLeaf: 30,
+  delta: 0.3,
+  lambda: 10,
+  subsample: 0.6,
+  patience: 20,
+  validShare: 0.2,
 };
 const BINS = 32;
 
@@ -73,13 +90,24 @@ const binOf = (edges: number[], v: number) => {
   return lo + 1;
 };
 
+/**
+ * Tirages pseudo-aléatoires reproductibles dans [0, 1]. Math.imul garde le produit exact : un produit ordinaire dépasse
+ * 2^53, perd ses chiffres de poids faible, et la suite bouclait après 16 404 tirages (un arbre en demande jusqu'à 80 000).
+ */
+export const seeded =
+  (seed: number) =>
+  () => ((seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff) /
+    0x7fffffff);
+
 const huberGrad = (r: number, d: number) => (r > d ? d : r < -d ? -d : r);
-const huberLoss = (r: number, d: number) => (Math.abs(r) <= d ? r * r / 2 : d * (Math.abs(r) - d / 2));
+const huberLoss = (
+  r: number,
+  d: number,
+) => (Math.abs(r) <= d ? r * r / 2 : d * (Math.abs(r) - d / 2));
 
 /**
  * Apprend y ≈ somme des arbres. `w` : poids des échantillons (récence). `order` : instant de chaque échantillon ; les plus
- * récents servent de validation pour choisir le nombre d'arbres (arrêt précoce), puis le modèle est réappris avec ce nombre
- * d'arbres sur tous les échantillons : sinon les plus récents, les plus utiles, ne serviraient jamais à l'apprentissage.
+ * récents servent de validation pour choisir le nombre d'arbres (arrêt précoce), puis le modèle garde ce nombre d'arbres.
  * Sans amélioration dès le premier arbre, le modèle reste vide (correction nulle).
  */
 export function trainGbm(
@@ -88,11 +116,13 @@ export function trainGbm(
   w: number[],
   order: number[],
   params: Partial<GbmParams> = {},
-): { model: Gbm; validLoss: number | null; baseLoss: number | null } {
+) {
   const p = { ...DEFAULTS, ...params };
   const n = y.length, nf = X[0]?.length ?? 0;
   const model: Gbm = { lr: p.lr, trees: [] };
-  if (n < 2 * p.minLeaf || !nf) return { model, validLoss: null, baseLoss: null };
+  if (n < 2 * p.minLeaf || !nf) {
+    return { model, validLoss: null, baseLoss: null };
+  }
   const byTime = [...Array(n).keys()].sort((a, b) => order[a] - order[b]);
   const nValid = Math.floor(n * p.validShare);
   const train = byTime.slice(0, n - nValid), valid = byTime.slice(n - nValid);
@@ -107,22 +137,35 @@ export function trainGbm(
   const g = new Float64Array(n);
   const validLossOf = () => {
     let s = 0, sw = 0;
-    for (const i of valid) (s += w[i] * huberLoss(y[i] - F[i], p.delta)), (sw += w[i]);
+    for (const i of valid) {
+      (s += w[i] * huberLoss(y[i] - F[i], p.delta)), (sw += w[i]);
+    }
     return sw ? s / sw : 0;
   };
   const baseLoss = validLossOf();
-  let best = baseLoss, bestTrees = 0, rng = 12345;
-  const rand = () => ((rng = (rng * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff);
+  let best = baseLoss, bestTrees = 0;
+  const rand = seeded(12345);
 
-  for (let it = 0; it < p.trees && (!nValid || it - bestTrees < p.patience); it++) {
+  for (let it = 0; it < p.trees && it - bestTrees < p.patience; it++) {
     for (const i of train) g[i] = huberGrad(y[i] - F[i], p.delta);
     const rows = train.filter(() => rand() < p.subsample);
-    const tree: Tree = { f: [], thr: [], nanLeft: [], left: [], right: [], value: [] };
+    const tree: Tree = {
+      f: [],
+      thr: [],
+      nanLeft: [],
+      left: [],
+      right: [],
+      value: [],
+    };
     const grow = (idx: number[], depth: number): number => {
       const node = tree.f.length;
       let S = 0, W = 0;
       for (const i of idx) (S += w[i] * g[i]), (W += w[i]);
-      tree.f.push(-1), tree.thr.push(0), tree.nanLeft.push(false), tree.left.push(-1), tree.right.push(-1);
+      tree.f.push(-1),
+        tree.thr.push(0),
+        tree.nanLeft.push(false),
+        tree.left.push(-1),
+        tree.right.push(-1);
       tree.value.push(S / (W + p.lambda));
       if (depth >= p.depth || W < 2 * p.minLeaf) return node;
       const parent = S * S / (W + p.lambda);
@@ -136,17 +179,25 @@ export function trainGbm(
         for (let k = 1; k < edges[f].length + 1; k++) {
           ls += hs[k], lw += hw[k];
           for (const nanLeft of [false, true]) {
-            const L = ls + (nanLeft ? hs[0] : 0), LW = lw + (nanLeft ? hw[0] : 0);
+            const L = ls + (nanLeft ? hs[0] : 0),
+              LW = lw + (nanLeft ? hw[0] : 0);
             const R = S - L, RW = W - LW;
             if (LW < p.minLeaf || RW < p.minLeaf) continue;
-            const gain = L * L / (LW + p.lambda) + R * R / (RW + p.lambda) - parent;
-            if (gain > bestGain) [bestGain, bf, bk, bNanLeft] = [gain, f, k, nanLeft];
+            const gain = L * L / (LW + p.lambda) + R * R / (RW + p.lambda) -
+              parent;
+            if (gain > bestGain) {
+              [bestGain, bf, bk, bNanLeft] = [gain, f, k, nanLeft];
+            }
           }
         }
       }
       if (bf < 0) return node;
-      const goLeft = (i: number) => (bins[bf][i] === 0 ? bNanLeft : bins[bf][i] <= bk);
-      tree.f[node] = bf, tree.thr[node] = edges[bf][bk - 1], tree.nanLeft[node] = bNanLeft;
+      const goLeft = (
+        i: number,
+      ) => (bins[bf][i] === 0 ? bNanLeft : bins[bf][i] <= bk);
+      tree.f[node] = bf,
+        tree.thr[node] = edges[bf][bk - 1],
+        tree.nanLeft[node] = bNanLeft;
       tree.left[node] = grow(idx.filter(goLeft), depth + 1);
       tree.right[node] = grow(idx.filter((i) => !goLeft(i)), depth + 1);
       return node;
@@ -156,9 +207,8 @@ export function trainGbm(
     const one = { lr: p.lr, trees: [tree] };
     for (let i = 0; i < n; i++) F[i] += predictGbm(one, X[i]);
     const loss = validLossOf();
-    if (!nValid || loss < best - 1e-6) [best, bestTrees] = [loss, model.trees.length];
+    if (loss < best - 1e-6) [best, bestTrees] = [loss, model.trees.length];
   }
   model.trees.length = bestTrees;
-  if (!nValid || !bestTrees) return { model, validLoss: best, baseLoss };
-  return { model: trainGbm(X, y, w, order, { ...p, trees: bestTrees, validShare: 0 }).model, validLoss: best, baseLoss };
+  return { model, validLoss: best, baseLoss };
 }
