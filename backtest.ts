@@ -11,8 +11,9 @@ const BUS_ON_SHAPE_M = 50;
 export const bucketOf = (min: number) => (min <= 2 ? "0-2" : min <= 5 ? "3-5" : min <= 10 ? "6-10" : "11-30");
 
 /** Heure de Paris ("07") d'un instant en ms : même découpage horaire pour Optymo et Optymouais. */
-export const parisHour = (t: number) =>
-  new Date(t).toLocaleString("fr-FR", { timeZone: "Europe/Paris", hour: "2-digit", hourCycle: "h23" }).slice(0, 2);
+// Un seul formateur : toLocaleString avec options en recrée un à chaque appel (~0,15 ms, des secondes sur un backtest).
+const PARIS_HOUR = new Intl.DateTimeFormat("fr-FR", { timeZone: "Europe/Paris", hour: "2-digit", hourCycle: "h23" });
+export const parisHour = (t: number) => PARIS_HOUR.format(t).slice(0, 2);
 
 export function summarize(errs: number[]) {
   if (!errs.length) return null;

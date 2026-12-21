@@ -1,13 +1,12 @@
 import express from "express";
-import { announcementForStill, announcementsOf, blendWithOptymo, matchSnapshot, stillDelay } from "./accuracy.ts";
-import { backtest, bucketOf, parisHour, summarize as summary } from "./backtest.ts";
+import { announcementForStill, announcementsOf, blendWithOptymo, stillDelay } from "./accuracy.ts";
 import { listDefects, reportDefect, voteDefect } from "./bikeDefects.ts";
-import { forecastBikes, loadBikeObs, profileAt, trainBikeModel } from "./bikePredictor.ts";
+import { type BikeModel, forecastBikes, profileAt, trainBikeModel } from "./bikePredictor.ts";
 import { type Shape, startCollector } from "./collector.ts";
 import { openDb } from "./db.ts";
 import { projectOnPath } from "./geoUtils.ts";
-import { loadArrivals, nextStopIndex, predict, trainModel } from "./predictor.ts";
-import { findTrip, loadTimetable, type Timetable, type Trip } from "./timetable.ts";
+import { type Model, nextStopIndex, predict, trainModel } from "./predictor.ts";
+import { findTrip, type Timetable, type Trip } from "./timetable.ts";
 
 const db = openDb();
 const { recordStop, shapesByLine } = startCollector(db);
@@ -17,26 +16,41 @@ app.use(express.json());
 const minutesAgo = (m: number) => new Date(Date.now() - m * 60_000).toISOString();
 const shapesById = () => new Map([...shapesByLine.values()].flat().map((s) => [s.shape_id, s]));
 
-// Modèle réentraîné toutes les 10 min sur les 28 derniers jours.
+// Calculs lourds (entraînements, horaires, backtest, précision) dans worker.ts : node:sqlite est synchrone et ils
+// bloquaient ici toute l'API et la collecte.
+const worker = new Worker(new URL("./worker.ts", import.meta.url), { type: "module" });
+const pending = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
+let nextJob = 0;
+worker.onmessage = ({ data }: MessageEvent<{ id: number; result?: unknown; error?: string }>) => {
+  const p = pending.get(data.id)!;
+  pending.delete(data.id);
+  data.error === undefined ? p.resolve(data.result) : p.reject(new Error(data.error));
+};
+const inWorker = <T>(kind: string, ...args: unknown[]) =>
+  new Promise<T>((resolve, reject) => {
+    pending.set(++nextJob, { resolve: resolve as (v: unknown) => void, reject });
+    worker.postMessage({ id: nextJob, kind, args });
+  });
+
+// Modèle réentraîné toutes les 10 min sur les 28 derniers jours ; vide (distance / vitesse) jusqu'au premier entraînement.
 const TRAIN_DAYS = 28;
-const train = () => trainModel(loadArrivals(db, minutesAgo(TRAIN_DAYS * 1440), new Date().toISOString()), shapesById());
-const trainBikes = () => trainBikeModel(loadBikeObs(db, minutesAgo(TRAIN_DAYS * 1440)));
-let model = train();
-let bikeModel = trainBikes();
+let model: Model = trainModel([], new Map());
+let bikeModel: BikeModel = trainBikeModel([]);
 let modelAt = new Date().toISOString();
+const retrain = () =>
+  inWorker<{ model: Model; bikeModel: BikeModel }>("train", TRAIN_DAYS).then((r) => {
+    ({ model, bikeModel } = r);
+    modelAt = new Date().toISOString();
+  }).catch((e) => console.error("entraînement :", e.message));
+retrain();
+setInterval(retrain, 10 * 60_000);
 // Horaires théoriques (GTFS), rechargés chaque jour ; sans eux le modèle ignore seulement les attentes à l'horaire.
 let timetable: Timetable | null = null;
-const refreshTimetable = async () => {
-  const stops = db.prepare("SELECT code, lat, lng FROM stops").all() as { code: string; lat: number; lng: number }[];
-  timetable = await loadTimetable(shapesById(), stops) ?? timetable;
-};
+const refreshTimetable = () =>
+  inWorker<Timetable | null>("refreshTimetable").then((t) => void (timetable = t ?? timetable))
+    .catch((e) => console.error("GTFS :", e.message));
 refreshTimetable();
 setInterval(refreshTimetable, 24 * 3600_000);
-setInterval(() => {
-  model = train();
-  bikeModel = trainBikes();
-  modelAt = new Date().toISOString();
-}, 10 * 60_000);
 
 // Dernière position de chaque bus actif + la précédente (pour le cap).
 app.get("/api/bus", (_, res) => {
@@ -245,9 +259,9 @@ app.get("/api/stops/:code/predictions", (req, res) => {
 });
 
 // Backtest : entraîne sur les premiers 70 % de la période, évalue sur les 30 % suivants.
-// shortcut: recalculé au plus toutes les 10 min, en mémoire ; à mettre en tâche de fond si ça devient lent.
+// Recalculé au plus toutes les 10 min (worker.ts), en mémoire.
 const backtestCache = new Map<string, { at: number; result: unknown }>();
-app.get("/api/model/backtest", (req, res) => {
+app.get("/api/model/backtest", async (req, res) => {
   const days = Number(req.query.days ?? 7);
   // testHours : notés sur les N dernières heures, entraînés sur les `days` jours d'avant (sinon 70 % / 30 % de la période).
   const testHours = Number(req.query.testHours ?? 0);
@@ -257,20 +271,13 @@ app.get("/api/model/backtest", (req, res) => {
     res.json(cached.result);
     return;
   }
-  const r = db.prepare("SELECT MIN(arrived_at) AS a, MAX(arrived_at) AS b FROM arrivals WHERE arrived_at > ?")
-    .get(minutesAgo(days * 1440 + testHours * 60)) as { a: string | null; b: string | null };
-  if (!r.a || !r.b) {
-    res.json(null);
-    return;
+  try {
+    const result = await inWorker("runBacktest", days, testHours);
+    backtestCache.set(key, { at: Date.now(), result });
+    res.json(result);
+  } catch (e) {
+    res.status(500).json({ error: (e as Error).message });
   }
-  const split = new Date(
-    testHours > 0
-      ? Math.max(Date.parse(r.a), Date.parse(r.b) - testHours * 3600_000)
-      : Date.parse(r.a) + 0.7 * (Date.parse(r.b) - Date.parse(r.a)),
-  ).toISOString();
-  const result = backtest(db, shapesById(), r.a, split, r.b, timetable);
-  backtestCache.set(key, { at: Date.now(), result });
-  res.json(result);
 });
 
 // Volumes par jour (UTC) et trous de collecte (> 5 min sans relevé de positions).
@@ -304,79 +311,15 @@ app.get("/api/stats", (req, res) => {
 // Erreur des estimations Optymo : arrivée réelle (détectée par GPS) - heure annoncée.
 // `from`/`to` (ISO) restreignent aux annonces faites dans la fenêtre de test du backtest, pour comparer à Optymouais.
 const ISO_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
-app.get("/api/accuracy", (req, res) => {
+app.get("/api/accuracy", async (req, res) => {
   const days = Number(req.query.days ?? 7);
   const [qFrom, qTo] = [req.query.from, req.query.to].map((v) => typeof v === "string" && ISO_RE.test(v) ? v : null);
-  const since = qFrom ?? minutesAgo(days * 1440);
   const until = qTo && qTo < minutesAgo(30) ? qTo : minutesAgo(30);
-  // Seules les annonces relatives ("approche", "N min") à 30 min max, et dont l'issue est connue
-  // (heure annoncée + 30 min dépassée), sont évaluées.
-  // shortcut: charge toutes les annonces de la période en mémoire ; à passer en agrégats SQL si ça devient lent.
-  const rows = db.prepare(`
-    SELECT stop_code, ligne, lower(destination) AS dest, fetched_at, eta_at
-    FROM passages
-    WHERE fetched_at > ? AND fetched_at < ? AND eta_at IS NOT NULL AND eta_at < ?
-      AND (raw LIKE '%approche%' OR raw LIKE '% min%')
-      AND eta_at <= strftime('%Y-%m-%dT%H:%M:%fZ', fetched_at, '+30 minutes')
-    ORDER BY stop_code, fetched_at, ligne, dest, rank`)
-    .all(since, until, minutesAgo(30)) as { stop_code: string; ligne: string; dest: string; fetched_at: string; eta_at: string }[];
-
-  const arrivals = new Map<string, string[]>(); // "arrêt|ligne|destination" -> heures triées
-  for (const a of db.prepare(
-    `SELECT stop_code, ligne, lower(course) AS dest, arrived_at FROM arrivals WHERE arrived_at > ? ORDER BY arrived_at`,
-  ).iterate(new Date(Date.parse(since) - 60_000).toISOString()) as Iterable<{ stop_code: string; ligne: string; dest: string; arrived_at: string }>) {
-    const key = `${a.stop_code}|${a.ligne}|${a.dest}`;
-    (arrivals.get(key) ?? arrivals.set(key, []).get(key)!).push(a.arrived_at);
+  try {
+    res.json(await inWorker("accuracy", qFrom ?? minutesAgo(days * 1440), until));
+  } catch (e) {
+    res.status(500).json({ error: (e as Error).message });
   }
-  const firstAtOrAfter = (list: string[], t: string) => {
-    let lo = 0, hi = list.length;
-    while (lo < hi) {
-      const mid = (lo + hi) >> 1;
-      if (list[mid] < t) lo = mid + 1;
-      else hi = mid;
-    }
-    return lo;
-  };
-
-  const groups = { all: new Map<string, number[]>(), bucket: new Map<string, number[]>(), hour: new Map<string, number[]>(), ligne: new Map<string, number[]>() };
-  const add = (m: Map<string, number[]>, k: string, v: number) => (m.get(k) ?? m.set(k, []).get(k)!).push(v);
-  // Regroupe les lignes consécutives d'une même page (arrêt, relevé, ligne, destination) et les associe.
-  const scored: { r: (typeof rows)[number]; actual: number }[] = [];
-  for (let i = 0; i < rows.length;) {
-    const r0 = rows[i];
-    let j = i;
-    while (j < rows.length && rows[j].stop_code === r0.stop_code && rows[j].fetched_at === r0.fetched_at &&
-      rows[j].ligne === r0.ligne && rows[j].dest === r0.dest) j++;
-    const group = rows.slice(i, j);
-    const list = arrivals.get(`${r0.stop_code}|${r0.ligne}|${r0.dest}`) ?? [];
-    const from = firstAtOrAfter(list, new Date(Date.parse(r0.fetched_at) - 60_000).toISOString());
-    const matches = matchSnapshot(group.map((r) => Date.parse(r.eta_at)), list.slice(from, from + group.length + 5).map(Date.parse));
-    group.forEach((r, k) => matches[k] !== null && scored.push({ r, actual: matches[k]! }));
-    i = j;
-  }
-
-  let matched = 0;
-  for (const { r, actual } of scored) {
-    matched++;
-    const errMin = (actual - Date.parse(r.eta_at)) / 60_000;
-    // Délai réel, comme le backtest : Optymo et notre modèle sont classés de la même façon.
-    const bucket = bucketOf(Math.round((actual - Date.parse(r.fetched_at)) / 60_000));
-    const hour = parisHour(Date.parse(r.fetched_at));
-    add(groups.all, "all", errMin);
-    add(groups.bucket, bucket, errMin);
-    add(groups.hour, hour, errMin);
-    add(groups.ligne, r.ligne, errMin);
-  }
-  const summarize = (m: Map<string, number[]>) =>
-    [...m.entries()].sort(([a], [b]) => a.localeCompare(b, "fr", { numeric: true })).map(([key, errs]) => ({ key, ...summary(errs)! }));
-  res.json({
-    predictions: rows.length,
-    matched,
-    overall: summary(groups.all.get("all") ?? []),
-    byBucket: summarize(groups.bucket),
-    byHour: summarize(groups.hour),
-    byLigne: summarize(groups.ligne),
-  });
 });
 
 // Défauts signalés par les usagers, par numéro de vélo.
