@@ -1,12 +1,13 @@
 import express from "express";
-import { announcementForStill, matchSnapshot } from "./accuracy.ts";
+import { matchSnapshot, stillDelay } from "./accuracy.ts";
 import { backtest, bucketOf, parisHour, summarize as summary } from "./backtest.ts";
 import { listDefects, reportDefect, voteDefect } from "./bikeDefects.ts";
 import { forecastBikes, loadBikeObs, profileAt, trainBikeModel } from "./bikePredictor.ts";
 import { type Shape, startCollector } from "./collector.ts";
 import { openDb } from "./db.ts";
 import { projectOnPath } from "./geoUtils.ts";
-import { loadArrivals, predict, trainModel } from "./predictor.ts";
+import { loadArrivals, nextStopIndex, predict, trainModel } from "./predictor.ts";
+import { findTrip, loadTimetable, type Timetable } from "./timetable.ts";
 
 const db = openDb();
 const { recordStop, shapesByLine } = startCollector(db);
@@ -23,6 +24,14 @@ const trainBikes = () => trainBikeModel(loadBikeObs(db, minutesAgo(TRAIN_DAYS * 
 let model = train();
 let bikeModel = trainBikes();
 let modelAt = new Date().toISOString();
+// Horaires théoriques (GTFS), rechargés chaque jour ; sans eux le modèle ignore seulement les attentes à l'horaire.
+let timetable: Timetable | null = null;
+const refreshTimetable = async () => {
+  const stops = db.prepare("SELECT code, lat, lng FROM stops").all() as { code: string; lat: number; lng: number }[];
+  timetable = await loadTimetable(shapesById(), stops) ?? timetable;
+};
+refreshTimetable();
+setInterval(refreshTimetable, 24 * 3600_000);
 setInterval(() => {
   model = train();
   bikeModel = trainBikes();
@@ -138,17 +147,26 @@ function locate(b: LiveBus, prev: LiveBus | null, shapes: Map<string, Shape>) {
   return null;
 }
 
-// Notre estimation (ms), sauf pour un bus à l'arrêt (même position que la précédente) : le modèle ignore l'horaire
-// et sous-estime l'attente au terminus ou aux points de régulation, on reprend alors l'annonce Optymo de ce bus.
-function estimate(b: LiveBus, prev: LiveBus | null, stop: string, eta: number) {
-  if (!prev || prev.lat !== b.lat || prev.lng !== b.lng) return { eta, from_optymo: false };
+// Notre estimation (ms) pour l'arrêt `target`, avec l'horaire théorique de la course, jamais dans le passé (position
+// vieille d'au plus 1 min). Bus à l'arrêt (même position que la précédente) : il peut attendre plus que l'horaire ne le
+// dit (régulation), on cale alors son départ sur l'annonce Optymo de ce bus à son prochain arrêt.
+function estimate(b: LiveBus, prev: LiveBus | null, shape: Shape, along: number, target: number) {
+  const t = Date.parse(b.horodate);
+  const trip = findTrip(timetable, shape, along, t);
+  const r = predict(model, shape, along, t, target, trip);
+  if (!r) return null;
+  const next = Math.min(nextStopIndex(shape, along), target);
+  if (!prev || prev.lat !== b.lat || prev.lng !== b.lng || next < 0) {
+    return { eta: Math.max(r.eta, Date.now()), learned: r.learned, from_optymo: false };
+  }
+  const stop = shape.stops[next].code;
   const etas = (db.prepare(`
     SELECT eta_at FROM passages
     WHERE stop_code = ? AND fetched_at = (SELECT MAX(fetched_at) FROM passages WHERE stop_code = ?) AND fetched_at > ?
       AND ligne = ? AND lower(destination) = lower(?) AND eta_at IS NOT NULL
     ORDER BY rank`).all(stop, stop, minutesAgo(3), b.ligne, b.course) as { eta_at: string }[]).map((r) => Date.parse(r.eta_at));
-  const o = announcementForStill(etas, eta);
-  return o === null ? { eta, from_optymo: false } : { eta: Math.max(o, Date.now()), from_optymo: true };
+  const delay = stillDelay(etas, predict(model, shape, along, t, next, trip)!.eta);
+  return { eta: Math.max(r.eta + delay, Date.now()), learned: r.learned, from_optymo: delay > 0 };
 }
 
 // Prochain arrêt d'un bus : notre prévision et la dernière annonce Optymo pour ce bus (ligne + destination).
@@ -163,8 +181,7 @@ app.get("/api/bus/:pupitre/next", (req, res) => {
   }
   const stop = db.prepare("SELECT code, nom FROM stops WHERE code = ?").get(loc.shape.stops[target].code) as
     { code: string; nom: string } | undefined;
-  const r = predict(model, loc.shape, loc.along, Date.parse(b.horodate), target);
-  const e = r && estimate(b, prev, loc.shape.stops[target].code, Math.max(r.eta, Date.now()));
+  const e = estimate(b, prev, loc.shape, loc.along, target);
   const optymo = db.prepare(`
     SELECT raw, eta_at, fetched_at FROM passages
     WHERE stop_code = ? AND fetched_at = (SELECT MAX(fetched_at) FROM passages WHERE stop_code = ?)
@@ -194,10 +211,9 @@ app.get("/api/stops/:code/predictions", (req, res) => {
     const { shape, along } = loc;
     const target = shape.stops.findIndex((s) => s.code === code && s.along >= along);
     if (target < 0) continue;
-    const r = predict(model, shape, along, Date.parse(b.horodate), target);
+    const r = estimate(b, prev, shape, along, target);
     if (!r) continue;
-    // Position vieille d'au plus 1 min : jamais dans le passé.
-    const { eta, from_optymo } = estimate(b, prev, code, Math.max(r.eta, now));
+    const { eta, from_optymo } = r;
     if (eta - now > 45 * 60_000) continue;
     out.push({
       pupitre: b.pupitre,
@@ -228,7 +244,7 @@ app.get("/api/model/backtest", (req, res) => {
     return;
   }
   const split = new Date(Date.parse(r.a) + 0.7 * (Date.parse(r.b) - Date.parse(r.a))).toISOString();
-  const result = backtest(db, shapesById(), r.a, split, r.b);
+  const result = backtest(db, shapesById(), r.a, split, r.b, timetable);
   backtestCache = { key: String(days), at: Date.now(), result };
   res.json(result);
 });

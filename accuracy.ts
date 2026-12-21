@@ -9,6 +9,15 @@ const STILL_TOLERANCE_MS = 3 * 60_000; // calé sur l'historique : 2 min prend t
 export const announcementForStill = (etas: number[], ours: number) => etas.find((e) => e >= ours - STILL_TOLERANCE_MS) ?? null;
 
 /**
+ * Retard (ms, ≥ 0) à ajouter au départ d'un bus à l'arrêt, d'après les annonces Optymo (`etas`) à son prochain arrêt,
+ * où notre modèle le prévoit à `oursNext`. Il attend son horaire au terminus ou à un point de régulation, que seul
+ * Optymo connaît ; le reste du trajet garde nos temps de parcours. Sans ce calage, l'attente manque à toutes les
+ * prévisions lointaines (biais +7 min au-delà de 10 min pour un bus à l'arrêt).
+ */
+export const stillDelay = (etas: number[], oursNext: number) =>
+  Math.max(0, (announcementForStill(etas, oursNext) ?? oursNext) - oursNext);
+
+/**
  * Associe les annonces d'une même page (même arrêt, ligne et destination, triées par rang)
  * aux arrivées détectées ensuite (triées), une arrivée par annonce, dans l'ordre.
  * Chaque annonce prend l'arrivée la plus proche de l'heure annoncée : un bus jamais annoncé

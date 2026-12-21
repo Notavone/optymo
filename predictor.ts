@@ -1,5 +1,6 @@
 import type { Shape } from "./collector.ts";
 import type { Db } from "./db.ts";
+import type { Trip } from "./timetable.ts";
 
 // Modèle de temps de parcours par segment (arrêt -> arrêt suivant sur un tracé), appris sur les passages détectés.
 // Temps d'un segment = médiane observée pour le créneau (type de jour + heure) si assez d'observations,
@@ -10,6 +11,10 @@ const MAX_SPEED = 70 / 3.6; // m/s
 const MAX_SEGMENT_MS = 20 * 60_000; // au-delà : bus en pause, terminus, trou de données
 const MIN_SLOT_N = 3; // observations minimales pour faire confiance à la médiane d'un créneau
 const PRIOR_WEIGHT = 2; // poids (en observations) de l'estimation distance / vitesse
+// Horaire : un bus ne passe pas plus de 1 min en avance aux arrêts atteints dans plus de 5 min. En deçà, la position GPS
+// en dit plus que l'horaire ; plus tôt, le backtest se dégradait sur les délais courts (bus en avance non retenus).
+const HOLD_AHEAD_MS = 5 * 60_000;
+const HOLD_EARLY_MS = 60_000;
 
 export type Model = {
   seg: Map<string, { median: number; n: number }>; // "shape|de|à" -> médiane ms
@@ -78,11 +83,16 @@ export function loadArrivals(db: Db, from: string, to: string): ArrivalRow[] {
     .map((r) => ({ ...r, t: Date.parse(r.arrived_at) }));
 }
 
+/** Indice du prochain arrêt sur le tracé (-1 si le bus a passé le dernier) : le premier strictement devant lui. */
+export const nextStopIndex = (shape: Shape, along: number) => shape.stops.findIndex((s) => s.along > along);
+
 /**
  * Heure d'arrivée prévue (ms) à l'arrêt d'indice `target` de `shape`, pour un bus à `along` m le long du tracé à `t`.
  * null si l'arrêt est déjà dépassé. `learned` = part des segments estimés à partir de l'historique.
+ * `trip` (course théorique, `findTrip`) : le bus ne quitte pas le terminus avant l'heure, et ne passe pas plus de 1 min
+ * en avance aux arrêts atteints dans plus de 5 min.
  */
-export function predict(model: Model, shape: Shape, along: number, t: number, target: number) {
+export function predict(model: Model, shape: Shape, along: number, t: number, target: number, trip?: Trip | null) {
   const stops = shape.stops;
   if (target < 0 || target >= stops.length || stops[target].along < along) return null;
   const slot = slotOf(t);
@@ -103,9 +113,16 @@ export function predict(model: Model, shape: Shape, along: number, t: number, ta
   let i = -1;
   while (i + 1 < stops.length && stops[i + 1].along <= along) i++;
   if (i === target) return { eta: t, learned: 1 }; // à l'arrêt
-  let eta = t;
+  const hold = (j: number, eta: number) => {
+    const s = trip?.times.get(stops[j].code);
+    if (!s) return eta;
+    if (s.first) return Math.max(eta, s.dep);
+    return eta - t >= HOLD_AHEAD_MS ? Math.max(eta, s.dep - HOLD_EARLY_MS) : eta;
+  };
+  let eta = i >= 0 && along - stops[i].along < 30 ? hold(i, t) : t; // encore au terminus : attend son départ
   if (i < 0) eta += (stops[0].along - along) / speed * 1000;
   else eta += ((stops[i + 1].along - along) / (stops[i + 1].along - stops[i].along || 1)) * segTime(i);
-  for (let j = Math.max(i + 1, 0); j < target; j++) eta += segTime(j);
+  eta = hold(i + 1, eta);
+  for (let j = i + 1; j < target; j++) eta = hold(j + 1, eta + segTime(j));
   return { eta, learned: segments ? learned / segments : 0 };
 }

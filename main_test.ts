@@ -1,5 +1,5 @@
 import { assertAlmostEquals, assertEquals } from "@std/assert";
-import { announcementForStill, matchSnapshot } from "./accuracy.ts";
+import { announcementForStill, matchSnapshot, stillDelay } from "./accuracy.ts";
 import { listDefects, reportDefect, voteDefect } from "./bikeDefects.ts";
 import { openDb } from "./db.ts";
 import { detectArrivals, type Shape } from "./collector.ts";
@@ -112,6 +112,18 @@ Deno.test("predict ramène une médiane peu fiable vers distance / vitesse", () 
   assertEquals(predict(m, line, 0, T0, 1)?.eta, T0 + 300_000);
 });
 
+Deno.test("predict suit l'horaire : départ du terminus à l'heure, au plus 1 min d'avance au-delà de 5 min", () => {
+  const m = trainModel([...trip("1", T0, 60_000, 120_000), ...trip("2", T0, 60_000, 120_000), ...trip("3", T0, 60_000, 120_000)], new Map([["L", line]]));
+  const at = (min: number, first = false) => ({ arr: T0 + min * 60_000, dep: T0 + min * 60_000, first });
+  // Bus au terminus a, départ prévu dans 4 min : il l'attend.
+  assertEquals(predict(m, line, 0, T0, 2, { times: new Map([["a", at(4, true)]]) })?.eta, T0 + 4 * 60_000 + 180_000);
+  // c prévu à 10 min : notre 3 min est trop tôt, mais c est atteint en moins de 5 min, la position prime.
+  assertEquals(predict(m, line, 0, T0, 2, { times: new Map([["c", at(10)]]) })?.eta, T0 + 180_000);
+  // Départ du terminus à 4 min, c prévu à 12 min : atteint à 7 min (> 5 min), donc retenu jusqu'à 11 min.
+  const trip2 = { times: new Map([["a", at(4, true)], ["c", at(12)]]) };
+  assertEquals(predict(m, line, 0, T0, 2, trip2)?.eta, T0 + 11 * 60_000);
+});
+
 // Réponse réelle de siv.optymo.fr/getinfo.php?id=st_d18jdcmrumbh8rh03r6g
 const BIKE_HTML =
   `<div style='font-family: Verdana, Arial, Helvetica, sans-serif; font-size: 12px;'><img src='css/vls.png' style='vertical-align: middle; display: inline-block;'/> <h3 style='vertical-align: middle; display: inline-block;'>ATRIA</h3><br />Vélos disponibles : <b>12/20</b><br /><p>Mise à jour : 11:46:41</p></div>`;
@@ -168,4 +180,11 @@ Deno.test("announcementForStill saute les bus qui précèdent un bus à l'arrêt
   // Annonce un peu plus tôt que notre estimation (moins de 3 min) : c'est bien ce bus.
   assertEquals(announcementForStill([m(1), m(4)], m(5)), m(4));
   assertEquals(announcementForStill([m(1)], m(5)), null); // 4 min plus tôt : le bus devant
+});
+
+Deno.test("stillDelay retarde un bus à l'arrêt jusqu'à son annonce au prochain arrêt, jamais l'avance", () => {
+  const m = (min: number) => min * 60_000;
+  assertEquals(stillDelay([m(1), m(9)], m(5)), m(4)); // attend son horaire : 4 min de plus
+  assertEquals(stillDelay([m(4)], m(5)), 0); // annoncé plus tôt que nous : on garde notre temps
+  assertEquals(stillDelay([], m(5)), 0);
 });

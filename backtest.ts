@@ -1,7 +1,9 @@
 import type { Shape } from "./collector.ts";
 import type { Db } from "./db.ts";
 import { projectOnPath } from "./geoUtils.ts";
-import { emptyModel, loadArrivals, type Model, predict, trainModel } from "./predictor.ts";
+import { stillDelay } from "./accuracy.ts";
+import { emptyModel, loadArrivals, type Model, nextStopIndex, predict, trainModel } from "./predictor.ts";
+import { findTrip, type Timetable } from "./timetable.ts";
 
 const HORIZON_MS = 30 * 60_000;
 const BUS_ON_SHAPE_M = 50;
@@ -25,8 +27,10 @@ type Pos = { pupitre: string; course: string; t: number; lat: number; lng: numbe
  * Entraîne sur les passages avant `split`, puis rejoue les positions après `split` :
  * pour chaque passage réel, prédit l'arrivée depuis chaque position du même bus dans les 30 min précédentes
  * (même course, sans changement de course entre les deux). Erreur = réel - prévu, en minutes.
+ * Comme en direct, le modèle suit l'horaire théorique de la course (`findTrip`) et le départ d'un bus à l'arrêt est calé
+ * sur l'annonce Optymo à son prochain arrêt (`stillDelay`).
  */
-export function backtest(db: Db, shapes: Map<string, Shape>, from: string, split: string, to: string) {
+export function backtest(db: Db, shapes: Map<string, Shape>, from: string, split: string, to: string, timetable: Timetable | null = null) {
   const models: Record<string, Model> = {
     model: trainModel(loadArrivals(db, from, split), shapes),
     baseline: emptyModel(), // distance / vitesse fixe, pour mesurer l'apport de l'historique
@@ -38,6 +42,16 @@ export function backtest(db: Db, shapes: Map<string, Shape>, from: string, split
   ).iterate(new Date(Date.parse(split) - HORIZON_MS).toISOString(), to) as Iterable<{ pupitre: string; course: string; horodate: string; lat: number; lng: number }>) {
     (positions.get(p.pupitre) ?? positions.set(p.pupitre, []).get(p.pupitre)!).push({ ...p, t: Date.parse(p.horodate) });
   }
+
+  // Dernière page Optymo d'un arrêt vue au moment de la position (horodate en retard d'~1 min sur la collecte).
+  const etasQuery = db.prepare(`
+    SELECT eta_at FROM passages
+    WHERE stop_code = ? AND fetched_at = (SELECT MAX(fetched_at) FROM passages WHERE stop_code = ? AND fetched_at <= ?) AND fetched_at > ?
+      AND ligne = ? AND lower(destination) = lower(?) AND eta_at IS NOT NULL
+    ORDER BY rank`);
+  const etasAt = (stop: string, t: number, ligne: string, course: string) =>
+    (etasQuery.all(stop, stop, new Date(t + 60_000).toISOString(), new Date(t - 3 * 60_000).toISOString(), ligne, course) as { eta_at: string }[])
+      .map((r) => Date.parse(r.eta_at));
 
   const along = new Map<string, number | null>(); // cache projection "pupitre|t|shape"
   // Erreurs par modèle, par découpage ("all", délai, heure, ligne) puis par clé.
@@ -64,10 +78,18 @@ export function backtest(db: Db, shapes: Map<string, Shape>, from: string, split
       if (al === null || al === undefined) continue;
       // Horizon réel (et non prévu) : les deux modèles sont notés sur les mêmes cas.
       const keys = { all: "all", bucket: bucketOf(Math.round((a.t - p.t) / 60_000)), hour: parisHour(p.t), ligne: shape.ligne };
+      const prev = list[k - 1];
+      const next = Math.min(nextStopIndex(shape, al), target);
+      const still = prev?.course === p.course && prev.lat === p.lat && prev.lng === p.lng && next >= 0;
       for (const name of Object.keys(models)) {
-        const res = predict(models[name], shape, al, p.t, target);
+        // La référence distance / vitesse reste brute : elle mesure l'apport de l'historique seul.
+        const trip = name === "model" ? findTrip(timetable, shape, al, p.t) : null;
+        const res = predict(models[name], shape, al, p.t, target, trip);
         if (!res) continue;
-        for (const d of dims) add(errors[name][d], keys[d], (a.t - res.eta) / 60_000);
+        const delay = still && name === "model"
+          ? stillDelay(etasAt(shape.stops[next].code, p.t, shape.ligne, a.course), predict(models[name], shape, al, p.t, next, trip)!.eta)
+          : 0;
+        for (const d of dims) add(errors[name][d], keys[d], (a.t - res.eta - delay) / 60_000);
       }
     }
   }
