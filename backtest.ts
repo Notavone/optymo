@@ -40,7 +40,7 @@ export function backtest(db: Db, shapes: Map<string, Shape>, from: string, split
   const trainArr = loadArrivals(db, from, split);
   const base = trainModel(trainArr, shapes);
   const ext = loadExternal(db, Date.parse(from));
-  const ml = trainMl(base, trainArr, shapes, timetable, ext, Date.parse(split));
+  const ml = trainMl(trainArr, shapes, timetable, ext, Date.parse(split));
   const models: Record<string, Model> = {
     model: base,
     ml: base,

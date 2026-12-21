@@ -2,7 +2,7 @@ import { type BikeModel, type BikeObs, forecastBikes, profileAt, trainBikeModel 
 import { summarize } from "./backtest.ts";
 import type { External } from "./external.ts";
 import { parisTime } from "./features.ts";
-import { emptyGbm, type Gbm, predictGbm, trainGbm } from "./ml.ts";
+import { dayFold, emptyGbm, FOLDS, type Gbm, predictGbm, trainGbm } from "./ml.ts";
 import { slotOf } from "./predictor.ts";
 
 // Correction ML des prévisions vélos, sur le principe des bus : le modèle apprend l'écart (en part de la capacité) entre
@@ -119,9 +119,6 @@ function anchors(series: BikeSeries, from: number, to: number) {
   return out.sort((a, b) => a.t - b.t);
 }
 
-const FOLDS = 4;
-const foldOf = (t: number) => Math.floor(t / 86_400_000) % FOLDS; // jour UTC
-
 /**
  * Entraîne la correction sur les relevés `obs` (avant `now`). La prévision de base de chaque échantillon vient de profils
  * appris sans son jour (4 groupes de jours) : appris avec, le profil contient déjà le relevé à prévoir, et le ML apprenait
@@ -129,14 +126,14 @@ const foldOf = (t: number) => Math.floor(t / 86_400_000) % FOLDS; // jour UTC
  */
 export function trainBikeMl(obs: BikeObs[], ext: External, now: number): BikeMl {
   const series = bikeSeries(obs);
-  const folds = Array.from({ length: FOLDS }, (_, f) => trainBikeModel(obs.filter((o) => foldOf(o.t) !== f)));
+  const folds = Array.from({ length: FOLDS }, (_, f) => trainBikeModel(obs.filter((o) => dayFold(o.t) !== f)));
   const X: number[][] = [], y: number[] = [], w: number[] = [], order: number[] = [];
   const all = anchors(series, -Infinity, now).slice(-Math.ceil(MAX_SAMPLES / BIKE_HORIZONS.length));
   for (const a of all) {
     for (const minutes of BIKE_HORIZONS) {
       const actual = valueAt(series.get(a.code), a.t + minutes * MIN);
       if (Number.isNaN(actual) || !a.cap) continue;
-      const { base, x } = bikeFeatures(folds[foldOf(a.t)], series, ext, a.code, a.v, a.cap, a.t, minutes);
+      const { base, x } = bikeFeatures(folds[dayFold(a.t)], series, ext, a.code, a.v, a.cap, a.t, minutes);
       X.push(x), y.push((actual - base) / a.cap), w.push(Math.pow(0.5, (now - a.t) / HALF_LIFE_MS)), order.push(a.t);
     }
   }

@@ -7,6 +7,13 @@ export type Tree = { f: number[]; thr: number[]; nanLeft: boolean[]; left: numbe
 export type Gbm = { lr: number; trees: Tree[] };
 export const emptyGbm = (): Gbm => ({ lr: 0, trees: [] });
 
+/**
+ * Groupe (sur 4) du jour UTC de t. Pour entraîner une correction sans fuite, la prévision de base d'un échantillon vient
+ * d'un modèle appris sans son groupe de jours : appris avec, il contient déjà la valeur à prévoir.
+ */
+export const FOLDS = 4;
+export const dayFold = (t: number) => Math.floor(t / 86_400_000) % FOLDS;
+
 export function predictGbm(m: Gbm, x: number[]) {
   let y = 0;
   for (const t of m.trees) {

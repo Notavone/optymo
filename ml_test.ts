@@ -3,7 +3,7 @@ import { BIKE_FEATURES, bikeBacktest, bikeFeatures, bikeSeries, emptyBikeMl, for
 import { trainBikeModel } from "./bikePredictor.ts";
 import type { Shape } from "./collector.ts";
 import { emptyExternal, parseTrafficFeed } from "./external.ts";
-import { emptyMl, FEATURES, lastMean, mlFactor, paceIndex, scheduleDelay, segmentFeatures, windowMean } from "./features.ts";
+import { emptyMl, FEATURES, lastMean, mlFactor, paceIndex, scheduleDelay, segmentFeatures, trainMl, windowMean } from "./features.ts";
 import { predictGbm, trainGbm } from "./ml.ts";
 import { emptyModel, predict } from "./predictor.ts";
 
@@ -137,4 +137,21 @@ Deno.test("trainBikeMl apprend une remontée régulière que les profils ignoren
   const r = bikeBacktest(obs, emptyExternal(), a, a + 0.75 * (b - a), b);
   assert(r.ml.trees > 0);
   assert(r.byHorizon[0].ml!.mae < r.byHorizon[0].model!.mae);
+});
+
+Deno.test("trainMl : pas d'échantillon sans historique hors du jour, puis des échantillons dès 2 jours", () => {
+  // Un bus par quart d'heure, a -> b -> c en 1 min par segment.
+  const arrivals = (days: number) => {
+    const t0 = Date.parse("2026-12-14T06:00:00Z"), out = [];
+    for (let d = 0; d < days; d++) {
+      for (let k = 0; k < 40; k++) {
+        const t = t0 + d * 86_400_000 + k * 15 * min;
+        for (const [j, stop_code] of ["a", "b", "c"].entries()) out.push({ pupitre: `p${k}`, course: "X", shape_id: "S", stop_code, t: t + j * min });
+      }
+    }
+    return out.sort((x, y) => x.pupitre.localeCompare(y.pupitre) || x.t - y.t);
+  };
+  const shapes = new Map([["S", shape]]);
+  assertEquals(trainMl(arrivals(1), shapes, null, emptyExternal(), Date.now()).samples, 0);
+  assert(trainMl(arrivals(2), shapes, null, emptyExternal(), Date.now()).samples > 0);
 });

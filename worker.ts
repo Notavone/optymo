@@ -28,7 +28,7 @@ export function train(days: number) {
   const bikeModel = trainBikeModel(bikeObs);
   return {
     model,
-    ml: trainMl(model, arrivals, shapes, timetable, ext, now),
+    ml: trainMl(arrivals, shapes, timetable, ext, now),
     bikeModel,
     bikeMl: trainBikeMl(bikeObs, ext, now),
   };
