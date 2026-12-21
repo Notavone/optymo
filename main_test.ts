@@ -407,12 +407,45 @@ Deno.test("predict prend le créneau de l'heure où chaque segment est parcouru,
     (_, k) => trip(`q${k}`, T0 + 3600_000 + k * 1000, 60_000, 120_000),
   ).flat();
   const m = trainModel([...at9, ...at10], new Map([["L", line]]));
-  const start = T0 + 59 * 60_000; // 9 h 59 à Paris
+  const start = T0 + 59.5 * 60_000; // 9 h 59 min 30 s à Paris (a -> b ≈ 59 s avec l'effet réseau de 9 h)
   const arrivalB = start + segmentTime(m, line, 0, slotOf(start)).ms; // 10 h 00 : le segment suivant est parcouru à 10 h
   assertEquals(slotOf(arrivalB), "sem|10");
   const bc = segmentTime(m, line, 1, "sem|10").ms;
   assert(Math.abs(bc - segmentTime(m, line, 1, "sem|09").ms) > 30_000); // les deux créneaux se distinguent
   assertAlmostEquals(predict(m, line, 0, start, 2)!.eta, arrivalB + bc, 1);
+});
+
+Deno.test("trainModel : effet réseau du créneau, appliqué au repli tous créneaux", () => {
+  // 20 passages à 9 h (60 s par segment), 20 à 21 h (48 s) : médiane tous créneaux 54 s.
+  const at9 = Array.from(
+    { length: 20 },
+    (_, k) => trip(`p${k}`, T0 + k * 1000, 60_000, 60_000),
+  ).flat();
+  const at21 = Array.from(
+    { length: 20 },
+    (_, k) => trip(`q${k}`, T0 + 12 * 3600_000 + k * 1000, 48_000, 48_000),
+  )
+    .flat();
+  const m = trainModel([...at9, ...at21], new Map([["L", line]]));
+  assertAlmostEquals(m.slotFactor.get("sem|21")!, 48 / 54, 1e-9);
+  assertAlmostEquals(m.slotFactor.get("sem|09")!, 60 / 54, 1e-9);
+  assertEquals(m.slotFactor.get("sem|15"), undefined); // créneau sans observation : ×1
+  const noFactor = { ...m, slotFactor: new Map<string, number>() };
+  assertEquals(
+    segmentTime(m, line, 0, "sem|15").ms,
+    segmentTime(noFactor, line, 0, "sem|15").ms,
+  );
+  // Créneau vide mais avec effet réseau : le repli tous créneaux est multiplié par l'effet.
+  const evening = {
+    ...m,
+    segSlot: new Map(),
+    slotFactor: new Map([["sem|21", 0.8]]),
+  };
+  assertAlmostEquals(
+    segmentTime(evening, line, 0, "sem|21").ms,
+    0.8 * segmentTime(noFactor, line, 0, "sem|15").ms,
+    1e-6,
+  );
 });
 
 Deno.test("slotOf : jours fériés et lundi de Pâques, Ascension, Pentecôte comptés comme dimanche", () => {

@@ -11,27 +11,43 @@ const DEFAULT_SPEED = 18 / 3.6; // m/s
 const MAX_SPEED = 70 / 3.6; // m/s
 const MAX_SEGMENT_MS = 20 * 60_000; // au-delà : bus en pause, terminus, trou de données
 const PRIOR_WEIGHT = 2; // poids (en observations) du niveau plus général vers lequel une médiane est ramenée
+const MIN_FACTOR_SEG_N = 5; // segments assez observés pour mesurer l'effet réseau d'un créneau
+const MIN_FACTOR_OBS = 30; // observations minimales d'un créneau pour lui donner un effet réseau (sinon ×1)
 
 type Median = { median: number; n: number };
 export type Model = {
   seg: Map<string, Median>; // "de|à" -> médiane ms
   segSlot: Map<string, Median>; // "de|à|créneau" -> médiane ms
   speed: Map<string, number>; // shape -> m/s
+  slotFactor: Map<string, number>; // créneau -> médiane (temps observé / médiane tous créneaux du segment), sur tout le réseau
   trainedOn: number; // nombre de segments observés
 };
 
 /** Multiplicateur du temps du segment `i` -> `i + 1`, parcouru à partir de `start` (ms). */
 export type SegmentFactor = (i: number, start: number) => number;
 
-export const emptyModel = (): Model => ({ seg: new Map(), segSlot: new Map(), speed: new Map(), trainedOn: 0 });
+export const emptyModel = (): Model => ({
+  seg: new Map(),
+  segSlot: new Map(),
+  speed: new Map(),
+  slotFactor: new Map(),
+  trainedOn: 0,
+});
 
 /** Jour férié français, calculé : `slotOf` est appelé partout, sans accès à la table `holidays`. */
 export function isHoliday(d: Temporal.PlainDate) {
-  if (["01-01", "05-01", "05-08", "07-14", "08-15", "11-01", "11-11", "12-25"].includes(d.toString().slice(5))) return true;
+  if (
+    ["01-01", "05-01", "05-08", "07-14", "08-15", "11-01", "11-11", "12-25"]
+      .includes(d.toString().slice(5))
+  ) return true;
   // Pâques par la formule de Gauss (1900-2099), puis lundi de Pâques, Ascension et lundi de Pentecôte.
-  const a = d.year % 19, m = (19 * a + 24) % 30, w = (2 * (d.year % 4) + 4 * (d.year % 7) + 6 * m + 5) % 7;
+  const a = d.year % 19,
+    m = (19 * a + 24) % 30,
+    w = (2 * (d.year % 4) + 4 * (d.year % 7) + 6 * m + 5) % 7;
   const late = w === 6 && (m === 29 || (m === 28 && a > 10)) ? 7 : 0;
-  const easter = new Temporal.PlainDate(d.year, 3, 22).add({ days: m + w - late });
+  const easter = new Temporal.PlainDate(d.year, 3, 22).add({
+    days: m + w - late,
+  });
   return [1, 39, 50].includes(easter.until(d).days);
 }
 
@@ -41,8 +57,13 @@ export function slotOf(t: number) {
   const h = Math.floor(t / 3600_000);
   let slot = slots.get(h);
   if (!slot) {
-    const z = Temporal.Instant.fromEpochMilliseconds(h * 3600_000).toZonedDateTimeISO("Europe/Paris");
-    const day = z.dayOfWeek === 7 || isHoliday(z.toPlainDate()) ? "dim" : z.dayOfWeek === 6 ? "sam" : "sem";
+    const z = Temporal.Instant.fromEpochMilliseconds(h * 3600_000)
+      .toZonedDateTimeISO("Europe/Paris");
+    const day = z.dayOfWeek === 7 || isHoliday(z.toPlainDate())
+      ? "dim"
+      : z.dayOfWeek === 6
+      ? "sam"
+      : "sem";
     slots.set(h, slot = `${day}|${String(z.hour).padStart(2, "0")}`);
   }
   return slot;
@@ -50,19 +71,40 @@ export function slotOf(t: number) {
 
 const median = (xs: number[]) => {
   const s = [...xs].sort((a, b) => a - b);
-  return s.length % 2 ? s[s.length >> 1] : (s[s.length / 2 - 1] + s[s.length / 2]) / 2;
+  return s.length % 2
+    ? s[s.length >> 1]
+    : (s[s.length / 2 - 1] + s[s.length / 2]) / 2;
 };
 
-export type ArrivalRow = { pupitre: string; course: string; shape_id: string; stop_code: string; t: number };
+export type ArrivalRow = {
+  pupitre: string;
+  course: string;
+  shape_id: string;
+  stop_code: string;
+  t: number;
+};
 
-export type SegmentObs = { a: ArrivalRow; b: ArrivalRow; shape: Shape; i: number; dt: number; d: number };
+export type SegmentObs = {
+  a: ArrivalRow;
+  b: ArrivalRow;
+  shape: Shape;
+  i: number;
+  dt: number;
+  d: number;
+};
 
 /** Segments parcourus (arrêt -> arrêt suivant sur le tracé, même bus et course), à partir de passages triés par (pupitre, t). */
-export function segmentsOf(arrivals: ArrivalRow[], shapes: Map<string, Shape>): SegmentObs[] {
+export function segmentsOf(
+  arrivals: ArrivalRow[],
+  shapes: Map<string, Shape>,
+): SegmentObs[] {
   const out: SegmentObs[] = [];
   for (let k = 1; k < arrivals.length; k++) {
     const a = arrivals[k - 1], b = arrivals[k];
-    if (a.pupitre !== b.pupitre || a.course !== b.course || a.shape_id !== b.shape_id) continue;
+    if (
+      a.pupitre !== b.pupitre || a.course !== b.course ||
+      a.shape_id !== b.shape_id
+    ) continue;
     const dt = b.t - a.t;
     if (dt <= 0 || dt > MAX_SEGMENT_MS) continue;
     const shape = shapes.get(a.shape_id);
@@ -78,11 +120,15 @@ export function segmentsOf(arrivals: ArrivalRow[], shapes: Map<string, Shape>): 
 }
 
 /** Apprend le modèle à partir de passages triés par (pupitre, t). */
-export function trainModel(arrivals: ArrivalRow[], shapes: Map<string, Shape>): Model {
+export function trainModel(
+  arrivals: ArrivalRow[],
+  shapes: Map<string, Shape>,
+): Model {
   const seg = new Map<string, number[]>();
   const segSlot = new Map<string, number[]>();
   const dist = new Map<string, { d: number; t: number }>();
-  const push = (m: Map<string, number[]>, k: string, v: number) => (m.get(k) ?? m.set(k, []).get(k)!).push(v);
+  const push = (m: Map<string, number[]>, k: string, v: number) =>
+    (m.get(k) ?? m.set(k, []).get(k)!).push(v);
   const obs = segmentsOf(arrivals, shapes);
   for (const { a, b, dt, d } of obs) {
     const key = `${a.stop_code}|${b.stop_code}`;
@@ -91,11 +137,29 @@ export function trainModel(arrivals: ArrivalRow[], shapes: Map<string, Shape>): 
     const s = dist.get(a.shape_id) ?? { d: 0, t: 0 };
     dist.set(a.shape_id, { d: s.d + d, t: s.t + dt });
   }
-  const medians = (m: Map<string, number[]>) => new Map([...m].map(([k, v]) => [k, { median: median(v), n: v.length }]));
+  const medians = (m: Map<string, number[]>) =>
+    new Map([...m].map(([k, v]) => [k, { median: median(v), n: v.length }]));
+  const segMed = medians(seg);
+  // Effet réseau du créneau (les bus roulent ~10 % plus vite après 20 h) : la médiane tous créneaux d'un segment est
+  // surtout faite de journée, et c'est elle qui sert quand le créneau est vide ou maigre (85 % des cas le soir).
+  const ratios = new Map<string, number[]>();
+  for (const { a, b, dt } of obs) {
+    const all = segMed.get(`${a.stop_code}|${b.stop_code}`)!;
+    if (all.n >= MIN_FACTOR_SEG_N) push(ratios, slotOf(a.t), dt / all.median);
+  }
   return {
-    seg: medians(seg),
+    seg: segMed,
     segSlot: medians(segSlot),
-    speed: new Map([...dist].filter(([, v]) => v.t > 0).map(([k, v]) => [k, v.d / (v.t / 1000)])),
+    slotFactor: new Map(
+      [...ratios].filter(([, v]) => v.length >= MIN_FACTOR_OBS).map((
+        [k, v],
+      ) => [k, median(v)]),
+    ),
+    speed: new Map(
+      [...dist].filter(([, v]) => v.t > 0).map((
+        [k, v],
+      ) => [k, v.d / (v.t / 1000)]),
+    ),
     trainedOn: obs.length,
   };
 }
@@ -105,24 +169,41 @@ const shrink = (m: Median | undefined, prior: number) =>
   m ? (m.n * m.median + PRIOR_WEIGHT * prior) / (m.n + PRIOR_WEIGHT) : prior;
 
 /** Temps (ms) du segment `i` -> `i + 1` de `shape` au créneau `slot`, et s'il vient de l'historique. */
-export function segmentTime(model: Model, shape: Shape, i: number, slot: string) {
+export function segmentTime(
+  model: Model,
+  shape: Shape,
+  i: number,
+  slot: string,
+) {
   const stops = shape.stops;
   const key = `${stops[i].code}|${stops[i + 1].code}`;
-  const prior = (stops[i + 1].along - stops[i].along) / (model.speed.get(shape.shape_id) ?? DEFAULT_SPEED) * 1000;
+  const prior = (stops[i + 1].along - stops[i].along) /
+    (model.speed.get(shape.shape_id) ?? DEFAULT_SPEED) * 1000;
   const all = model.seg.get(key);
-  return { ms: shrink(model.segSlot.get(`${key}|${slot}`), shrink(all, prior)), learned: !!all };
+  const f = model.slotFactor?.get(slot) ?? 1; // `?.` : modèle cloné avant l'ajout du champ
+  return {
+    ms: shrink(model.segSlot.get(`${key}|${slot}`), shrink(all, prior) * f),
+    learned: !!all,
+  };
 }
 
 export function loadArrivals(db: Db, from: string, to: string): ArrivalRow[] {
   return (db.prepare(
     `SELECT pupitre, course, shape_id, stop_code, arrived_at FROM arrivals
      WHERE arrived_at >= ? AND arrived_at < ? ORDER BY pupitre, arrived_at`,
-  ).all(from, to) as { pupitre: string; course: string; shape_id: string; stop_code: string; arrived_at: string }[])
+  ).all(from, to) as {
+    pupitre: string;
+    course: string;
+    shape_id: string;
+    stop_code: string;
+    arrived_at: string;
+  }[])
     .map((r) => ({ ...r, t: Date.parse(r.arrived_at) }));
 }
 
 /** Indice du prochain arrêt sur le tracé (-1 si le bus a passé le dernier) : le premier strictement devant lui. */
-export const nextStopIndex = (shape: Shape, along: number) => shape.stops.findIndex((s) => s.along > along);
+export const nextStopIndex = (shape: Shape, along: number) =>
+  shape.stops.findIndex((s) => s.along > along);
 
 /**
  * Heure d'arrivée prévue (ms) à l'arrêt d'indice `target` de `shape`, pour un bus à `along` m le long du tracé à `t`.
@@ -142,7 +223,9 @@ export function predict(
   factor?: SegmentFactor,
 ) {
   const stops = shape.stops;
-  if (target < 0 || target >= stops.length || stops[target].along < along) return null;
+  if (target < 0 || target >= stops.length || stops[target].along < along) {
+    return null;
+  }
   const speed = model.speed.get(shape.shape_id) ?? DEFAULT_SPEED;
   let learned = 0, segments = 0;
   const segTime = (i: number, start: number) => {
@@ -161,7 +244,8 @@ export function predict(
   };
   let eta = i >= 0 && along - stops[i].along < 30 ? hold(i, t) : t; // encore au terminus : attend son départ
   if (i < 0) eta += (stops[0].along - along) / speed * 1000;
-  else eta += ((stops[i + 1].along - along) / (stops[i + 1].along - stops[i].along || 1)) * segTime(i, eta);
+  else {eta += ((stops[i + 1].along - along) /
+      (stops[i + 1].along - stops[i].along || 1)) * segTime(i, eta);}
   eta = hold(i + 1, eta);
   for (let j = i + 1; j < target; j++) eta = hold(j + 1, eta + segTime(j, eta));
   return { eta, learned: segments ? learned / segments : 0 };
