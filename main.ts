@@ -246,22 +246,30 @@ app.get("/api/stops/:code/predictions", (req, res) => {
 
 // Backtest : entraîne sur les premiers 70 % de la période, évalue sur les 30 % suivants.
 // shortcut: recalculé au plus toutes les 10 min, en mémoire ; à mettre en tâche de fond si ça devient lent.
-let backtestCache: { key: string; at: number; result: unknown } | null = null;
+const backtestCache = new Map<string, { at: number; result: unknown }>();
 app.get("/api/model/backtest", (req, res) => {
   const days = Number(req.query.days ?? 7);
-  if (backtestCache?.key === String(days) && Date.now() - backtestCache.at < 10 * 60_000) {
-    res.json(backtestCache.result);
+  // testHours : notés sur les N dernières heures, entraînés sur les `days` jours d'avant (sinon 70 % / 30 % de la période).
+  const testHours = Number(req.query.testHours ?? 0);
+  const key = `${days}|${testHours}`;
+  const cached = backtestCache.get(key);
+  if (cached && Date.now() - cached.at < 10 * 60_000) {
+    res.json(cached.result);
     return;
   }
   const r = db.prepare("SELECT MIN(arrived_at) AS a, MAX(arrived_at) AS b FROM arrivals WHERE arrived_at > ?")
-    .get(minutesAgo(days * 1440)) as { a: string | null; b: string | null };
+    .get(minutesAgo(days * 1440 + testHours * 60)) as { a: string | null; b: string | null };
   if (!r.a || !r.b) {
     res.json(null);
     return;
   }
-  const split = new Date(Date.parse(r.a) + 0.7 * (Date.parse(r.b) - Date.parse(r.a))).toISOString();
+  const split = new Date(
+    testHours > 0
+      ? Math.max(Date.parse(r.a), Date.parse(r.b) - testHours * 3600_000)
+      : Date.parse(r.a) + 0.7 * (Date.parse(r.b) - Date.parse(r.a)),
+  ).toISOString();
   const result = backtest(db, shapesById(), r.a, split, r.b, timetable);
-  backtestCache = { key: String(days), at: Date.now(), result };
+  backtestCache.set(key, { at: Date.now(), result });
   res.json(result);
 });
 

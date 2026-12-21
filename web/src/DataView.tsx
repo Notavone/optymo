@@ -29,6 +29,13 @@ function merge(optymo: Group[] = [], ours: BacktestRow[] = []): Row[] {
   }));
 }
 
+/** Heures (clés "00"–"23", heure de Paris) dans l'ordre des 24 h glissantes : la plus ancienne d'abord, l'heure actuelle en dernier. */
+function rolling24h(rows: Row[]): Row[] {
+  const now = Number(new Date().toLocaleString("fr-FR", { timeZone: "Europe/Paris", hour: "2-digit", hourCycle: "h23" }).slice(0, 2));
+  const age = (k: string) => (now - Number(k) + 24) % 24;
+  return [...rows].sort((a, b) => age(b.key) - age(a.key));
+}
+
 function Value({ s, m, best }: { s: Summary; m: Metric; best: boolean }) {
   if (!s) return <td className="muted">–</td>;
   return <td className={best ? "best" : ""}>{m === "bias" ? signed(s[m]) : fmt(s[m])} min</td>;
@@ -136,6 +143,10 @@ export default function DataView() {
   // Optymo noté sur la même fenêtre que Optymouais (après la date de coupure du backtest).
   const accUrl = bt ? `/api/accuracy?from=${encodeURIComponent(bt.split)}&to=${encodeURIComponent(bt.to)}` : null;
   const { data: acc, error } = usePoll<Accuracy>(accUrl, 5 * 60_000);
+  // Par heure : notés sur les dernières 24 h glissantes (entraînés sur la période choisie avant elles).
+  const { data: bt24 } = usePoll<Backtest>(`/api/model/backtest?days=${days}&testHours=24`, 10 * 60_000);
+  const acc24Url = bt24 ? `/api/accuracy?from=${encodeURIComponent(bt24.split)}&to=${encodeURIComponent(bt24.to)}` : null;
+  const { data: acc24 } = usePoll<Accuracy>(acc24Url, 5 * 60_000);
 
   const daysList = [...new Set(Object.values(stats?.perDay ?? {}).flat().map((r) => r.day))].sort().reverse();
   const count = (t: keyof Stats["perDay"], d: string) => stats?.perDay[t].find((r) => r.day === d)?.n ?? 0;
@@ -180,8 +191,8 @@ export default function DataView() {
             Plus le bus est loin, plus il est difficile de prévoir son arrivée : comparez les modèles à attente égale.
           </p>
           <CompareSection
-            title="Selon l'heure de la journée" keyLabel="Heure"
-            label={(k) => `${Number(k)} h`} rows={merge(acc?.byHour, bt.byHour)}
+            title="Selon l'heure de la journée (dernières 24 h)" keyLabel="Heure"
+            label={(k) => `${Number(k)} h`} rows={rolling24h(merge(acc24?.byHour, bt24?.byHour))}
           />
           <CompareSection title="Par ligne" keyLabel="Ligne" label={(k) => k} rows={merge(acc?.byLigne, bt.byLigne)} />
         </>
