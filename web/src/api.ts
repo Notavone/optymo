@@ -1,0 +1,70 @@
+import { useEffect, useState } from "react";
+
+export type LatLng = { lat: number | string; lng: number | string };
+export type Line = { shape_id: string; ligne: string; color: string; path: LatLng[] };
+export type Stop = { code: string; nom: string; lat: number; lng: number };
+export type Bus = {
+  pupitre: string; ligne: string; course: string; horodate: string;
+  lat: number; lng: number; icone: string; prev: { lat: number; lng: number; horodate: string } | null;
+};
+export type BikeStation = {
+  code: string; nom: string; lat: number; lng: number;
+  available: number | null; capacity: number | null; updated_at: string | null;
+};
+export type BikeForecast = {
+  current: { available: number; capacity: number; updated_at: string } | null;
+  forecasts: { minutes: number; available: number }[];
+  profile: { at: string; available: number | null }[];
+};
+export type BikeDefect = {
+  id: number; label: string; created_at: string; present: number; fixed: number; last_vote_at: string; isFixed: boolean;
+};
+export type Passage = { rank: number; ligne: string; destination: string; raw: string; eta_at: string | null };
+export type Prediction = { pupitre: string; ligne: string; course: string; eta_at: string; minutes: number; learned: number };
+export type Summary = { n: number; median: number; p90: number; bias: number } | null;
+export type Backtest = {
+  from: string; split: string; to: string; trainSegments: number; testArrivals: number;
+  buckets: { key: string; model: Summary; baseline: Summary }[];
+} | null;
+export type Group = { key: string; n: number; median: number; p90: number; bias: number };
+export type Accuracy = { predictions: number; matched: number; byBucket: Group[]; byHour: Group[]; byLigne: Group[] };
+export type Stats = {
+  totals: { positions: number; passages: number; arrivals: number };
+  first: string | null; last: string | null;
+  gaps: { from: string; to: string }[];
+  perDay: Record<"positions" | "passages" | "arrivals", { day: string; n: number }[]>;
+};
+
+export async function getJson<T>(url: string): Promise<T> {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`${res.status} ${url}`);
+  return res.json();
+}
+
+export async function postJson<T>(url: string, body: unknown): Promise<T> {
+  const res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  if (!res.ok) throw new Error(`${res.status} ${url}`);
+  return res.json();
+}
+
+/** Charge `url` puis la recharge toutes les `everyMs` (0 = une seule fois). */
+export function usePoll<T>(url: string | null, everyMs = 0) {
+  const [data, setData] = useState<T | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    if (!url) return;
+    let alive = true;
+    const load = () =>
+      getJson<T>(url).then((d) => { if (alive) { setData(d); setError(null); } })
+        .catch((e) => alive && setError(String(e.message ?? e)));
+    load();
+    const id = everyMs ? setInterval(load, everyMs) : undefined;
+    return () => { alive = false; clearInterval(id); };
+  }, [url, everyMs]);
+  return { data, error };
+}
+
+export const time = (iso: string) =>
+  new Date(iso).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
+export const dateTime = (iso: string) =>
+  new Date(iso).toLocaleString("fr-FR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });

@@ -1,0 +1,53 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## What this is
+
+A bus and bike-share tracker for Optymo (Belfort's bus network and its e-VLS bike stations). A Deno + Express backend continuously records Optymo's public data into SQLite, to build up the history needed for our own arrival predictions. It also serves a React frontend with a live map, upcoming arrivals at a stop, and a data/accuracy dashboard. Code comments and identifiers are in French.
+
+## Commands
+
+- Backend (recorder + API on port 8000): `deno task dev` (watch mode) or `deno task start`
+- Tests: `deno test` (single test: `deno test --filter "<name>"`)
+- Lint / format / type-check: `deno lint`, `deno fmt`, `deno check main.ts`
+- Frontend dev server (port 5173, proxies `/api` to 8000): `npm --prefix web run dev`
+- Frontend build: `npm --prefix web run build`. Writes `web/dist`, which the backend serves at `/`.
+- `.claude/launch.json` defines the `optymo` (backend) and `web` (frontend) servers.
+
+`deno.json` enables `temporal` as unstable and limits write access to `data/`. `web/` is excluded from Deno and uses npm.
+
+## Architecture
+
+- `main.ts`: opens the database, starts the collector, retrains the bus and bike models every 10 min (last 28 days), and defines the `/api/*` routes: `bus`, `bus/:pupitre/next` (next stop, Optymo vs ours), `lines`, `stops`, `stops/:code/passages` (Optymo), `stops/:code/predictions` (ours), `bikes` (stations + latest status), `bikes/:code/forecast` (current, +15/+30/+60 min, 24 h profile), `stats`, `accuracy` (Optymo vs GPS), `model/backtest`, `bike-defects/:bike` (GET list, POST report) and `bike-defects/vote/:id`.
+- `collector.ts`: polling loops started by `startCollector(db)`:
+  - Bus positions every 30 s (`positions`, deduplicated on `(pupitre, horodate)`).
+  - The `passage.php` pages for all stops, one round every 2 min spread over the 2 minutes (`passages`). Backs off 60 s on error.
+  - Line shapes at startup, then daily (`lines`).
+  - Bike stations at startup, then daily (`bike_stations`), and the status of every station once per 2 min, spread over the 2 minutes (`bike_status`). Backs off 60 s on error.
+  - `detectArrivals()`: projects consecutive positions of a bus onto its line's shapes and interpolates the time it passed each stop in between (`arrivals`). Skips pairs more than 3 min apart, so downtime never invents arrivals.
+- `optymo.ts`: the Optymo client: `getItrBus`, `getLine&param=N`, and the HTML stop page `siv.optymo.fr/passage.php?ar=<code>&type=2`, parsed by `parsePassages`. For bikes: `getBikeStations` reads the JS variable `placesVLS` (a JSON string, so parsed twice) from `www.optymo.fr/carte-en-temps-reel/`, and `parseBikeStation` reads `siv.optymo.fr/getinfo.php?id=st_…` ("Vélos disponibles : 12/20 … Mise à jour : 11:46:41").
+- `db.ts`: the schema, using the built-in `node:sqlite`. The file is `data/optymo.db` (gitignored). Restarting just resumes collection.
+- `predictor.ts`: our arrival model.
+  - `trainModel` learns, from consecutive arrivals of the same bus and course, the median travel time of each segment (stop to the next stop on a shape). It keeps two medians: all-time, and per slot (`sem`/`sam`/`dim` plus the Paris hour, used from 3 observations).
+  - An all-time median based on few observations is pulled towards distance divided by the shape's average speed.
+  - `predict` = rest of the current segment + medians of the segments ahead.
+  - A live bus's direction comes from the shape of its latest detected arrival on its current course, or else from the shape it is moving forward on.
+- `bikePredictor.ts`: bike model. `trainBikeModel` takes the median of available bikes per station and slot (`slotOf` from `predictor.ts`), from 3 observations. Below that it falls back to the station's median for that hour across all days, then to the station's overall median. `forecastBikes` = profile(t+Δ) + (current − profile(now)) × exp(−Δ/45 min), bounded to [0, capacity].
+- `bikeDefects.ts`: user-reported bike defects (`bike_defects` + `bike_defect_votes`). A report counts as one "present" vote; a defect is fixed when "fixed" votes outnumber "present" ones. Reporting an open defect with the same label just adds a vote.
+- `backtest.ts`: trains on the first 70% of a period, then replays the remaining positions and scores predictions against real arrivals, by horizon bucket. It also scores a distance/18 km/h baseline.
+- `accuracy.ts`: `matchSnapshot` pairs Optymo announcements with detected arrivals (closest in time, each arrival used once, in order).
+- `geoUtils.ts`: `haversineDistance` (meters), `closestPoint`, `projectOnPath` (distance along a shape), and `analyzeTrajectory` (unused).
+- `arrets.ts`: the static stop list. A stop's `code` is the `ar=` value from its `src` URL.
+- `web/`: Vite + React + TS app with Leaflet (`react-leaflet`) and `recharts`. `App.tsx` switches between the tabs `MapView`, `StopView`, `BikeView` (defect reports, with a guided zone → part → symptom flow) and `DataView`. `MapView` also shows the bike stations (a "Vélos" checkbox toggles them). Bus and station popups load their extra data (`NextStop`, `BikeForecastView`) only while open. `api.ts` holds the shared types and the `usePoll` hook.
+
+## Gotchas
+
+- All stored timestamps are UTC ISO strings with milliseconds (`iso()` in `optymo.ts`), so SQLite compares them as text. Keep that format. Optymo's own times are Paris local time: see `horodateToIso` and `rawToEta`.
+- Optymo sends coordinates as strings. Bus `horodate` is precise to the minute only.
+- Accuracy matching (`/api/accuracy`) pairs a stop-page row with an arrival on `ligne`, the stop, and `lower(course) = lower(destination)`. Destinations that are spelled differently in the two feeds won't match. Optymo's stop pages sometimes leave out a bus that is in service. That is why matching uses the closest arrival in time, not the k-th one.
+- Our live predictions only cover buses already heading to the stop. Departures not yet made from the terminus appear only in Optymo's list.
+- `shape.stops` is sorted by distance along the shape, and both the model and the backtest rely on that order.
+- The `passages` table grows by roughly 0.5 M rows a day.
+- A bike station's `code` is the `id=` value (`st_…`) of its `src` URL. `placesVLS`'s own numeric `id` is not used.
+- The "Mise à jour" time on a station page is the time of the response, not of the last change. So `bike_status` gets one row per poll, about 23 k rows a day, and the `(station_code, updated_at)` dedup only drops exact repeats. That regular sampling is what makes the medians fair.

@@ -1,0 +1,82 @@
+import type { OptmymoItrFullObj, OptmymoLigneObj, Passage } from "./types.ts";
+
+const AJAX = "https://www.optymo.fr/wp-admin/admin-ajax.php";
+const TZ = "Europe/Paris";
+
+// ISO à la milliseconde, toujours au même format (comparable en texte dans SQLite).
+export const iso = (i: Temporal.Instant) => new Date(i.epochMilliseconds).toISOString();
+
+async function getOk(url: string) {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`${res.status} ${url}`);
+  return res;
+}
+
+export async function fetchBuses(): Promise<OptmymoItrFullObj> {
+  return (await getOk(`${AJAX}?action=getItrBus&src=itrsub%2Fget_markers_urb.php`)).json();
+}
+
+export async function fetchLine(n: string): Promise<OptmymoLigneObj[]> {
+  return (await getOk(`${AJAX}?action=getLine&param=${encodeURIComponent(n)}`)).json();
+}
+
+export async function fetchPassagesHtml(code: string): Promise<string> {
+  return (await getOk(`https://siv.optymo.fr/passage.php?ar=${encodeURIComponent(code)}&type=2`)).text();
+}
+
+/** "21/12/2026 10:41" (heure de Paris) -> ISO UTC */
+export function horodateToIso(h: string): string {
+  const [d, m, y, hh, mm] = h.split(/[\/ :]/).map(Number);
+  return iso(Temporal.ZonedDateTime.from({ timeZone: TZ, year: y, month: m, day: d, hour: hh, minute: mm }).toInstant());
+}
+
+const decode = (s: string) =>
+  s.replace(/<[^>]+>/g, "").replace(/&#0?39;|&apos;/g, "'").replace(/&amp;/g, "&").replace(/&quot;/g, '"').trim();
+
+/** Convertit "A l'approche" / "7 min" / "11:03" en instant ISO, relatif à fetchedAt. */
+export function rawToEta(raw: string, fetchedAt: Temporal.Instant): string | null {
+  if (/approche/i.test(raw)) return iso(fetchedAt);
+  const min = raw.match(/^(\d+)\s*min/i);
+  if (min) return iso(fetchedAt.add({ minutes: Number(min[1]) }));
+  const hm = raw.match(/^(\d{1,2})[:h](\d{2})$/);
+  if (hm) {
+    const now = fetchedAt.toZonedDateTimeISO(TZ);
+    let t = now.with({ hour: Number(hm[1]), minute: Number(hm[2]), second: 0, millisecond: 0, microsecond: 0, nanosecond: 0 });
+    if (Temporal.ZonedDateTime.compare(t, now.subtract({ hours: 1 })) < 0) t = t.add({ days: 1 }); // passé minuit
+    return iso(t.toInstant());
+  }
+  return null; // texte inconnu : gardé dans raw
+}
+
+export type BikeStation = { code: string; nom: string; lat: number; lng: number };
+
+/** Stations e-VLS : variable JS `placesVLS` (chaîne JSON) de la page carte. Code = `id=` de `src` (st_…). */
+export async function getBikeStations(): Promise<BikeStation[]> {
+  const html = await (await getOk("https://www.optymo.fr/carte-en-temps-reel/")).text();
+  const m = html.match(/placesVLS\s*=\s*("(?:[^"\\]|\\.)*")/);
+  if (!m) throw new Error("placesVLS introuvable");
+  const places = JSON.parse(JSON.parse(m[1])) as { nom: string; lat: string; lng: string; src: string }[];
+  return places.map((p) => ({ code: new URL(p.src).searchParams.get("id")!, nom: p.nom, lat: Number(p.lat), lng: Number(p.lng) }));
+}
+
+export async function fetchBikeStationHtml(code: string): Promise<string> {
+  return (await getOk(`https://siv.optymo.fr/getinfo.php?id=${encodeURIComponent(code)}`)).text();
+}
+
+/** "Vélos disponibles : <b>12/20</b> … Mise à jour : 11:46:41" (heure de Paris, jour de fetchedAt). */
+export function parseBikeStation(html: string, fetchedAt: Temporal.Instant) {
+  const m = decode(html).match(/disponibles\s*:\s*(\d+)\s*\/\s*(\d+)[\s\S]*?jour\s*:\s*(\d{1,2}):(\d{2}):(\d{2})/);
+  if (!m) return null;
+  const now = fetchedAt.toZonedDateTimeISO(TZ);
+  let t = now.with({ hour: Number(m[3]), minute: Number(m[4]), second: Number(m[5]), millisecond: 0, microsecond: 0, nanosecond: 0 });
+  if (Temporal.ZonedDateTime.compare(t, now.add({ hours: 1 })) > 0) t = t.subtract({ days: 1 }); // relevé d'avant minuit
+  return { available: Number(m[1]), capacity: Number(m[2]), updated_at: iso(t.toInstant()) };
+}
+
+export function parsePassages(html: string, fetchedAt: Temporal.Instant): Passage[] {
+  const re = /<span class="cartouche[^"]*">([\s\S]*?)<\/span>[\s\S]*?<div class="f2">([\s\S]*?)<\/div>[\s\S]*?<div class="f3">([\s\S]*?)<\/div>/g;
+  return [...html.matchAll(re)].map((m, rank) => {
+    const raw = decode(m[3]);
+    return { rank, ligne: decode(m[1]), destination: decode(m[2]), raw, eta_at: rawToEta(raw, fetchedAt) };
+  });
+}

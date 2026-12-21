@@ -1,0 +1,30 @@
+export type OptymoItrObj = {
+  ligne: string;
+  course: string;
+  pupitre: string;
+  horodate: string; // "21/12/2026 10:41"
+  lat: string;
+  lng: string;
+  icone: string;
+};
+
+export type OptmymoItrFullObj = {
+  [index: string]: OptymoItrObj;
+};
+
+export type Coords = { lat: string | number; lng: string | number };
+export type Arret = Coords & { nom?: string };
+
+export type OptmymoLigneObj = {
+  shape_id: string;
+  color: string;
+  path: Arret[];
+};
+
+export type Passage = {
+  rank: number;
+  ligne: string;
+  destination: string;
+  raw: string;
+  eta_at: string | null; // ISO
+};
