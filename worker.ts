@@ -9,6 +9,7 @@ import { shapesFromDb } from "./collector.ts";
 import { openDb } from "./db.ts";
 import { loadExternal } from "./external.ts";
 import { trainMl } from "./features.ts";
+import { type Models, saveModels } from "./models.ts";
 import { loadArrivals, trainModel } from "./predictor.ts";
 import { downloadRoads, matchLines, parseRoads, refreshRoads, roadsOnDisk } from "./roadMatch.ts";
 import { loadTimetable, type Timetable } from "./timetable.ts";
@@ -18,8 +19,8 @@ const minutesAgo = (m: number) => new Date(Date.now() - m * 60_000).toISOString(
 let timetable: Timetable | null = null;
 
 // Modèles de médianes (bus) et de profils (vélos), puis leurs corrections ML (features.ts, bikeMl.ts), pondérées par
-// récence, sur les mêmes données.
-export function train(days: number) {
+// récence, sur les mêmes données. Enregistrés pour le prochain démarrage ; un échec d'écriture ne perd pas l'entraînement.
+export function train(days: number): Models {
   const since = minutesAgo(days * 1440), now = Date.now();
   const shapes = shapesFromDb(db);
   const arrivals = loadArrivals(db, since, new Date(now).toISOString());
@@ -27,12 +28,19 @@ export function train(days: number) {
   const ext = loadExternal(db, Date.parse(since));
   const bikeObs = loadBikeObs(db, since);
   const bikeModel = trainBikeModel(bikeObs);
-  return {
+  const models = {
     model,
     ml: trainMl(arrivals, shapes, timetable, ext, now),
     bikeModel,
     bikeMl: trainBikeMl(bikeObs, ext, now),
+    at: new Date().toISOString(),
   };
+  try {
+    saveModels(models);
+  } catch (e) {
+    console.error("enregistrement des modèles :", (e as Error).message);
+  }
+  return models;
 }
 
 export async function refreshTimetable() {

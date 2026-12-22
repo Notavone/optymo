@@ -17,20 +17,8 @@ import {
 } from "./accounts.ts";
 import { withOptymo } from "./accuracy.ts";
 import { listDefects, reportDefect, voteDefect } from "./bikeDefects.ts";
-import {
-  type BikeMl,
-  type BikeSeries,
-  bikeSeries,
-  emptyBikeMl,
-  forecastBikesMl,
-} from "./bikeMl.ts";
-import {
-  type BikeModel,
-  forecastBikes,
-  loadBikeObs,
-  profileAt,
-  trainBikeModel,
-} from "./bikePredictor.ts";
+import { type BikeSeries, bikeSeries, forecastBikesMl } from "./bikeMl.ts";
+import { forecastBikes, loadBikeObs, profileAt } from "./bikePredictor.ts";
 import { alongAt, onPath } from "./busTrack.ts";
 import {
   alongAfter,
@@ -45,21 +33,18 @@ import { detectDisruptions, loadExternal } from "./external.ts";
 import {
   type Ctx,
   delayIndex,
-  emptyMl,
   mlFactor,
-  type MlModel,
   paceIndex,
   paceObs,
 } from "./features.ts";
 import { measure, type Measured, pointAt } from "./geoUtils.ts";
+import { loadModels, type Models } from "./models.ts";
 import {
   loadArrivals,
-  type Model,
   nextStopIndex,
   predict,
   stillStopIndex,
   timeline,
-  trainModel,
 } from "./predictor.ts";
 import { currentLines, matchStats } from "./roadMatch.ts";
 import { findTrip, type Timetable, type Trip } from "./timetable.ts";
@@ -134,23 +119,14 @@ const refreshCounts = () =>
 refreshCounts();
 setInterval(refreshCounts, 10 * 60_000);
 
-// Modèle réentraîné toutes les 10 min sur les 28 derniers jours ; vide (distance / vitesse) jusqu'au premier entraînement.
+// Modèles relus de data/models.bin au démarrage, puis réentraînés chaque heure sur les 28 derniers jours (worker.ts).
 const TRAIN_DAYS = 28;
-let model: Model = trainModel([], new Map());
-let bikeModel: BikeModel = trainBikeModel([]);
-let ml: MlModel = emptyMl();
-let bikeMl: BikeMl = emptyBikeMl();
-let modelAt = new Date().toISOString();
+let { model, ml, bikeModel, bikeMl, at: modelAt } = loadModels();
 const retrain = () =>
-  inWorker<{ model: Model; ml: MlModel; bikeModel: BikeModel; bikeMl: BikeMl }>(
-    "train",
-    TRAIN_DAYS,
-  ).then((r) => {
-    ({ model, ml, bikeModel, bikeMl } = r);
-    modelAt = new Date().toISOString();
+  inWorker<Models>("train", TRAIN_DAYS).then((r) => {
+    ({ model, ml, bikeModel, bikeMl, at: modelAt } = r);
   }).catch((e) => console.error("entraînement :", e.message));
-retrain();
-setInterval(retrain, 10 * 60_000);
+setInterval(retrain, 3600_000);
 // Horaires théoriques (GTFS), rechargés chaque jour ; sans eux le modèle ignore seulement les attentes à l'horaire.
 let timetable: Timetable | null = null;
 const refreshTimetable = () =>
@@ -158,7 +134,8 @@ const refreshTimetable = () =>
     void (timetable = t ?? timetable)
   )
     .catch((e) => console.error("GTFS :", e.message));
-refreshTimetable();
+// Entraînement après les horaires : sans eux, le ML n'aurait pas la variable de retard pendant toute une heure.
+refreshTimetable().then(retrain);
 setInterval(refreshTimetable, 24 * 3600_000);
 
 // Correction ML (features.ts) : servie en direct seulement si elle bat le modèle de médianes à la fois sur les 3 fenêtres
