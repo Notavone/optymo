@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
+import { stopPosition } from "../../shared/busTrack.ts";
 import { type Line, type Place, time } from "../lib/api.ts";
 import { go, href } from "../lib/route.ts";
+import { useShownAlong } from "./BusMarker.tsx";
 import { type Colors, Icon, inkOn, lineColor } from "./ui.tsx";
 
 // Gardés d'un arrêt à l'autre (la vue est recréée à chaque arrêt) : le dernier tracé parcouru, et le fil ouvert ou fermé.
@@ -10,11 +12,13 @@ const saved: { shape: string; open: boolean | null } = { shape: "", open: null }
 export const isUrban = (l: Line) => l.shape_id.startsWith("UN");
 const terminus = (l: Line) => l.stops.at(-1)?.nom ?? "";
 
-/** Tous les arrêts d'un tracé, dans l'ordre : l'arrêt `code` en grand, le bus à sa place et ses heures de passage (`place`). */
-export default function LineStops({ line, colors, code, place, link, startOpen = true }: {
-  line: Line; colors: Colors; code?: string; place?: Place; link: (code: string) => string; startOpen?: boolean;
+/** Tous les arrêts d'un tracé, dans l'ordre : l'arrêt `code` en grand, le bus `bus` à sa place et ses heures de passage (`place`). */
+export default function LineStops({ line, colors, code, bus, place, link, startOpen = true }: {
+  line: Line; colors: Colors; code?: string; bus?: string; place?: Place; link: (code: string) => string; startOpen?: boolean;
 }) {
-  const pos = place?.pos;
+  const along = useShownAlong()(bus ?? "", line.shape_id);
+  // Sa place sur la carte, en avance sur `place` ; mais le GPS prouve qu'il est au moins là.
+  const pos = place && Math.max(place.pos, along === undefined ? 0 : stopPosition(line, along));
   const [open] = useState(saved.open ?? startOpen);
   const box = useRef<HTMLOListElement>(null);
   const color = lineColor(colors, line.ligne);
@@ -106,7 +110,7 @@ export function StopLine({ code, lines, colors, onMap, bus, place, coming, ready
           {options.map((l) => <option key={l.shape_id} value={l.shape_id}>Ligne {l.ligne} vers {terminus(l)}</option>)}
         </select>
       )}
-      <LineStops line={line} colors={colors} code={code} place={line.shape_id === place?.shape_id ? place : undefined}
+      <LineStops line={line} colors={colors} code={code} bus={bus} place={line.shape_id === place?.shape_id ? place : undefined}
         startOpen={!onMap || matchMedia("(min-width: 768px)").matches}
         link={(c) => onMap ? href("carte", "arret", c, ...(bus ? [bus] : [])) : href("arrets", c)} />
     </div>

@@ -59,3 +59,28 @@ export function follow(
     ? Math.max(shown, target - fade(gap, dt, CATCH_UP_MS))
     : target - fade(gap, dt);
 }
+
+const AT_STOP_M = 30; // précision du GPS d'un bus à l'arrêt
+/**
+ * Place d'un bus parmi les arrêts de son tracé, pour l'affichage : `i` s'il est à moins de 30 m de l'arrêt i, `i - 0.5`
+ * entre les arrêts i-1 et i. Avant le premier ou après le dernier : à cet arrêt.
+ */
+export function stopPosition(
+  { stops }: { stops: { along: number }[] },
+  along: number,
+) {
+  const near = stops.findIndex((s) => Math.abs(s.along - along) <= AT_STOP_M);
+  if (near >= 0) return near;
+  const next = stops.findIndex((s) => s.along > along);
+  return next < 0 ? stops.length - 1 : Math.max(0, next - 0.5);
+}
+
+/** Vrai si un bus à `along` a passé l'arrêt `code` pour de bon : un tracé peut le desservir deux fois. */
+export function hasPassed(
+  stops: { code: string; along: number }[],
+  code: string,
+  along: number,
+) {
+  const last = stops.filter((s) => s.code === code).at(-1);
+  return last !== undefined && last.along < along;
+}

@@ -1,5 +1,5 @@
 import { assert, assertAlmostEquals, assertEquals } from "@std/assert";
-import { alongAt, fade, follow, onPath } from "./busTrack.ts";
+import { alongAt, fade, follow, hasPassed, onPath } from "./busTrack.ts";
 import { measure, pointAt } from "./geoUtils.ts";
 
 // Aller-retour dans la même rue nord-sud (~1112 m par sens), affiché avec un sommet de plus et 5 m plus à l'est.
@@ -76,4 +76,17 @@ Deno.test("follow : accélère ou ralentit sans reculer en roulant, revient à l
   assertEquals(follow(0, 501, 501, 100, true), 501);
   assertEquals(follow(501, 0, 0, 100, true), 0);
   assertAlmostEquals(follow(0, 100, 400, 60_000, true), 400, 2); // retour de mise en veille
+});
+
+Deno.test("hasPassed : arrêt derrière, devant, desservi deux fois, inconnu", () => {
+  const stops = [["a", 0], ["b", 500], ["c", 900], ["b", 1300]].map((
+    [code, along],
+  ) => ({ code: String(code), along: Number(along) }));
+  const passed = (code: string, along: number) => hasPassed(stops, code, along);
+  assert(passed("a", 1));
+  assert(!passed("c", 900)); // à l'arrêt même
+  assert(passed("c", 901));
+  assert(!passed("b", 901)); // il y repassera
+  assert(passed("b", 1301));
+  assert(!passed("z", 2000));
 });

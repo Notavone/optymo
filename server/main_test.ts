@@ -19,10 +19,10 @@ import {
   positionTime,
   prunePassages,
   type Shape,
-  stopPosition,
   waitingAt,
 } from "./collector.ts";
 import { horodateToIso, parseBikeStation, parsePassages } from "./optymo.ts";
+import { stopPosition } from "../shared/busTrack.ts";
 import { passesOnPath } from "../shared/geoUtils.ts";
 import { forecastBikes, profileAt, trainBikeModel } from "./bikePredictor.ts";
 import {
