@@ -62,22 +62,41 @@ export async function postJson<T>(url: string, body: unknown): Promise<T> {
   return res.json();
 }
 
-/** Charge `url` puis la recharge toutes les `everyMs` (0 = une seule fois). */
-export function usePoll<T>(url: string | null, everyMs = 0) {
-  const [data, setData] = useState<T | null>(null);
-  const [error, setError] = useState<string | null>(null);
+/**
+ * Charge `url` puis la recharge toutes les `everyMs` (0 = une seule fois) ; `reload` la recharge tout de suite.
+ * Au changement d'adresse, `data` redevient null (sinon un arrêt afficherait les bus du précédent), sauf avec `keep`.
+ */
+export function usePoll<T>(url: string | null, everyMs = 0, keep = false) {
+  const [state, setState] = useState<{ url: string | null; data: T | null; error: string | null }>({ url: null, data: null, error: null });
+  const [rev, setRev] = useState(0);
   useEffect(() => {
     if (!url) return;
     let alive = true;
     const load = () =>
-      getJson<T>(url).then((d) => { if (alive) { setData(d); setError(null); } })
-        .catch((e) => alive && setError(String(e.message ?? e)));
+      getJson<T>(url).then((data) => { if (alive) setState({ url, data, error: null }); })
+        .catch((e) => {
+          if (alive) setState((s) => ({ url, data: s.url === url || keep ? s.data : null, error: String(e.message ?? e) }));
+        });
     load();
     const id = everyMs ? setInterval(load, everyMs) : undefined;
     return () => { alive = false; clearInterval(id); };
-  }, [url, everyMs]);
-  return { data, error };
+  }, [url, everyMs, keep, rev]);
+  const fresh = state.url === url || (keep && url !== null);
+  return { data: fresh ? state.data : null, error: fresh ? state.error : null, reload: () => setRev((r) => r + 1) };
 }
+
+/** L'heure actuelle, rafraîchie toutes les `everyMs` : fait avancer les comptes à rebours entre deux requêtes. */
+export function useNow(everyMs = 10_000) {
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    const id = setInterval(() => setNow(Date.now()), everyMs);
+    return () => clearInterval(id);
+  }, [everyMs]);
+  return now;
+}
+
+/** Texte sans accents ni majuscules, pour comparer et chercher. */
+export const norm = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
 
 export const time = (iso: string) =>
   new Date(iso).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });

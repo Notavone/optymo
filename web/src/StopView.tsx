@@ -1,106 +1,130 @@
-import { useEffect, useState } from "react";
-import { announcementsOf } from "../../accuracy.ts";
-import { Badge } from "./App.tsx";
-import { type Passage, type Prediction, type Stop, time, usePoll } from "./api.ts";
+import { useState } from "react";
+import { MapContainer, Marker, CircleMarker, Polyline, TileLayer } from "react-leaflet";
+import { minutesTo, useArrivals } from "./arrivals.ts";
+import { type Bus, type Line, norm, type Prediction, type Stop, useNow, usePoll } from "./api.ts";
+import { useFavorites } from "./favorites.ts";
+import { busIcon } from "./mapIcons.ts";
+import { OSM } from "./MapView.tsx";
+import { go, href } from "./route.ts";
+import StopDetail from "./StopDetail.tsx";
+import { card, type Colors, FavoriteButton, Icon, LineBadge, lineColor, SearchField, secondary, Star, TwoPanes } from "./ui.tsx";
 
-const norm = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
-
-const at = (s: string | null | undefined) => (s ? Date.parse(s) : Infinity);
-
-// Associe chaque annonce Optymo à notre estimation du même bus, par ligne et destination, comme le serveur
-// (`announcementsOf` : alignement dans l'ordre). Optymo omet parfois un bus en service ou le retire de sa liste avant
-// son passage : nos estimations sans annonce, et les annonces sans estimation, gardent leur propre ligne.
-function pair(passages: Passage[], preds: Prediction[]) {
-  const key = (ligne: string, dest: string) => `${ligne}|${norm(dest)}`;
-  const free = new Set(passages);
-  const rows: { o?: Passage; m?: Prediction }[] = [];
-  for (const k of new Set(preds.map((m) => key(m.ligne, m.course)))) {
-    const ms = preds.filter((m) => key(m.ligne, m.course) === k);
-    const os = passages.filter((o) => o.eta_at && key(o.ligne, o.destination) === k);
-    announcementsOf(os.map((o) => at(o.eta_at)), ms.map((m) => at(m.eta_at)), Date.now()).forEach((e, i) => {
-      const o = os.find((o) => free.has(o) && at(o.eta_at) === e);
-      if (o) free.delete(o);
-      rows.push({ o, m: ms[i] });
-    });
-  }
-  rows.push(...[...free].map((o) => ({ o })));
-  return rows.sort((a, b) => at(a.o?.eta_at ?? a.m?.eta_at) - at(b.o?.eta_at ?? b.m?.eta_at));
+/** Un arrêt favori et ses deux prochains bus. */
+function FavoriteStop({ stop, colors, current }: { stop: Stop; colors: Colors; current: boolean }) {
+  const { data } = usePoll<{ predictions: Prediction[] }>(`/api/stops/${encodeURIComponent(stop.code)}/predictions`, 30_000);
+  const now = useNow();
+  return (
+    <a href={href("arrets", stop.code)} aria-current={current || undefined}
+      className="block rounded-md bg-white px-3 py-2.5 hover:bg-azur-50 aria-current:ring-2 aria-current:ring-azur-600">
+      <span className="flex items-center gap-2 font-semibold"><Star on className="size-4" />{stop.nom}</span>
+      <span className="mt-1.5 flex min-h-6 flex-wrap items-center gap-x-4 gap-y-1 text-sm">
+        {data?.predictions.slice(0, 3).map((p) => (
+          <span key={p.pupitre} className="flex items-center gap-1.5">
+            <LineBadge ligne={p.ligne} colors={colors} className="size-6 text-sm" />
+            {minutesTo(Date.parse(p.eta_at), now) || "< 1"} min
+          </span>
+        ))}
+        {data?.predictions.length === 0 && <span className="text-ardoise">Aucun bus en route</span>}
+      </span>
+    </a>
+  );
 }
 
-type Props ={ code: string | null; onSelect: (code: string) => void; colors: Record<string, string> };
-
-export default function StopView({ code, onSelect, colors }: Props) {
-  const [q, setQ] = useState("");
-  const { data: stops } = usePoll<Stop[]>("/api/stops");
-  const { data, error } = usePoll<{ fetched_at: string; passages: Passage[] }>(
-    code ? `/api/stops/${encodeURIComponent(code)}/passages` : null,
-    30_000,
-  );
-  const { data: ours } = usePoll<{ predictions: Prediction[] }>(
-    code ? `/api/stops/${encodeURIComponent(code)}/predictions` : null,
-    30_000,
-  );
-  // usePoll relance ses requêtes toutes les 30 s depuis le choix de l'arrêt : le compte à rebours suit ce rythme.
-  const [since, setSince] = useState(Date.now());
-  const [now, setNow] = useState(Date.now());
-  useEffect(() => setSince(Date.now()), [code]);
-  useEffect(() => {
-    const id = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(id);
-  }, []);
-  const left = 30 - Math.floor(((now - since) / 1000) % 30);
-  const current = stops?.find((s) => s.code === code);
-  const rows = pair(data?.passages ?? [], ours?.predictions ?? []);
-  const matches = q ? (stops ?? []).filter((s) => norm(s.nom).includes(norm(q))).slice(0, 8) : [];
-
+/** Aperçu de la carte : l'arrêt et les bus qui y viennent. Un clic ouvre la vraie carte. */
+function MiniMap({ stop, lines, buses, coming, colors }: { stop: Stop; lines: Line[]; buses: Bus[]; coming: Set<string>; colors: Colors }) {
+  const shown = buses.filter((b) => coming.has(b.pupitre));
+  const lignes = new Set(shown.map((b) => b.ligne));
   return (
-    <div className="panel stop">
-      <label className="search">
-        <span>Rechercher un arrêt</span>
-        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="ex. République" autoFocus />
-      </label>
-      {matches.length > 0 && (
-        <ul className="matches">
-          {matches.map((s) => (
-            <li key={s.code}><button onClick={() => { onSelect(s.code); setQ(""); }}>{s.nom}</button></li>
-          ))}
-        </ul>
-      )}
-
-      {!code && <p className="muted">Choisissez un arrêt, ou cliquez sur un arrêt dans la carte.</p>}
-      {code && (
-        <>
-          <h2>{current?.nom ?? code}</h2>
-          {error && <p className="error">{error}</p>}
-          {rows.length === 0 && data && ours && <p className="muted">Aucun passage annoncé.</p>}
-          {rows.length > 0 && (
-            <table className="passages">
-              <thead>
-                <tr><th>Ligne</th><th>Destination</th><th className="eta">Optymo</th><th className="eta">Optymouais</th></tr>
-              </thead>
-              <tbody>
-                {rows.map(({ o, m }) => (
-                  <tr key={o ? `o${o.rank}` : `m${m!.pupitre}`}>
-                    <td><Badge ligne={(o ?? m)!.ligne} colors={colors} /></td>
-                    <td>
-                      {o?.destination ?? m!.course}
-                      {m && <span className="muted small"> · véhicule {m.pupitre}{m.from_optymo && " · à l'arrêt"}</span>}
-                    </td>
-                    <td className="eta">{o?.raw ?? "—"}</td>
-                    <td className="eta" title={m && (m.from_optymo ? "Bus à l'arrêt : heure reprise de l'annonce Optymo" : `${Math.round(m.learned * 100)} % du trajet estimé à partir de l'historique`)}>
-                      {!m ? "—" : m.minutes === 0 ? "A l'approche" : `${m.minutes} min`}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-          {data && <p className="muted small">Annonces Optymo mises à jour à {time(data.fetched_at)} · prochaine actualisation dans {left} s</p>}
-          <p className="muted small">
-            Optymouais (notre estimation, GPS) ne couvre que les bus déjà en route vers l'arrêt ; les départs à venir du terminus n'apparaissent que chez Optymo.
-          </p>
-        </>
-      )}
+    <div className="relative h-56 overflow-hidden rounded-lg">
+      <MapContainer center={[stop.lat, stop.lng]} zoom={14} className="isolate h-full" zoomControl={false} dragging={false}
+        scrollWheelZoom={false} doubleClickZoom={false} touchZoom={false} keyboard={false}>
+        <TileLayer {...OSM} />
+        {lines.filter((l) => lignes.has(l.ligne)).map((l) => (
+          <Polyline key={l.shape_id} interactive={false} positions={l.path.map((p) => [Number(p.lat), Number(p.lng)])}
+            pathOptions={{ color: lineColor(colors, l.ligne), weight: 4, opacity: 0.6 }} />
+        ))}
+        <CircleMarker center={[stop.lat, stop.lng]} radius={9} interactive={false}
+          pathOptions={{ color: "#15233b", weight: 4, fillColor: "#fff", fillOpacity: 1 }} />
+        {shown.map((b) => <Marker key={b.pupitre} interactive={false} position={[b.lat, b.lng]} icon={busIcon(b, lineColor(colors, b.ligne))} />)}
+      </MapContainer>
+      <a href={href("carte", "arret", stop.code)} className="group absolute inset-0 flex items-end p-3">
+        <span className={`${secondary} group-hover:border-azur-600 group-hover:bg-azur-50`}><Icon name="carte" />Voir sur la carte</span>
+      </a>
     </div>
   );
+}
+
+function StopPage({ stop, lines, colors }: { stop: Stop; lines: Line[]; colors: Colors }) {
+  const arrivals = useArrivals(stop.code);
+  const { data: buses } = usePoll<Bus[]>("/api/bus", 15_000);
+  const coming = new Set(arrivals.rows.flatMap((r) => (r.ours ? [r.ours.pupitre] : [])));
+  return (
+    <article className="space-y-4">
+      <a href={href("arrets")} className="inline-flex min-h-11 items-center gap-1 font-semibold text-azur-700 lg:hidden"><Icon name="back" />Tous les arrêts</a>
+      <div className={card}>
+        <header className="mb-5 flex items-start justify-between gap-3">
+          <h2 className="pt-1 text-3xl leading-tight">{stop.nom}</h2>
+          <FavoriteButton kind="stops" code={stop.code} name={stop.nom} />
+        </header>
+        <StopDetail code={stop.code} arrivals={arrivals} colors={colors} />
+      </div>
+      <MiniMap stop={stop} lines={lines} buses={buses ?? []} coming={coming} colors={colors} />
+      <p className="max-w-prose text-sm text-ardoise">
+        Le grand chiffre est notre estimation, calculée d'après la position GPS du bus. Elle couvre les bus déjà en route ;
+        pour les départs suivants, seule l'annonce d'Optymo est connue. Touchez un bus pour le suivre sur la carte.
+      </p>
+    </article>
+  );
+}
+
+export default function StopView({ code, lines, colors }: { code: string | null; lines: Line[]; colors: Colors }) {
+  const [q, setQ] = useState("");
+  const { data: stops, error } = usePoll<Stop[]>("/api/stops");
+  const favorites = useFavorites().stops;
+  const current = stops?.find((s) => s.code === code);
+  const favStops = favorites.flatMap((c) => stops?.find((s) => s.code === c) ?? []);
+  const matches = (stops ?? []).filter((s) => norm(s.nom).includes(norm(q.trim())));
+
+  const list = (
+    <div className="space-y-5">
+      <h2 className="text-2xl lg:sr-only">Prochains bus à un arrêt</h2>
+      <SearchField value={q} onChange={setQ} label="Rechercher un arrêt" placeholder="Rechercher un arrêt"
+        onEnter={() => { if (matches[0]) { go("arrets", matches[0].code); setQ(""); } }} />
+      {!q && favStops.length > 0 && (
+        <section>
+          <h3 className="mb-2 text-lg">Vos favoris</h3>
+          <div className="space-y-2">
+            {favStops.map((s) => <FavoriteStop key={s.code} stop={s} colors={colors} current={s.code === code} />)}
+          </div>
+        </section>
+      )}
+      <section>
+        <h3 className="mb-2 text-lg">{q ? `${matches.length} arrêt${matches.length > 1 ? "s" : ""}` : "Tous les arrêts"}</h3>
+        {error && <p className="text-vide" role="alert">Impossible de charger la liste des arrêts. Rechargez la page.</p>}
+        {stops && matches.length === 0 && <p className="text-ardoise">Aucun arrêt ne porte ce nom. Essayez avec moins de lettres.</p>}
+        <ul className="divide-y divide-trait overflow-y-auto rounded-md bg-white lg:max-h-[55vh]">
+          {matches.map((s) => (
+            <li key={s.code}>
+              <a href={href("arrets", s.code)} aria-current={s.code === code || undefined}
+                className="flex min-h-11 items-center px-3 -outline-offset-2 hover:bg-azur-50 aria-current:bg-azur-100 aria-current:font-semibold">
+                {s.nom}
+              </a>
+            </li>
+          ))}
+        </ul>
+      </section>
+    </div>
+  );
+  const detail = current
+    ? <StopPage key={current.code} stop={current} lines={lines} colors={colors} />
+    : code && stops
+    ? <p className={card}>Cet arrêt n'existe pas ou plus. <a className="font-semibold text-azur-700 underline" href={href("arrets")}>Voir tous les arrêts</a></p>
+    : (
+      <div className={`${card} grid min-h-80 place-content-center justify-items-center gap-3 text-center`}>
+        <h2 className="text-2xl">Quel arrêt ?</h2>
+        <p className="max-w-sm text-ardoise">Choisissez un arrêt dans la liste, ou repérez-le sur la carte. L'étoile le garde en tête de liste.</p>
+        <a className={secondary} href={href("carte")}><Icon name="carte" />Ouvrir la carte</a>
+      </div>
+    );
+  return <TwoPanes list={list} detail={detail} open={code !== null} />;
 }

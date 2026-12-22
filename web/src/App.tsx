@@ -1,42 +1,38 @@
-import { useState } from "react";
+import { useMemo } from "react";
 import { type Line, usePoll } from "./api.ts";
 import BikeView from "./BikeView.tsx";
 import DataView from "./DataView.tsx";
 import MapView from "./MapView.tsx";
+import { href, type Tab, TABS, useRoute } from "./route.ts";
 import StopView from "./StopView.tsx";
-
-const TABS = { map: "Carte", stop: "Arrêt", bike: "Vélo", data: "Données" } as const;
-type Tab = keyof typeof TABS;
+import { type Colors, Icon } from "./ui.tsx";
 
 export default function App() {
-  const [tab, setTab] = useState<Tab>("map");
-  const [stop, setStop] = useState<string | null>(null);
-  const [bike, setBike] = useState<string | null>(null);
-  const { data: lines } = usePoll<Line[]>("/api/lines");
-  // Couleur par numéro de ligne, partagée par les trois vues.
-  const colors = Object.fromEntries((lines ?? []).map((l) => [l.ligne, `#${l.color}`]));
+  const { tab, parts } = useRoute();
+  const { data } = usePoll<Line[]>("/api/lines");
+  const lines = data ?? [];
+  // Couleur par numéro de ligne, partagée par toutes les vues.
+  const colors: Colors = useMemo(() => Object.fromEntries((data ?? []).map((l) => [l.ligne, `#${l.color}`])), [data]);
 
   return (
-    <div className="app">
-      <header>
-        <h1>Optymo</h1>
-        <nav>
+    <div className="flex h-dvh flex-col">
+      <header className="order-last flex items-stretch gap-8 bg-azur-900 text-white md:order-first md:px-4">
+        <h1 className="hidden items-center text-2xl md:flex">Optymouais</h1>
+        <nav aria-label="Pages" className="flex flex-1 pb-[env(safe-area-inset-bottom)] md:flex-none md:pb-0">
           {(Object.keys(TABS) as Tab[]).map((t) => (
-            <button key={t} className={t === tab ? "active" : ""} onClick={() => setTab(t)}>{TABS[t]}</button>
+            <a key={t} href={href(t)} aria-current={t === tab ? "page" : undefined}
+              className="flex min-h-14 flex-1 flex-col items-center justify-center gap-0.5 border-t-4 border-transparent px-4 text-sm font-semibold text-azur-200 -outline-offset-4 hover:text-white focus-visible:outline-or aria-[current=page]:border-or aria-[current=page]:text-white md:flex-row md:gap-2 md:border-t-0 md:border-b-4 md:pt-1 md:text-base">
+              <Icon name={t} />{TABS[t]}
+            </a>
           ))}
         </nav>
       </header>
-      <main>
-        {tab === "map" && <MapView lines={lines ?? []} colors={colors} onStop={(c) => { setStop(c); setTab("stop"); }}
-          onReportBike={() => setTab("bike")} />}
-        {tab === "stop" && <StopView code={stop} onSelect={setStop} colors={colors} />}
-        {tab === "bike" && <BikeView bike={bike} onBike={setBike} />}
-        {tab === "data" && <DataView />}
+      <main className="relative min-h-0 flex-1 overflow-auto">
+        {tab === "carte" && <MapView lines={lines} colors={colors} parts={parts} />}
+        {tab === "arrets" && <StopView code={parts[0] ?? null} lines={lines} colors={colors} />}
+        {tab === "velos" && <BikeView parts={parts} />}
+        {tab === "donnees" && <DataView />}
       </main>
     </div>
   );
-}
-
-export function Badge({ ligne, colors }: { ligne: string; colors: Record<string, string> }) {
-  return <span className="badge" style={{ background: colors[ligne] ?? "#888" }}>{ligne}</span>;
 }

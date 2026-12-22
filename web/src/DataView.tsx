@@ -1,37 +1,42 @@
-import { useState } from "react";
-import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { type ReactNode, useState } from "react";
+import { Bar, BarChart, CartesianGrid, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { type Accuracy, type Backtest, type BacktestRow, type BikeRowStats, dateTime, type Group, type Stats, type Summary, usePoll } from "./api.ts";
+import { card, Icon } from "./ui.tsx";
 
 const fmt = (n: number) => n.toLocaleString("fr-FR", { maximumFractionDigits: 1 });
 const signed = (n: number) => (Math.abs(n) < 0.05 ? "0" : `${n > 0 ? "+" : ""}${fmt(n)}`);
-const OPTYMO = "#9aa3b2";
-const OURS = "#3b7dd8";
-const ML = "#e08a2c";
+// Optymo, la référence, en gris ; nos deux modèles en couleur (bleu et orange, distincts aussi pour les daltoniens).
+const OPTYMO = "#8d99ab";
+const OURS = "#1c62c4";
+const ML = "#e8742c";
 type SeriesKey = "optymo" | "ours" | "ml";
-const SERIES: { key: SeriesKey; label: string; color: string }[] = [
+type Series = { key: SeriesKey; label: string; color: string };
+const SERIES: Series[] = [
   { key: "optymo", label: "Optymo", color: OPTYMO },
   { key: "ours", label: "Optymouais", color: OURS },
   { key: "ml", label: "Optymouais ML", color: ML },
 ];
 
 type Metric = "median" | "p90" | "bias" | "within2" | "early";
-const METRICS: { key: Metric; label: string; help: string }[] = [
-  { key: "median", label: "Erreur habituelle", help: "La moitié des prévisions se trompent de moins que ça (médiane de l'écart, en minutes)." },
-  { key: "p90", label: "Erreur dans 9 cas sur 10", help: "90 % des prévisions se trompent de moins que ça : c'est le « pire cas courant »." },
-  { key: "bias", label: "Biais", help: "Écart moyen avec son signe : positif, le bus passe plus tard que prévu ; négatif, plus tôt." },
-  { key: "within2", label: "Fiables à 2 min près", help: "Part des prévisions qui se trompent de 2 min au plus. Ici, plus c'est haut, mieux c'est." },
-  { key: "early", label: "Bus ratés", help: "Part des bus passés plus d'une minute avant l'heure prévue : en s'y fiant, on les rate." },
+const METRICS: { key: Metric; label: string; help: string; better: string }[] = [
+  { key: "median", label: "Erreur habituelle", help: "Une prévision sur deux se trompe de moins que ça.", better: "Plus c'est bas, mieux c'est." },
+  { key: "p90", label: "Erreur dans 9 cas sur 10", help: "Neuf prévisions sur dix se trompent de moins que ça : le pire cas courant.", better: "Plus c'est bas, mieux c'est." },
+  { key: "within2", label: "Fiables à 2 min près", help: "Part des prévisions qui se trompent de 2 min au plus.", better: "Plus c'est haut, mieux c'est." },
+  { key: "early", label: "Bus ratés", help: "Part des bus passés plus d'une minute avant l'heure prévue : en s'y fiant, on les rate.", better: "Plus c'est bas, mieux c'est." },
+  { key: "bias", label: "Biais", help: "Écart moyen avec son signe. Positif : le bus passe plus tard que prévu. Négatif : plus tôt.", better: "Plus c'est proche de zéro, mieux c'est." },
 ];
-const show = (v: number, m: Metric) => (m === "bias" ? `${signed(v)} min` : `${fmt(v)} ${m === "within2" || m === "early" ? "%" : "min"}`);
+const metricOf = (m: Metric) => METRICS.find((x) => x.key === m)!;
+const unit = (m: Metric) => (m === "within2" || m === "early" ? "%" : "min");
+const show = (v: number, m: Metric) => `${m === "bias" ? signed(v) : fmt(v)} ${unit(m)}`;
 // Plus petit = meilleur, sauf la part de prévisions fiables ; pour le biais, c'est l'écart à zéro qui compte. Arrondi comme affiché : pas de vainqueur à égalité visible.
 const score = (s: Summary, m: Metric) => (s ? (m === "within2" ? -1 : 1) * Math.abs(Math.round(s[m] * 10)) : Infinity);
 
 type Row = { key: string; optymo: Summary; ours: Summary; ml: Summary };
-/** La série gagnante d'une ligne pour une métrique : strictement meilleure que les autres. */
-const winner = (r: Row, m: Metric) => {
-  const s = SERIES.map((x) => score(r[x.key], m));
+/** La série gagnante d'une ligne pour une métrique : strictement meilleure que les autres, et pas seule en lice. */
+const winner = (r: Row, m: Metric, series: Series[]) => {
+  const s = series.map((x) => score(r[x.key], m));
   const best = Math.min(...s);
-  return s.filter((v) => v === best).length === 1 ? SERIES[s.indexOf(best)].key : null;
+  return s.filter((v) => v < Infinity).length > 1 && s.filter((v) => v === best).length === 1 ? series[s.indexOf(best)].key : null;
 };
 
 /** Associe les groupes Optymo et Optymouais de même clé (délai, heure, ligne). */
@@ -53,100 +58,138 @@ function rolling24h(rows: Row[]): Row[] {
   return [...rows].sort((a, b) => age(b.key) - age(a.key));
 }
 
-function Value({ s, m, best }: { s: Summary; m: Metric; best: boolean }) {
-  if (!s) return <td className="muted">–</td>;
-  return <td className={best ? "best" : ""}>{show(s[m], m)}</td>;
+const th = "px-3 py-2 text-right font-semibold text-ardoise first:text-left";
+const td = "border-t border-trait px-3 py-2 text-right tabular-nums first:text-left";
+
+/** Une valeur de tableau ; la meilleure de la ligne porte une coche, pas seulement une couleur. */
+function Best({ on, children }: { on: boolean; children: ReactNode }) {
+  if (!on) return <>{children}</>;
+  return (
+    <span className="inline-flex items-center gap-1 font-semibold text-bien">
+      <Icon name="check" className="size-4" /><span className="sr-only">Meilleur : </span>{children}
+    </span>
+  );
 }
 
-function CompareSection({ title, keyLabel, label, rows, metric }: {
-  title: string; keyLabel: string; label: (k: string) => string; rows: Row[]; metric: Metric;
-}) {
-  const chart = rows.map((r) => ({ key: label(r.key), ...Object.fromEntries(SERIES.map((x) => [x.label, r[x.key]?.[metric]])) }));
+function Legend({ series }: { series: { label: string; color: string }[] }) {
   return (
-    <section className="card">
-      <h3>{title} : {METRICS.find((m) => m.key === metric)!.label.toLowerCase()}</h3>
-      {rows.length === 0 ? <p className="muted">Pas encore de données.</p> : (
+    <ul className="flex flex-wrap gap-x-5 gap-y-1 text-sm">
+      {series.map((x) => (
+        <li key={x.label} className="flex items-center gap-2"><span className="size-3 rounded-[3px]" style={{ background: x.color }} />{x.label}</li>
+      ))}
+    </ul>
+  );
+}
+
+const summary = "min-h-11 content-center font-semibold text-azur-700";
+
+function CompareSection({ title, note, keyLabel, label, rows, metric, series, loading }: {
+  title: string; note?: string; keyLabel: string; label: (k: string) => string; rows: Row[]; metric: Metric; series: Series[]; loading?: boolean;
+}) {
+  const chart = rows.map((r) => ({ key: label(r.key), ...Object.fromEntries(series.map((x) => [x.key, r[x.key]?.[metric]])) }));
+  const m = metricOf(metric);
+  const tick = { fontSize: 13, fill: "var(--color-ardoise)" };
+  return (
+    <section className={card}>
+      <h3 className="text-xl">{title}</h3>
+      <p className="mb-3 max-w-prose text-sm text-ardoise">{m.label}. {m.better} {note}</p>
+      {rows.length === 0 ? <p className="text-ardoise">{loading ? "Calcul en cours…" : "Pas encore de données."}</p> : (
         <>
-          <ResponsiveContainer width="100%" height={220}>
-            <BarChart data={chart}>
-              <CartesianGrid strokeDasharray="3 3" vertical={false} />
-              <XAxis dataKey="key" />
-              <YAxis width={56} tickFormatter={(v) => show(v, metric)} />
-              <Tooltip formatter={(v) => show(Number(v), metric)} />
-              <Legend />
-              {SERIES.map((x) => <Bar key={x.key} dataKey={x.label} fill={x.color} />)}
+          <Legend series={series} />
+          <ResponsiveContainer width="100%" height={240} className="mt-3">
+            <BarChart data={chart} barGap={2} barCategoryGap="22%" margin={{ top: 4, right: 0, bottom: 0, left: 0 }}>
+              <CartesianGrid vertical={false} stroke="var(--color-trait)" />
+              <XAxis dataKey="key" tickLine={false} axisLine={{ stroke: "#b7c1d0" }} tick={tick} />
+              <YAxis width={58} tickLine={false} axisLine={false} tick={tick} tickFormatter={(v: number) => `${v.toLocaleString("fr-FR", { maximumFractionDigits: 2 })} ${unit(metric)}`} />
+              {metric === "bias" && <ReferenceLine y={0} stroke="#55637a" />}
+              <Tooltip cursor={{ fill: "var(--color-azur-50)" }} separator=" : "
+                formatter={(v, k) => [show(Number(v), metric), SERIES.find((x) => x.key === k)?.label]} />
+              {series.map((x) => <Bar key={x.key} dataKey={x.key} fill={x.color} maxBarSize={24} radius={[4, 4, 0, 0]} isAnimationActive={false} />)}
             </BarChart>
           </ResponsiveContainer>
-          <div className="scroll-x">
-            <table className="compare">
-              <thead>
-                <tr>
-                  <th>{keyLabel}</th>
-                  {SERIES.map((x) => <th key={x.key}>{x.label}</th>)}
-                  <th title={SERIES.map((x) => x.label).join(" / ")}>Prévisions évaluées</th>
-                </tr>
-              </thead>
-              <tbody>
-                {rows.map((r) => {
-                  const w = winner(r, metric);
-                  return (
-                    <tr key={r.key}>
-                      <td>{label(r.key)}</td>
-                      {SERIES.map((x) => <Value key={x.key} s={r[x.key]} m={metric} best={w === x.key} />)}
-                      <td>{SERIES.map((x) => (r[x.key] ? fmt(r[x.key]!.n) : "–")).join(" / ")}</td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+          <details className="mt-2">
+            <summary className={summary}>Voir les chiffres</summary>
+            <div className="overflow-x-auto">
+              <table className="w-full">
+                <thead>
+                  <tr>
+                    <th className={th}>{keyLabel}</th>
+                    {series.map((x) => <th key={x.key} className={th}>{x.label}</th>)}
+                    <th className={th}>Prévisions évaluées ({series.map((x) => x.label).join(" / ")})</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {rows.map((r) => {
+                    const w = winner(r, metric, series);
+                    return (
+                      <tr key={r.key}>
+                        <td className={td}>{label(r.key)}</td>
+                        {series.map((x) => (
+                          <td key={x.key} className={td}><Best on={w === x.key}>{r[x.key] ? show(r[x.key]![metric], metric) : "–"}</Best></td>
+                        ))}
+                        <td className={`${td} text-ardoise`}>{series.map((x) => (r[x.key] ? fmt(r[x.key]!.n) : "–")).join(" / ")}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </details>
         </>
       )}
     </section>
   );
 }
 
-function Overview({ optymo, ours, ml, baseline, metric, onMetric }: {
-  optymo: Summary; ours: Summary; ml: Summary; baseline: Summary; metric: Metric; onMetric: (m: Metric) => void;
+/** Le tableau des indicateurs. Choisir une ligne règle toute la suite de la page dessus. */
+function Overview({ row, baseline, metric, onMetric, series }: {
+  row: Row; baseline: Summary; metric: Metric; onMetric: (m: Metric) => void; series: Series[];
 }) {
-  const row: Row = { key: "all", optymo, ours, ml };
+  const cols = series.length === 3 ? "sm:grid-cols-[1fr_repeat(3,7.5rem)]" : "sm:grid-cols-[1fr_repeat(2,8.5rem)]";
+  const small = series.length === 3 ? "grid-cols-3" : "grid-cols-2";
   return (
-    <div className="cards three">
-      {METRICS.map((m) => {
-        const w = winner(row, m.key);
-        return (
-          <section key={m.key} className={`card versus pickable${metric === m.key ? " selected" : ""}`}>
-            <h3><button type="button" className="link" aria-pressed={metric === m.key} onClick={() => onMetric(m.key)}>{m.label}</button></h3>
-            <div className="versus-values">
-              {SERIES.map((x) => (
-                <div key={x.key} className={w === x.key ? "best" : ""}><b>{row[x.key] ? show(row[x.key]![m.key], m.key) : "–"}</b><span>{x.label}</span></div>
+    <section className={card}>
+      <h3 className="text-xl">Les cinq indicateurs</h3>
+      <p className="mb-3 text-sm text-ardoise">Choisissez-en un : les graphiques plus bas le détaillent.</p>
+      <div role="radiogroup" aria-label="Indicateur affiché dans les graphiques" className="-mx-2 space-y-1">
+        {METRICS.map((m) => {
+          const w = winner(row, m.key, series);
+          const on = metric === m.key;
+          return (
+            <label key={m.key}
+              className={`grid cursor-pointer gap-x-3 gap-y-2 rounded-md px-3 py-3 has-focus-visible:outline-3 has-focus-visible:outline-azur-600 ${small} ${cols} ${on ? "bg-azur-100" : "hover:bg-azur-50"}`}>
+              <span className="col-span-full flex gap-3 sm:col-span-1">
+                <input type="radio" name="metric" checked={on} onChange={() => onMetric(m.key)} className="mt-1 size-4 shrink-0 accent-azur-600 outline-none" />
+                <span>
+                  <span className="block font-semibold">{m.label}</span>
+                  <span className="block text-sm text-pretty text-ardoise">
+                    {m.help}
+                    {on && m.key !== "bias" && baseline && ` Repère : ${show(baseline[m.key], m.key)} en divisant simplement la distance par 18 km/h.`}
+                  </span>
+                </span>
+              </span>
+              {series.map((x) => (
+                <span key={x.key} className="pl-7 sm:pl-0 sm:text-right">
+                  <span className="flex items-center gap-1.5 text-sm text-ardoise sm:justify-end">
+                    <span className="size-2.5 rounded-[3px]" style={{ background: x.color }} />{x.label}
+                  </span>
+                  <span className="font-display text-2xl font-bold whitespace-nowrap">
+                    <Best on={w === x.key}>{row[x.key] ? show(row[x.key]![m.key], m.key) : "–"}</Best>
+                  </span>
+                </span>
               ))}
-            </div>
-            <p className="muted small">{m.help}</p>
-            {m.key !== "bias" && baseline && (
-              <p className="muted small">Référence naïve (distance ÷ 18 km/h) : {show(baseline[m.key], m.key)}.</p>
-            )}
-          </section>
-        );
-      })}
-      <section className="card versus">
-        <h3>Prévisions évaluées</h3>
-        <div className="versus-values">
-          {SERIES.map((x) => <div key={x.key}><b>{row[x.key] ? fmt(row[x.key]!.n) : "–"}</b><span>{x.label}</span></div>)}
-        </div>
-        <p className="muted small">
-          Optymo est relevé toutes les 2 min par arrêt, la position des bus toutes les 30 s : Optymouais a donc plus de
-          prévisions pour les mêmes passages.
-        </p>
-      </section>
-    </div>
+            </label>
+          );
+        })}
+      </div>
+    </section>
   );
 }
 
 const BIKE_SERIES = [
-  { key: "persistence", label: "Sans changement" },
-  { key: "model", label: "Profils" },
-  { key: "ml", label: "Profils + ML" },
+  { key: "persistence", label: "Rien ne change", color: OPTYMO },
+  { key: "model", label: "Habitudes", color: OURS },
+  { key: "ml", label: "Habitudes + ML", color: ML },
 ] as const;
 
 /** Vélos : erreur moyenne des prévisions de vélos disponibles, sur la plus récente des 3 fenêtres de validation. */
@@ -154,35 +197,33 @@ function BikeSection({ ml }: { ml: Stats["bikeMl"] }) {
   const w = ml.validation?.windows.at(-1);
   const rows: BikeRowStats[] = w ? [w.overall, ...w.byHorizon] : [];
   return (
-    <section className="card">
-      <h3>Vélos : vélos disponibles prévus</h3>
-      <p className="muted small">
-        Écart moyen, en vélos, entre la prévision et le nombre réellement disponible à l'échéance.
-        « Sans changement » suppose que la station ne bouge pas ; « Profils » suit l'habitude de la station à cette heure ;
-        « Profils + ML » corrige les profils selon la tendance récente, la météo et le calendrier.{" "}
-        {ml.active
-          ? "La correction ML est utilisée en direct."
-          : "La correction ML n'est pas encore utilisée en direct : elle doit d'abord faire mieux que les profils sur 3 périodes de test et sur la dernière heure."}
+    <section className={card}>
+      <h3 className="text-xl">Prévision des vélos disponibles</h3>
+      <p className="max-w-prose text-sm text-ardoise">
+        Écart moyen, en vélos, entre la prévision et le nombre réellement disponible. Plus c'est bas, mieux c'est.
       </p>
-      {!w ? <p className="muted">Pas encore de validation.</p> : (
-        <div className="scroll-x">
-          <table className="compare">
+      {!w ? <p className="mt-3 text-ardoise">Pas encore de validation.</p> : (
+        <div className="mt-3 overflow-x-auto">
+          <table className="w-full">
             <thead>
-              <tr><th>Échéance</th>{BIKE_SERIES.map((x) => <th key={x.key}>{x.label}</th>)}<th>Prévisions</th></tr>
+              <tr><th className={th}>Échéance</th>{BIKE_SERIES.map((x) => <th key={x.key} className={th}>{x.label}</th>)}<th className={th}>Prévisions</th></tr>
             </thead>
             <tbody>
               {rows.map((r) => {
-                const vals = BIKE_SERIES.map((x) => r[x.key]?.mae ?? Infinity);
+                // Arrondi comme affiché : pas de vainqueur à égalité visible.
+                const vals = BIKE_SERIES.map((x) => (r[x.key] ? Math.round(r[x.key]!.mae * 100) : Infinity));
                 const best = Math.min(...vals);
                 return (
                   <tr key={r.key}>
-                    <td>{r.key === "all" ? "Toutes" : `+${r.key} min`}</td>
+                    <td className={td}>{r.key === "all" ? "Toutes" : `Dans ${r.key} min`}</td>
                     {BIKE_SERIES.map((x, i) => (
-                      <td key={x.key} className={vals[i] === best && vals.filter((v) => v === best).length === 1 ? "best" : ""}>
-                        {r[x.key] ? `${fmt(r[x.key]!.mae)} vélo` : "–"}
+                      <td key={x.key} className={td}>
+                        <Best on={vals[i] === best && vals.filter((v) => v === best).length === 1}>
+                          {r[x.key] ? r[x.key]!.mae.toLocaleString("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : "–"}
+                        </Best>
                       </td>
                     ))}
-                    <td>{r.model ? fmt(r.model.n) : "–"}</td>
+                    <td className={`${td} text-ardoise`}>{r.model ? fmt(r.model.n) : "–"}</td>
                   </tr>
                 );
               })}
@@ -190,133 +231,202 @@ function BikeSection({ ml }: { ml: Stats["bikeMl"] }) {
           </table>
         </div>
       )}
-      {w && <p className="muted small">Période de test : du {dateTime(w.split)} au {dateTime(w.to)}.</p>}
+      <details className="mt-2">
+        <summary className={summary}>Comprendre ces trois méthodes</summary>
+        <ul className="max-w-prose list-disc space-y-1 pl-5 text-sm">
+          <li><b className="font-semibold">Rien ne change</b> suppose que la station garde ses vélos actuels.</li>
+          <li><b className="font-semibold">Habitudes</b> suit ce que la station fait d'ordinaire à cette heure.</li>
+          <li><b className="font-semibold">Habitudes + ML</b> corrige les habitudes selon la tendance récente, la météo et le calendrier.</li>
+        </ul>
+        <p className="mt-2 max-w-prose text-sm text-ardoise">
+          {ml.active
+            ? "La correction ML est utilisée en direct."
+            : "La correction ML n'est pas encore utilisée en direct : elle doit d'abord faire mieux que les habitudes sur 3 périodes de test et sur la dernière heure."}
+          {w && ` Période de test : du ${dateTime(w.split)} au ${dateTime(w.to)}.`}
+        </p>
+      </details>
+    </section>
+  );
+}
+
+/** Le résultat en une phrase, tiré des indicateurs affichés. */
+function verdict(row: Row, series: Series[]) {
+  if (!row.optymo) return "Comparaison en cours de calcul…";
+  const wins = METRICS.map((m) => winner(row, m.key, series));
+  const optymo = wins.filter((w) => w === "optymo").length;
+  const ours = wins.filter((w) => w !== null && w !== "optymo").length;
+  const on = (n: number) => `sur ${n} indicateur${n > 1 ? "s" : ""}`;
+  if (ours === optymo) return ours === 0 ? "Optymo et Optymouais font jeu égal" : `Match nul : chacun fait mieux ${on(ours)}`;
+  const [first, a, second, b] = ours > optymo ? ["Optymouais", ours, "Optymo", optymo] : ["Optymo", optymo, "Optymouais", ours];
+  return `${first} prévoit mieux ${on(a as number)}, ${second} ${b === 0 ? "sur aucun" : `sur ${b}`}`;
+}
+
+function BusComparison({ days, stats }: { days: number; stats: Stats | null }) {
+  const [metric, setMetric] = useState<Metric>("median");
+  const { data: bt, error: btError } = usePoll<Backtest>(`/api/model/backtest?days=${days}`, 10 * 60_000);
+  // Optymo noté sur la même fenêtre que Optymouais (après la date de coupure du backtest).
+  const accUrl = bt ? `/api/accuracy?from=${encodeURIComponent(bt.split)}&to=${encodeURIComponent(bt.to)}` : null;
+  const { data: acc, error } = usePoll<Accuracy>(accUrl, 5 * 60_000, true);
+  // Par heure : notés sur les dernières 24 h glissantes (entraînés sur la période choisie avant elles).
+  const { data: bt24, error: bt24Error } = usePoll<Backtest>(`/api/model/backtest?days=${days}&testHours=24`, 10 * 60_000);
+  const acc24Url = bt24 ? `/api/accuracy?from=${encodeURIComponent(bt24.split)}&to=${encodeURIComponent(bt24.to)}` : null;
+  const { data: acc24 } = usePoll<Accuracy>(acc24Url, 5 * 60_000, true);
+
+  if (btError) return <p className={`${card} text-vide`} role="alert">Comparaison indisponible. Nouvel essai dans 10 min, ou rechargez la page.</p>;
+  if (!bt) {
+    return (
+      <p className={`${card} text-ardoise`} role="status">
+        Calcul de la comparaison, quelques secondes… S'il ne se passe rien, il n'y a pas encore assez de passages sur cette période.
+      </p>
+    );
+  }
+  const row: Row = { key: "all", optymo: acc?.overall ?? null, ours: bt.overall.model, ml: bt.overall.ml };
+  // Tant que la correction ML est vide, elle donne exactement nos chiffres : inutile de les afficher deux fois.
+  const mlEmpty = METRICS.every((m) => row.ml?.[m.key] === row.ours?.[m.key]);
+  const series = mlEmpty ? SERIES.filter((x) => x.key !== "ml") : SERIES;
+  const shared = { metric, series };
+  const ml = stats?.ml;
+  const hours = acc?.byHour.length ?? 0;
+
+  return (
+    <>
+      <section>
+        <p className="font-display text-3xl leading-tight font-bold text-balance sm:text-4xl">{verdict(row, series)}</p>
+        {hours > 0 && hours < 6 && (
+          <p className="mt-3 max-w-prose rounded-md bg-or/20 px-3 py-2 text-sm">
+            Résultat provisoire : les bus comparés ne couvrent que {hours} heure{hours > 1 ? "s" : ""} de la journée.
+          </p>
+        )}
+        <p className="mt-3 max-w-prose">
+          Quand une prévision dit « bus dans 6 min », nous regardons à quelle heure le bus est vraiment passé, d'après son
+          GPS. L'écart entre les deux est l'erreur.
+        </p>
+        <details className="mt-1">
+          <summary className={summary}>Qui est comparé, et comment</summary>
+          <ul className="max-w-prose list-disc space-y-1 pl-5 text-sm">
+            <li><b className="font-semibold">Optymo</b> : les temps d'attente affichés aux arrêts et sur le site officiel.</li>
+            <li><b className="font-semibold">Optymouais</b> : notre estimation, apprise sur les trajets passés et la position GPS des bus.</li>
+            <li>
+              <b className="font-semibold">Optymouais ML</b> : la même, corrigée par apprentissage automatique selon l'allure récente des bus,
+              le retard sur l'horaire, la météo, le calendrier et les perturbations.
+            </li>
+          </ul>
+          <div className="mt-2 max-w-prose space-y-2 text-sm text-ardoise">
+            <p>
+              Optymouais a appris sur {fmt(bt.trainSegments)} trajets entre arrêts jusqu'au {dateTime(bt.split)}. Tous
+              sont notés sur la même période, du {dateTime(bt.split)} au {dateTime(bt.to)}, sur les lignes urbaines
+              (Optymo n'annonce rien pour le suburbain) et pour des attentes jusqu'à 30 min.
+            </p>
+            <p>
+              Prévisions évaluées : {series.map((x) => `${row[x.key] ? fmt(row[x.key]!.n) : "–"} pour ${x.label}`).join(", ")}.
+              Optymo est relevé toutes les 2 min par arrêt, les bus toutes les 30 s : nous avons donc plus de prévisions
+              pour les mêmes passages.
+            </p>
+            {ml && (
+              <p>
+                {ml.active
+                  ? "La correction ML est utilisée en direct : elle fait mieux que Optymouais sur les tests et sur la dernière heure."
+                  : "La correction ML n'est pas encore utilisée en direct : elle doit d'abord faire mieux que Optymouais sur 3 périodes de test et sur la dernière heure."}
+                {ml.live.n > 0 &&
+                  ` Dernière heure : écart moyen ${ml.live.model.toLocaleString("fr-FR", { maximumFractionDigits: 2 })} min sans ML, ${ml.live.ml.toLocaleString("fr-FR", { maximumFractionDigits: 2 })} min avec (${fmt(ml.live.n)} passages).`}
+              </p>
+            )}
+          </div>
+        </details>
+        {mlEmpty && (
+          <p className="mt-1 max-w-prose text-sm text-ardoise">
+            Optymouais ML n'apparaît pas : faute d'historique suffisant sur cette période, il donne les mêmes chiffres que Optymouais.
+          </p>
+        )}
+      </section>
+
+      {error && <p className="text-vide" role="alert">Les résultats d'Optymo sont indisponibles. Nouvel essai dans 5 min.</p>}
+      <Overview row={row} baseline={bt.overall.baseline} onMetric={setMetric} {...shared} />
+      <CompareSection {...shared} title="Selon l'attente" keyLabel="Attente" note="Plus le bus est loin, plus son arrivée est difficile à prévoir."
+        label={(k) => `${k.replace("-", " à ")} min`} rows={merge(acc?.byBucket, bt.byBucket)} />
+      <CompareSection {...shared} title="Selon l'heure" keyLabel="Heure" loading={!bt24 && !bt24Error} note="Dernières 24 h, l'heure actuelle à droite."
+        label={(k) => `${Number(k)} h`} rows={rolling24h(merge(acc24?.byHour, bt24?.byHour))} />
+      <CompareSection {...shared} title="Selon la ligne" keyLabel="Ligne" label={(k) => k} rows={merge(acc?.byLigne, bt.byLigne)} />
+    </>
+  );
+}
+
+function Collected({ stats }: { stats: Stats }) {
+  const daysList = [...new Set(Object.values(stats.perDay).flat().map((r) => r.day))].sort().reverse();
+  const count = (t: keyof Stats["perDay"], d: string) => stats.perDay[t].find((r) => r.day === d)?.n ?? 0;
+  const day = (d: string) => new Date(`${d}T12:00:00Z`).toLocaleDateString("fr-FR", { weekday: "short", day: "numeric", month: "short" });
+  const totals: [string, string][] = [
+    ["Positions GPS", fmt(stats.totals.positions)], ["Annonces aux arrêts", fmt(stats.totals.passages)],
+    ["Passages détectés", fmt(stats.totals.arrivals)], ["Dernier relevé", stats.last ? dateTime(stats.last) : "–"],
+  ];
+  return (
+    <section className={card}>
+      <h3 className="text-xl">Données collectées</h3>
+      <p className="max-w-prose text-sm text-ardoise">
+        Les passages sont déduits des positions GPS : c'est l'heure réelle à laquelle les prévisions sont comparées.
+      </p>
+      <dl className="mt-4 grid grid-cols-2 gap-4 lg:grid-cols-4">
+        {totals.map(([k, v]) => (
+          <div key={k}><dt className="text-sm text-ardoise">{k}</dt><dd className="font-display text-2xl font-bold">{v}</dd></div>
+        ))}
+      </dl>
+      <details className="mt-2">
+        <summary className={summary}>Détail par jour et interruptions</summary>
+        <div className="grid gap-6 lg:grid-cols-[2fr_1fr]">
+          <div className="overflow-x-auto">
+            <table className="w-full">
+              <thead><tr>{["Jour", "Positions", "Annonces", "Passages"].map((x) => <th key={x} className={th}>{x}</th>)}</tr></thead>
+              <tbody>
+                {daysList.map((d) => (
+                  <tr key={d}>
+                    <td className={td}>{day(d)}</td><td className={td}>{fmt(count("positions", d))}</td>
+                    <td className={td}>{fmt(count("passages", d))}</td><td className={td}>{fmt(count("arrivals", d))}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <div>
+            <h4 className="py-2 font-semibold text-ardoise">Interruptions de plus de 5 min</h4>
+            {stats.gaps.length === 0 ? <p>Aucune.</p> : (
+              <ul className="space-y-1 text-sm tabular-nums">
+                {stats.gaps.map((g) => <li key={g.from}>du {dateTime(g.from)} au {dateTime(g.to)}</li>)}
+              </ul>
+            )}
+          </div>
+        </div>
+      </details>
     </section>
   );
 }
 
 export default function DataView() {
   const [days, setDays] = useState(7);
-  const [metric, setMetric] = useState<Metric>("median");
-  const { data: stats } = usePoll<Stats>(`/api/stats?days=${days}`, 60_000);
-  const { data: bt } = usePoll<Backtest>(`/api/model/backtest?days=${days}`, 10 * 60_000);
-  // Optymo noté sur la même fenêtre que Optymouais (après la date de coupure du backtest).
-  const accUrl = bt ? `/api/accuracy?from=${encodeURIComponent(bt.split)}&to=${encodeURIComponent(bt.to)}` : null;
-  const { data: acc, error } = usePoll<Accuracy>(accUrl, 5 * 60_000);
-  // Par heure : notés sur les dernières 24 h glissantes (entraînés sur la période choisie avant elles).
-  const { data: bt24 } = usePoll<Backtest>(`/api/model/backtest?days=${days}&testHours=24`, 10 * 60_000);
-  const acc24Url = bt24 ? `/api/accuracy?from=${encodeURIComponent(bt24.split)}&to=${encodeURIComponent(bt24.to)}` : null;
-  const { data: acc24 } = usePoll<Accuracy>(acc24Url, 5 * 60_000);
-
-  const daysList = [...new Set(Object.values(stats?.perDay ?? {}).flat().map((r) => r.day))].sort().reverse();
-  const count = (t: keyof Stats["perDay"], d: string) => stats?.perDay[t].find((r) => r.day === d)?.n ?? 0;
-
+  const { data: stats, error } = usePoll<Stats>(`/api/stats?days=${days}`, 60_000, true);
   return (
-    <div className="panel data">
-      <div className="row">
-        <h2>Optymouais face à Optymo</h2>
-        <select value={days} onChange={(e) => setDays(Number(e.target.value))} aria-label="Période">
-          {[1, 7, 14, 30].map((d) => <option key={d} value={d}>{d} jour{d > 1 ? "s" : ""}</option>)}
-        </select>
-      </div>
-
-      <section className="card intro">
-        <p>
-          À chaque attente annoncée (« bus dans 6 min »), on regarde à quelle heure le bus est <b>vraiment</b> passé à
-          l'arrêt, d'après son GPS. L'écart entre les deux est l'erreur de la prévision : <b>plus elle est petite, mieux
-          c'est</b>. La meilleure valeur de chaque comparaison est <span className="best">en vert</span>.
-        </p>
-        <ul className="small">
-          <li><b>Optymo</b> : les temps d'attente affichés aux arrêts et sur le site officiel.</li>
-          <li><b>Optymouais</b> : notre estimation, apprise sur les trajets passés et la position GPS des bus.</li>
-          <li>
-            <b>Optymouais ML</b> : la même, corrigée par un modèle d'apprentissage automatique qui tient compte de
-            l'allure récente des bus (bouchons), du retard sur l'horaire, de la météo, du calendrier et des perturbations.
-          </li>
-        </ul>
-        {stats?.ml && (
-          <p className="muted small">
-            {stats.ml.active
-              ? "La correction ML est utilisée en direct : elle fait mieux que Optymouais sur les tests et sur la dernière heure."
-              : "La correction ML n'est pas encore utilisée en direct : elle doit d'abord faire mieux que Optymouais sur 3 périodes de test et sur la dernière heure."}
-            {stats.ml.live.n > 0 &&
-              ` Dernière heure : écart moyen ${fmt(stats.ml.live.model)} min sans ML, ${fmt(stats.ml.live.ml)} min avec (${fmt(stats.ml.live.n)} passages).`}
-          </p>
-        )}
-        {stats && stats.disruptions.length > 0 && (
-          <p className="small">
-            Perturbations en cours : {stats.disruptions.map((d) => `${d.label}${d.lignes.length ? ` (lignes ${d.lignes.join(", ")})` : ""}`).join(" ; ")}.
-          </p>
-        )}
-        {bt && (
-          <p className="muted small">
-            Optymouais a appris sur {fmt(bt.trainSegments)} trajets entre arrêts jusqu'au {dateTime(bt.split)}. Les deux
-            sont ensuite notés sur la même période, du {dateTime(bt.split)} au {dateTime(bt.to)}, sur les lignes urbaines
-            (Optymo n'annonce rien pour le suburbain) et pour des attentes jusqu'à 30 min.
-          </p>
-        )}
-      </section>
-
-      {error && <p className="error">{error}</p>}
-      {!bt ? <p className="muted">Pas encore assez de passages détectés.</p> : (
-        <>
-          <p className="muted small">Choisissez un indicateur : les graphiques et les tableaux des bus n'affichent que lui.</p>
-          <Overview metric={metric} onMetric={setMetric} optymo={acc?.overall ?? null} ours={bt.overall.model} ml={bt.overall.ml} baseline={bt.overall.baseline} />
-          <CompareSection
-            metric={metric} title="Selon l'attente réelle" keyLabel="Attente"
-            label={(k) => `${k.replace("-", " à ")} min`} rows={merge(acc?.byBucket, bt.byBucket)}
-          />
-          <p className="muted small">
-            Plus le bus est loin, plus il est difficile de prévoir son arrivée : comparez les modèles à attente égale.
-          </p>
-          <CompareSection
-            metric={metric} title="Selon l'heure de la journée (dernières 24 h)" keyLabel="Heure"
-            label={(k) => `${Number(k)} h`} rows={rolling24h(merge(acc24?.byHour, bt24?.byHour))}
-          />
-          <CompareSection metric={metric} title="Par ligne" keyLabel="Ligne" label={(k) => k} rows={merge(acc?.byLigne, bt.byLigne)} />
-        </>
+    <div className="mx-auto max-w-5xl space-y-6 p-4 lg:py-6">
+      <header className="flex flex-wrap items-center justify-between gap-3">
+        <h2 className="text-xl">Qui prévoit le mieux l'arrivée des bus ?</h2>
+        <label className="flex items-center gap-2 text-sm text-ardoise">
+          Données des
+          <select value={days} onChange={(e) => setDays(Number(e.target.value))}
+            className="h-11 rounded-md border border-trait bg-white px-3 text-base font-semibold text-encre">
+            {[1, 7, 14, 30].map((d) => <option key={d} value={d}>{d === 1 ? "24 dernières heures" : `${d} derniers jours`}</option>)}
+          </select>
+        </label>
+      </header>
+      {stats && stats.disruptions.length > 0 && (
+        <section className="rounded-lg bg-or/20 px-4 py-3">
+          <h3 className="text-lg">Perturbations en cours</h3>
+          <ul className="list-disc pl-5 text-sm">
+            {stats.disruptions.map((d, i) => <li key={i}>{d.label}{d.lignes.length > 0 && ` (ligne${d.lignes.length > 1 ? "s" : ""} ${d.lignes.join(", ")})`}</li>)}
+          </ul>
+        </section>
       )}
-
+      <BusComparison key={days} days={days} stats={stats} />
+      {error && <p className="text-vide" role="alert">Statistiques indisponibles. Nouvel essai dans une minute.</p>}
       {stats?.bikeMl && <BikeSection ml={stats.bikeMl} />}
-
-      <details className="card">
-        <summary><h3>Données collectées</h3></summary>
-        {stats && (
-          <>
-            <p className="muted small">
-              Ce que l'enregistreur a récupéré : positions GPS des bus, annonces lues aux arrêts, et passages aux
-              arrêts déduits des positions (ce qui sert de « vérité » ci-dessus).
-            </p>
-            <div className="cards">
-              <section className="card kpi"><b>{fmt(stats.totals.positions)}</b><span>positions GPS</span></section>
-              <section className="card kpi"><b>{fmt(stats.totals.passages)}</b><span>annonces aux arrêts</span></section>
-              <section className="card kpi"><b>{fmt(stats.totals.arrivals)}</b><span>passages détectés</span></section>
-              <section className="card kpi"><b>{stats.last ? dateTime(stats.last) : "–"}</b><span>dernier relevé</span></section>
-            </div>
-            <div className="cards two">
-              <section>
-                <h4>Par jour</h4>
-                <table>
-                  <thead><tr><th>Jour</th><th>Positions</th><th>Annonces</th><th>Passages</th></tr></thead>
-                  <tbody>
-                    {daysList.map((d) => (
-                      <tr key={d}><td>{d}</td><td>{fmt(count("positions", d))}</td><td>{fmt(count("passages", d))}</td><td>{fmt(count("arrivals", d))}</td></tr>
-                    ))}
-                  </tbody>
-                </table>
-              </section>
-              <section>
-                <h4>Interruptions de collecte (&gt; 5 min)</h4>
-                {stats.gaps.length === 0 ? <p className="muted">Aucune.</p> : (
-                  <ul className="gaps">
-                    {stats.gaps.map((g) => <li key={g.from}>{dateTime(g.from)} → {dateTime(g.to)}</li>)}
-                  </ul>
-                )}
-              </section>
-            </div>
-          </>
-        )}
-      </details>
+      {stats && <Collected stats={stats} />}
     </div>
   );
 }
