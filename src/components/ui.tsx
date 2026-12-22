@@ -1,0 +1,116 @@
+import type { ReactNode } from "react";
+import { type BikeStation, useNow } from "../lib/api.ts";
+import { type FavoriteKind, toggleFavorite, useFavorites } from "../lib/favorites.ts";
+
+export const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+/* Classes partagées. */
+export const card = "rounded-lg bg-white p-4 sm:p-5";
+export const primary =
+  "inline-flex min-h-11 items-center justify-center gap-2 rounded-md bg-azur-600 px-4 font-semibold text-white hover:bg-azur-700 disabled:opacity-50 disabled:hover:bg-azur-600";
+export const secondary =
+  "inline-flex min-h-11 items-center justify-center gap-2 rounded-md border border-trait bg-white px-4 font-semibold text-azur-700 hover:border-azur-600 hover:bg-azur-50 disabled:opacity-50";
+export const textLink = "font-semibold text-azur-700 underline decoration-azur-200 underline-offset-4 hover:decoration-azur-600";
+
+const PATHS = {
+  carte: "M9 4 3 6.5v13L9 17l6 3 6-2.5v-13L15 7 9 4Zm0 0v13m6-10v13",
+  arrets: "M6 3h12v9H6zM12 12v9M9 21h6M9 7.5h6",
+  bus: "M5 17V6a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v11H5Zm0-6h14M8 17v2.5M16 17v2.5M8.5 14h.01M15.5 14h.01",
+  velos: "M6 18.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Zm12 0a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7ZM6 15l4-7h5l3 7M9 5h2.5L15 15h-3L9.5 9",
+  donnees: "M4 20h16M7 20v-7m5 7V5m5 15v-10",
+  compte: "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm-7.5 8.5a7.5 7.5 0 0 1 15 0",
+  search: "M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14Zm5-2 4.5 4.5",
+  close: "M6 6l12 12M18 6 6 18",
+  back: "M15 5l-7 7 7 7",
+  check: "M5 12.5 10 17.5 19.5 7",
+} as const;
+
+export function Icon({ name, className = "size-5" }: { name: keyof typeof PATHS; className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" className={`shrink-0 ${className}`} fill="none" stroke="currentColor" strokeWidth={2}
+      strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d={PATHS[name]} />
+    </svg>
+  );
+}
+
+const luminance = (hex: string) => {
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
+    .map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+};
+/** Blanc ou encre, selon la couleur de la ligne : certaines (24, 26, 30…) sont trop claires pour du blanc. */
+export const inkOn = (hex: string) => (1.05 / (luminance(hex) + 0.05) >= 3 ? "#ffffff" : "#15233b");
+
+export type Colors = Record<string, string>;
+export const lineColor = (colors: Colors, ligne: string) => colors[ligne] ?? "#6b7890";
+
+export function LineBadge({ ligne, colors, className = "size-9 text-lg" }: { ligne: string; colors: Colors; className?: string }) {
+  const c = lineColor(colors, ligne);
+  return (
+    <span className={`inline-grid shrink-0 place-items-center rounded-full font-display leading-none font-bold ${className}`}
+      style={{ background: c, color: inkOn(c) }}>
+      <span className="sr-only">Ligne </span>{ligne}
+    </span>
+  );
+}
+
+/** Âge des données affichées, à la seconde : repart de 0 à chaque chargement réussi. */
+export function Updated({ at, className = "" }: { at: number | null; className?: string }) {
+  const now = useNow(1000);
+  if (at === null) return null;
+  const s = Math.max(0, Math.floor((now - at) / 1000));
+  return (
+    <p className={`text-sm text-ardoise tabular-nums ${className}`}>
+      Actualisé il y a {s < 60 ? `${s} s` : s < 3600 ? `${Math.floor(s / 60)} min` : `${Math.floor(s / 3600)} h`}
+    </p>
+  );
+}
+
+export function FavoriteButton({ kind, code, name }: { kind: FavoriteKind; code: string; name: string }) {
+  const on = useFavorites()[kind].includes(code);
+  const label = on ? `Retirer ${name} des favoris` : `Ajouter ${name} aux favoris`;
+  return (
+    <button type="button" aria-pressed={on} aria-label={label} title={label} onClick={() => toggleFavorite(kind, code)}
+      className="grid size-11 shrink-0 place-items-center rounded-md hover:bg-azur-50">
+      <Star on={on} />
+    </button>
+  );
+}
+
+export function Star({ on, className = "size-6" }: { on: boolean; className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true" strokeWidth={1.8} strokeLinejoin="round"
+      className={`shrink-0 ${on ? "fill-or stroke-[#b98200]" : "fill-none stroke-ardoise"} ${className}`}>
+      <path d="m12 3 2.7 5.8 6.3.8-4.6 4.4 1.2 6.3L12 17.2l-5.6 3.1 1.2-6.3L3 9.6l6.3-.8L12 3Z" />
+    </svg>
+  );
+}
+
+export function SearchField({ value, onChange, label, placeholder, onEnter }: {
+  value: string; onChange: (v: string) => void; label: string; placeholder: string; onEnter?: () => void;
+}) {
+  return (
+    <div className="relative">
+      <Icon name="search" className="pointer-events-none absolute top-3 left-3 size-5 text-ardoise" />
+      <input type="search" value={value} onChange={(e) => onChange(e.target.value)} aria-label={label} placeholder={placeholder}
+        autoComplete="off"
+        onKeyDown={(e) => { if (e.key === "Enter") onEnter?.(); if (e.key === "Escape") onChange(""); }}
+        className="h-11 w-full rounded-md border border-trait bg-white pr-3 pl-10 placeholder:text-ardoise" />
+    </div>
+  );
+}
+
+/** Rouge à 0, orange s'il en reste peu (≤ 2 ou ≤ 20 %), vert sinon. */
+export const bikeLevel = ({ available: a, capacity }: Pick<BikeStation, "available" | "capacity">) =>
+  a === null ? "unknown" : a === 0 ? "empty" : a <= 2 || a <= 0.2 * (capacity ?? 0) ? "low" : "ok";
+
+/** Page à deux volets : la liste à gauche, le détail à droite. Sur téléphone, l'un ou l'autre. */
+export function TwoPanes({ list, detail, open }: { list: ReactNode; detail: ReactNode; open: boolean }) {
+  return (
+    <div className="mx-auto grid max-w-6xl gap-6 p-4 lg:grid-cols-[20rem_1fr] lg:py-6">
+      <div className={open ? "hidden lg:block" : ""}>{list}</div>
+      <div className={open ? "min-w-0" : "hidden min-w-0 lg:block"}>{detail}</div>
+    </div>
+  );
+}

@@ -1,0 +1,221 @@
+/// <reference lib="deno.worker" />
+// Calculs lourds hors du thread principal : node:sqlite est synchrone, et une requête longue y bloquait tout le serveur
+// (API et collecte). Connexion SQLite à part : en WAL, ses lectures n'attendent pas les écritures du collecteur.
+import { matchSnapshot } from "../shared/accuracy.ts";
+import { backtest, bucketOf, parisHour, summarize as summary } from "./backtest.ts";
+import { bikeBacktest, trainBikeMl } from "./bikeMl.ts";
+import { loadBikeObs, trainBikeModel } from "./bikePredictor.ts";
+import { shapesFromDb } from "./collector.ts";
+import { openDb } from "./db.ts";
+import { loadExternal } from "./external.ts";
+import { trainMl } from "./features.ts";
+import { type Models, saveModels } from "./models.ts";
+import { loadArrivals, trainModel } from "./predictor.ts";
+import { downloadRoads, matchLines, parseRoads, refreshRoads, roadsOnDisk } from "./roadMatch.ts";
+import { type CourseCount, loadTimetable, type Timetable } from "./timetable.ts";
+
+const db = openDb();
+const minutesAgo = (m: number) => new Date(Date.now() - m * 60_000).toISOString();
+let timetable: Timetable | null = null;
+
+// Modèles de médianes (bus) et de profils (vélos), puis leurs corrections ML (features.ts, bikeMl.ts), pondérées par
+// récence, sur les mêmes données. Enregistrés pour le prochain démarrage ; un échec d'écriture ne perd pas l'entraînement.
+export function train(days: number): Models {
+  const since = minutesAgo(days * 1440), now = Date.now();
+  const shapes = shapesFromDb(db);
+  const arrivals = loadArrivals(db, since, new Date(now).toISOString());
+  const model = trainModel(arrivals, shapes);
+  const ext = loadExternal(db, Date.parse(since));
+  const bikeObs = loadBikeObs(db, since);
+  const bikeModel = trainBikeModel(bikeObs);
+  const models = {
+    model,
+    ml: trainMl(arrivals, shapes, timetable, ext, now),
+    bikeModel,
+    bikeMl: trainBikeMl(bikeObs, ext, now),
+    at: new Date().toISOString(),
+  };
+  try {
+    saveModels(models);
+  } catch (e) {
+    console.error("enregistrement des modèles :", (e as Error).message);
+  }
+  return models;
+}
+
+export async function refreshTimetable() {
+  const stops = db.prepare("SELECT code, lat, lng FROM stops").all() as { code: string; lat: number; lng: number }[];
+  const courses = db.prepare(
+    "SELECT ligne, course, shape_id, COUNT(*) AS n FROM arrivals WHERE arrived_at > ? GROUP BY ligne, course, shape_id",
+  ).all(minutesAgo(28 * 1440)) as CourseCount[];
+  timetable = await loadTimetable(shapesFromDb(db), stops, courses) ?? timetable;
+  return timetable;
+}
+
+// Tracés de la carte recalés sur les rues OSM. Sans copie des rues, la carte garde ceux d'Optymo.
+export async function alignLines() {
+  const roadsAt = await refreshRoads(roadsOnDisk, downloadRoads, Date.now());
+  if (roadsAt === null) return 0;
+  return matchLines(db, roadsAt, async () => parseRoads(await roadsOnDisk.read()), Date.now());
+}
+
+// Backtest : testHours > 0, notés sur les N dernières heures, entraînés sur les `days` jours d'avant ;
+// sinon 70 % / 30 % de la période.
+export function runBacktest(days: number, testHours: number) {
+  const r = db.prepare("SELECT MIN(arrived_at) AS a, MAX(arrived_at) AS b FROM arrivals WHERE arrived_at > ?")
+    .get(minutesAgo(days * 1440 + testHours * 60)) as { a: string | null; b: string | null };
+  if (!r.a || !r.b) return null;
+  const split = new Date(
+    testHours > 0
+      ? Math.max(Date.parse(r.a), Date.parse(r.b) - testHours * 3600_000)
+      : Date.parse(r.a) + 0.7 * (Date.parse(r.b) - Date.parse(r.a)),
+  ).toISOString();
+  return backtest(db, shapesFromDb(db), r.a, split, r.b, timetable);
+}
+
+const ML_WINDOWS = [[0.4, 0.55], [0.55, 0.7], [0.7, 1]];
+
+/**
+ * Validation du modèle ML sur 3 fenêtres de test disjointes des `days` derniers jours (entraîné sur tout ce qui précède
+ * chacune) : ML, modèle de médianes et Optymo, par tranche de délai. `beats` : le ML fait au moins aussi bien que les
+ * médianes en médiane et p90 sur les 3 fenêtres, et mieux sur l'une des deux, avec 30 cas au moins par fenêtre.
+ */
+export function validateMl(days: number) {
+  const r = db.prepare("SELECT MIN(arrived_at) AS a, MAX(arrived_at) AS b FROM arrivals WHERE arrived_at > ?")
+    .get(minutesAgo(days * 1440)) as { a: string | null; b: string | null };
+  if (!r.a || !r.b) return null;
+  const a = Date.parse(r.a), span = Date.parse(r.b) - a, shapes = shapesFromDb(db);
+  type S = ReturnType<typeof summary>;
+  const windows = ML_WINDOWS.map(([s, e]) => {
+    const split = new Date(a + s * span).toISOString(), to = new Date(a + e * span).toISOString();
+    const bt = backtest(db, shapes, r.a!, split, to, timetable);
+    const optymo = accuracy(split, to);
+    const pick = (row: Record<string, unknown> | undefined) => ({ model: (row?.model ?? null) as S, ml: (row?.ml ?? null) as S });
+    return {
+      split, to, trees: bt.ml.trees, samples: bt.ml.samples,
+      overall: { ...pick(bt.overall), optymo: optymo.overall },
+      byBucket: bt.byBucket.map((row) => ({ key: row.key, ...pick(row), optymo: optymo.byBucket.find((o) => o.key === row.key) ?? null })),
+    };
+  });
+  const beats = windows.every(({ trees, overall: { model: m, ml: l } }) =>
+    !!m && !!l && l.n >= 30 && trees > 0 && l.median <= m.median && l.p90 <= m.p90 && (l.median < m.median || l.p90 < m.p90)
+  );
+  return { at: new Date().toISOString(), days, windows, beats };
+}
+
+/**
+ * Même validation pour les vélos (bikeMl.ts) : persistance, profils et ML sur 3 fenêtres disjointes. `beats` : erreur
+ * absolue moyenne du ML inférieure à celle des profils sur les 3 fenêtres, avec 100 prévisions au moins par fenêtre.
+ */
+export function validateBikeMl(days: number) {
+  const obs = loadBikeObs(db, minutesAgo(days * 1440));
+  if (!obs.length) return null;
+  const a = obs[0].t, span = obs.at(-1)!.t - a, ext = loadExternal(db, a);
+  const windows = ML_WINDOWS.map(([s, e]) => bikeBacktest(obs, ext, a, a + s * span, a + e * span));
+  const beats = windows.every(({ ml, overall: { model: m, ml: l } }) => !!m && !!l && l.n >= 100 && ml.trees > 0 && l.mae < m.mae);
+  return { at: new Date().toISOString(), days, windows, beats };
+}
+
+// Erreur des estimations Optymo : arrivée réelle (détectée par GPS) - heure annoncée, sur les annonces faites entre
+// `since` et `until`. Seules les annonces relatives ("approche", "N min") à 30 min max, et dont l'issue est connue
+// (heure annoncée + 30 min dépassée), sont évaluées.
+// shortcut: charge toutes les annonces de la période en mémoire ; à passer en agrégats SQL si ça devient lent.
+function accuracy(since: string, until: string) {
+  const rows = db.prepare(`
+    SELECT stop_code, ligne, lower(destination) AS dest, fetched_at, eta_at
+    FROM passages
+    WHERE fetched_at > ? AND fetched_at < ? AND eta_at IS NOT NULL AND eta_at < ?
+      AND (raw LIKE '%approche%' OR raw LIKE '% min%')
+      AND eta_at <= strftime('%Y-%m-%dT%H:%M:%fZ', fetched_at, '+30 minutes')
+    ORDER BY stop_code, fetched_at, ligne, dest, rank`)
+    .all(since, until, minutesAgo(30)) as { stop_code: string; ligne: string; dest: string; fetched_at: string; eta_at: string }[];
+
+  const arrivals = new Map<string, string[]>(); // "arrêt|ligne|destination" -> heures triées
+  for (const a of db.prepare(
+    `SELECT stop_code, ligne, lower(course) AS dest, arrived_at FROM arrivals WHERE arrived_at > ? ORDER BY arrived_at`,
+  ).iterate(new Date(Date.parse(since) - 60_000).toISOString()) as Iterable<{ stop_code: string; ligne: string; dest: string; arrived_at: string }>) {
+    const key = `${a.stop_code}|${a.ligne}|${a.dest}`;
+    (arrivals.get(key) ?? arrivals.set(key, []).get(key)!).push(a.arrived_at);
+  }
+  const firstAtOrAfter = (list: string[], t: string) => {
+    let lo = 0, hi = list.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (list[mid] < t) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo;
+  };
+
+  const groups = { all: new Map<string, number[]>(), bucket: new Map<string, number[]>(), hour: new Map<string, number[]>(), ligne: new Map<string, number[]>() };
+  const add = (m: Map<string, number[]>, k: string, v: number) => (m.get(k) ?? m.set(k, []).get(k)!).push(v);
+  let matched = 0;
+  // Regroupe les lignes consécutives d'une même page (arrêt, relevé, ligne, destination) et les associe.
+  for (let i = 0; i < rows.length;) {
+    const r0 = rows[i];
+    let j = i;
+    while (j < rows.length && rows[j].stop_code === r0.stop_code && rows[j].fetched_at === r0.fetched_at &&
+      rows[j].ligne === r0.ligne && rows[j].dest === r0.dest) j++;
+    const group = rows.slice(i, j);
+    const list = arrivals.get(`${r0.stop_code}|${r0.ligne}|${r0.dest}`) ?? [];
+    const from = firstAtOrAfter(list, new Date(Date.parse(r0.fetched_at) - 60_000).toISOString());
+    const matches = matchSnapshot(group.map((r) => Date.parse(r.eta_at)), list.slice(from, from + group.length + 5).map(Date.parse));
+    group.forEach((r, k) => {
+      const actual = matches[k];
+      if (actual === null) return;
+      matched++;
+      const errMin = (actual - Date.parse(r.eta_at)) / 60_000;
+      // Délai réel, comme le backtest : Optymo et notre modèle sont classés de la même façon.
+      add(groups.all, "all", errMin);
+      add(groups.bucket, bucketOf(Math.round((actual - Date.parse(r.fetched_at)) / 60_000)), errMin);
+      add(groups.hour, parisHour(Date.parse(r.fetched_at)), errMin);
+      add(groups.ligne, r.ligne, errMin);
+    });
+    i = j;
+  }
+  const summarize = (m: Map<string, number[]>) =>
+    [...m.entries()].sort(([a], [b]) => a.localeCompare(b, "fr", { numeric: true })).map(([key, errs]) => ({ key, ...summary(errs)! }));
+  return {
+    predictions: rows.length,
+    matched,
+    overall: summary(groups.all.get("all") ?? []),
+    byBucket: summarize(groups.bucket),
+    byHour: summarize(groups.hour),
+    byLigne: summarize(groups.ligne),
+  };
+}
+
+/** Volumes par jour (UTC), totaux et trous de collecte (> 5 min sans relevé de positions) des `days` derniers jours. */
+export function counts(days: number) {
+  const since = minutesAgo(days * 1440);
+  const perDay = (table: string, col: string) =>
+    db.prepare(`SELECT substr(${col}, 1, 10) AS day, COUNT(*) AS n FROM ${table} WHERE ${col} > ? GROUP BY day`)
+      .all(since) as { day: string; n: number }[];
+  const total = (t: string) => (db.prepare(`SELECT COUNT(*) AS n FROM ${t}`).get() as { n: number }).n;
+  const fetches = db.prepare("SELECT DISTINCT fetched_at AS t FROM positions WHERE fetched_at > ? ORDER BY t").all(since) as { t: string }[];
+  const gaps: { from: string; to: string }[] = [];
+  for (let i = 1; i < fetches.length; i++) {
+    const from = fetches[i - 1].t, to = fetches[i].t;
+    if (Date.parse(to) - Date.parse(from) > 5 * 60_000) gaps.push({ from, to });
+  }
+  return {
+    totals: { positions: total("positions"), passages: total("passages"), arrivals: total("arrivals") },
+    gaps,
+    perDay: {
+      positions: perDay("positions", "fetched_at"),
+      passages: perDay("passages", "fetched_at"),
+      arrivals: perDay("arrivals", "arrived_at"),
+    },
+  };
+}
+
+const jobs: Record<string, (...args: never[]) => unknown> = { counts, train, refreshTimetable, alignLines, runBacktest, accuracy, validateMl, validateBikeMl };
+
+// Une erreur est renvoyée à l'appelant au lieu de tuer le worker.
+self.onmessage = async ({ data: { id, kind, args } }: MessageEvent<{ id: number; kind: string; args: never[] }>) => {
+  try {
+    self.postMessage({ id, result: await jobs[kind](...args) });
+  } catch (e) {
+    self.postMessage({ id, error: (e as Error).message });
+  }
+};

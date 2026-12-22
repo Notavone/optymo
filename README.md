@@ -1,0 +1,74 @@
+# Optymouais
+
+Les bus et les vélos en libre-service de Belfort en direct : carte, prochains passages à chaque arrêt, vélos disponibles aux stations.
+
+Le serveur enregistre en continu les données publiques d'Optymo dans une base SQLite. Cet historique sert à calculer nos propres prévisions de passage, comparées à celles d'Optymo dans la page de données du site.
+
+## Prérequis
+
+- [Deno](https://deno.com) 2 pour le serveur
+- [Node.js](https://nodejs.org) 22 et npm pour le site
+
+## Démarrer
+
+```sh
+npm install
+npm run build       # construit le site dans dist/
+deno task start     # http://localhost:8000
+```
+
+Au premier lancement, la base est vide. Les prévisions reposent d'abord sur la distance et la vitesse moyenne, puis s'améliorent à mesure que l'historique se remplit.
+
+## Développer
+
+Dans deux terminaux :
+
+```sh
+deno task dev       # serveur sur le port 8000, relancé à chaque modification
+npm run dev         # site sur http://localhost:5173, /api redirigé vers le serveur
+```
+
+La variable d'environnement `OPTYMO_PORT` change le port du serveur ; lui donner la même valeur dans les deux terminaux.
+
+| Commande | Rôle |
+| --- | --- |
+| `deno test -A` | tests du serveur et du code partagé |
+| `deno lint` | analyse du code Deno |
+| `deno check server/main.ts` | vérification des types du serveur |
+| `npm run build` | vérification des types du site, puis construction |
+
+## Structure
+
+```
+index.html          page d'entrée de Vite
+public/             fichiers servis tels quels (icônes, manifeste, service worker)
+src/                site React
+  main.tsx, App.tsx
+  pages/            une vue par onglet (carte, arrêts, vélos, données) et le compte
+  components/       éléments d'interface réutilisés par les pages
+  lib/              appels à l'API, routes, favoris, icônes de carte
+shared/             code commun au site et au serveur, ou testé avec Deno
+server/             API Express, collecte, prévisions, tests (*_test.ts)
+scripts/            certificat HTTPS pour l'iPhone
+data/               base, modèles, horaires et certificats (créé au lancement, hors de git)
+```
+
+`package.json` décrit le site, `deno.json` le serveur. Le fonctionnement détaillé (collecte, modèles, mesures) est dans [CLAUDE.md](CLAUDE.md).
+
+## Installer sur un iPhone
+
+iOS exige HTTPS pour une application installée. Sous Windows, avec Git installé, créer un certificat pour l'adresse IP du PC :
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\certificat.ps1 192.168.1.10
+```
+
+Redémarrer le serveur, ouvrir `http://<ip>:8000/certificat.crt` sur l'iPhone pour installer le certificat et l'approuver, puis ouvrir `https://<ip>:8443` et l'ajouter à l'écran d'accueil.
+
+## Sources des données
+
+- [Optymo](https://www.optymo.fr) : positions des bus, passages, stations de vélos, infos trafic
+- [transport.data.gouv.fr](https://transport.data.gouv.fr) : horaires officiels (GTFS)
+- [OpenStreetMap](https://www.openstreetmap.org/copyright) : rues et fond de carte
+- [Open-Meteo](https://open-meteo.com) : météo
+- [calendrier.api.gouv.fr](https://calendrier.api.gouv.fr) et [data.education.gouv.fr](https://data.education.gouv.fr) : jours fériés et vacances scolaires

@@ -1,4 +1,4 @@
 data/
 node_modules/
-web/dist/
+dist/
 .claude/settings.local.json

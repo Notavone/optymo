@@ -1,7 +1,7 @@
 {
   "tasks": {
-    "dev": "deno run --watch --allow-net --allow-env --allow-read --allow-write=data main.ts",
-    "start": "deno run --allow-net --allow-env --allow-read --allow-write=data main.ts"
+    "dev": "deno run --watch --allow-net --allow-env --allow-read --allow-write=data server/main.ts",
+    "start": "deno run --allow-net --allow-env --allow-read --allow-write=data server/main.ts"
   },
   "imports": {
     "@std/assert": "jsr:@std/assert@1",
@@ -9,5 +9,6 @@
     "express": "npm:express@^5.1.0"
   },
   "unstable": ["temporal"],
-  "exclude": ["web/", ".claude/"]
+  "nodeModulesDir": "none",
+  "exclude": ["src/", "public/", "dist/", "index.html", "package.json", "package-lock.json", "tsconfig.json", "vite.config.ts", ".claude/"]
 }

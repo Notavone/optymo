@@ -8,7 +8,7 @@ import { backup, DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
 
 const root = resolve(import.meta.dirname!, "../../..");
-const WINDOWS = [[0.4, 0.55], [0.55, 0.7], [0.7, 1]]; // ML_WINDOWS de worker.ts, non importable : il ouvre la vraie base
+const WINDOWS = [[0.4, 0.55], [0.55, 0.7], [0.7, 1]]; // ML_WINDOWS de server/worker.ts, non importable : il ouvre la vraie base
 
 type Score = { n: number; median: number; p90: number; bias: number; within2: number; early: number } | null;
 type Row = { key: string; model: Score; ml: Score };
@@ -51,13 +51,16 @@ async function git(...args: string[]) {
 async function main(ref = "HEAD", days = "7") {
   const tmp = Deno.makeTempDirSync({ prefix: "optymo-backtest-" });
   try {
-    const files = (await git("ls-tree", "--name-only", ref)).split("\n").filter((f) => f.endsWith(".ts"));
+    const files = (await git("ls-tree", "-r", "--name-only", ref)).split("\n").filter((f) => /^((server|shared)\/)?[^/]+\.ts$/.test(f));
+    for (const d of ["server", "shared"]) Deno.mkdirSync(join(tmp, d));
     await Promise.all(files.map(async (f) => Deno.writeTextFileSync(join(tmp, f), await git("show", `${ref}:${f}`))));
+    const beforeDir = files.includes("server/backtest.ts") ? join(tmp, "server") : tmp; // à la racine jusqu'au 2026-12-22
+    const afterDir = join(root, "server");
     const db = join(tmp, "copie.db");
     const live = new DatabaseSync(join(root, "data/optymo.db"), { readOnly: true });
     await backup(live, db);
     live.close();
-    const copy: DatabaseSync = (await load(root, "db.ts")).openDb(db); // applique le schéma de la version « après »
+    const copy: DatabaseSync = (await load(afterDir, "db.ts")).openDb(db); // applique le schéma de la version « après »
     const { a, b } = copy.prepare("SELECT MIN(arrived_at) AS a, MAX(arrived_at) AS b FROM arrivals WHERE arrived_at > ?")
       .get(new Date(Date.now() - Number(days) * 86_400_000).toISOString()) as { a: string | null; b: string | null };
     copy.close();
@@ -66,7 +69,7 @@ async function main(ref = "HEAD", days = "7") {
     const at = (share: number) => new Date(Date.parse(a) + share * (Date.parse(b) - Date.parse(a))).toISOString();
     const jobs = WINDOWS.map(([s, e]) => ({ db, from: a, split: at(s), to: at(e) }));
     const [before, after] = await Promise.all(
-      [tmp, root].map((dir) => Promise.all(jobs.map((job) => inWorker({ dir, ...job })))),
+      [beforeDir, afterDir].map((dir) => Promise.all(jobs.map((job) => inWorker({ dir, ...job })))),
     );
 
     console.log(`Avant : ${(await git("log", "-1", "--format=%h %s", ref)).trim()}\nAprès : fichiers de travail\nDonnées : ${a} → ${b}`);
