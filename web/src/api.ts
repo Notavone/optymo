@@ -63,8 +63,8 @@ export type BikeSummary = { n: number; median: number; p90: number; bias: number
 export type BikeRowStats = { key: string; persistence: BikeSummary; model: BikeSummary; ml: BikeSummary };
 export type BikeWindow = { split: string; to: string; ml: { trees: number; samples: number }; overall: BikeRowStats; byHorizon: BikeRowStats[] };
 
-export async function getJson<T>(url: string): Promise<T> {
-  const res = await fetch(url);
+export async function getJson<T>(url: string, timeoutMs = 30_000): Promise<T> {
+  const res = await fetch(url, { signal: AbortSignal.timeout(timeoutMs) });
   if (!res.ok) throw new Error(`${res.status} ${url}`);
   return res.json();
 }
@@ -86,35 +86,57 @@ export async function postJson<T>(url: string, body: unknown, method: "POST" | "
   return res.json();
 }
 
+/** Appelle `f` au retour sur l'appli : iOS gèle les minuteries d'une PWA en arrière-plan. Rend de quoi arrêter. */
+function onReturn(f: () => void) {
+  const check = () => { if (!document.hidden) f(); };
+  document.addEventListener("visibilitychange", check);
+  addEventListener("focus", check);
+  return () => {
+    document.removeEventListener("visibilitychange", check);
+    removeEventListener("focus", check);
+  };
+}
+
 /**
  * Charge `url` puis la recharge toutes les `everyMs` (0 = une seule fois) ; `reload` la recharge tout de suite.
+ * Au retour sur l'appli, recharge aussi des données périmées ou en erreur. `at` : heure du dernier chargement réussi.
  * Au changement d'adresse, `data` redevient null (sinon un arrêt afficherait les bus du précédent), sauf avec `keep`.
  */
 export function usePoll<T>(url: string | null, everyMs = 0, keep = false) {
-  const [state, setState] = useState<{ url: string | null; data: T | null; error: string | null }>({ url: null, data: null, error: null });
+  const [state, setState] = useState<{ url: string | null; data: T | null; at: number | null; error: string | null }>({ url: null, data: null, at: null, error: null });
   const [rev, setRev] = useState(0);
   useEffect(() => {
     if (!url) return;
-    let alive = true;
-    const load = () =>
-      getJson<T>(url).then((data) => { if (alive) setState({ url, data, error: null }); })
+    let latest = 0; // seule la dernière requête compte : une ancienne, coupée par la mise en veille, échoue après coup
+    let started = 0; // 0 = à recharger dès le retour
+    const load = () => {
+      const n = ++latest;
+      started = Date.now();
+      // Délai un peu plus court que la période : sinon la requête suivante masquerait l'échec.
+      getJson<T>(url, everyMs ? everyMs - 2000 : undefined).then((data) => { if (n === latest) setState({ url, data, at: Date.now(), error: null }); })
         .catch((e) => {
-          if (alive) setState((s) => ({ url, data: s.url === url || keep ? s.data : null, error: String(e.message ?? e) }));
+          if (n !== latest) return;
+          started = 0;
+          setState((s) => ({ url, ...(s.url === url || keep ? { data: s.data, at: s.at } : { data: null, at: null }), error: String(e.message ?? e) }));
         });
+    };
     load();
+    const off = onReturn(() => { if (!started || (everyMs && Date.now() - started >= everyMs)) load(); });
     const id = everyMs ? setInterval(load, everyMs) : undefined;
-    return () => { alive = false; clearInterval(id); };
+    return () => { latest = -1; off(); clearInterval(id); };
   }, [url, everyMs, keep, rev]);
   const fresh = state.url === url || (keep && url !== null);
-  return { data: fresh ? state.data : null, error: fresh ? state.error : null, reload: () => setRev((r) => r + 1) };
+  return { data: fresh ? state.data : null, at: fresh ? state.at : null, error: fresh ? state.error : null, reload: () => setRev((r) => r + 1) };
 }
 
 /** L'heure actuelle, rafraîchie toutes les `everyMs` : fait avancer les comptes à rebours entre deux requêtes. */
 export function useNow(everyMs = 10_000) {
   const [now, setNow] = useState(Date.now());
   useEffect(() => {
-    const id = setInterval(() => setNow(Date.now()), everyMs);
-    return () => clearInterval(id);
+    const tick = () => setNow(Date.now());
+    const id = setInterval(tick, everyMs);
+    const off = onReturn(tick);
+    return () => { off(); clearInterval(id); };
   }, [everyMs]);
   return now;
 }

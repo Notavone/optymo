@@ -46,6 +46,7 @@ export function useArrivals(code: string | null) {
     loading: (!optymo.data && !optymo.error) || (!ours.data && !ours.error),
     optymoDown: optymo.error !== null,
     oursDown: ours.error !== null,
+    at: ours.at ?? optymo.at,
     fetchedAt: optymo.data?.fetched_at ?? null,
   };
 }

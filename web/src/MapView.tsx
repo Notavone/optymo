@@ -10,7 +10,7 @@ import { bikeIcon, busIcon, joinedBikeIcon, stopsByStation, tooClose } from "./m
 import { go, href } from "./route.ts";
 import StationDetail from "./StationDetail.tsx";
 import StopDetail from "./StopDetail.tsx";
-import { type Colors, FavoriteButton, Icon, LineBadge, lineColor, SearchField, secondary, Star } from "./ui.tsx";
+import { type Colors, FavoriteButton, Icon, LineBadge, lineColor, SearchField, secondary, Star, Updated } from "./ui.tsx";
 
 export const OSM = {
   attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
@@ -49,7 +49,7 @@ function Camera({ target, points, onZoom }: { target: string; points: [number, n
 }
 
 function BusDetail({ bus, lines, colors }: { bus: Bus; lines: Line[]; colors: Colors }) {
-  const { data, error } = usePoll<Next>(nextUrl(bus.pupitre), 15_000);
+  const { data, at, error } = usePoll<Next>(nextUrl(bus.pupitre), 15_000);
   const line = lines.find((l) => l.shape_id === data?.place?.shape_id && isUrban(l));
   const now = useNow();
   const when = (e: { eta_at: string } | null) => {
@@ -59,6 +59,7 @@ function BusDetail({ bus, lines, colors }: { bus: Bus; lines: Line[]; colors: Co
   };
   return (
     <div className="space-y-4">
+      <Updated at={at} />
       {error && <p className="text-vide" role="alert">Prochain arrêt indisponible. Nouvel essai dans 15 s.</p>}
       {!data && !error && <p className="text-ardoise" role="status">Recherche du prochain arrêt…</p>}
       {data && !data.stop && <p className="text-ardoise">Prochain arrêt inconnu : le bus est hors de son tracé ou au terminus.</p>}
@@ -171,7 +172,7 @@ function Finder({ stops, bikes, showFavorites }: { stops: Stop[]; bikes: BikeSta
 export default function MapView({ lines, colors, parts }: { lines: Line[]; colors: Colors; parts: string[] }) {
   const [kind, id, followed] = parts;
   const stopCode = kind === "arret" ? id ?? null : null;
-  const { data: buses, error } = usePoll<Bus[]>("/api/bus", 15_000);
+  const { data: buses, at: busesAt, error } = usePoll<Bus[]>("/api/bus", 15_000);
   const { data: stops } = usePoll<Stop[]>("/api/stops");
   const { data: bikes } = usePoll<BikeStation[]>("/api/bikes", 60_000);
   const arrivals: Arrivals = useArrivals(stopCode);
@@ -297,6 +298,7 @@ export default function MapView({ lines, colors, parts }: { lines: Line[]; color
         {layerButton("bus", "Bus", buses ? buses.length - nSub : undefined)}
         {layerButton("sub", "Suburbain", buses ? nSub : undefined)}
         {layerButton("bikes", "Vélos", undefined)}
+        <Updated at={busesAt} className="w-0 min-w-full px-3 pb-1.5" />
       </div>
       {error && <p className="absolute inset-x-3 top-20 z-10 mx-auto w-fit rounded-md bg-white px-4 py-2 text-vide shadow-flottant" role="alert">Position des bus indisponible. Nouvel essai dans 15 s.</p>}
     </div>

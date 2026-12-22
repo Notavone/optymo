@@ -2,7 +2,7 @@ import { type Arrival, type Arrivals, minutesTo } from "./arrivals.ts";
 import { type Line, type Next, nextUrl, time, useNow, usePoll } from "./api.ts";
 import { StopLine } from "./LineStops.tsx";
 import { href } from "./route.ts";
-import { type Colors, LineBadge } from "./ui.tsx";
+import { type Colors, LineBadge, Updated } from "./ui.tsx";
 
 const SPAN = 30; // minutes couvertes par la frise
 
@@ -91,11 +91,12 @@ export default function StopDetail({ code, arrivals, lines, colors, bus, onMap =
   code: string; arrivals: Arrivals; lines: Line[]; colors: Colors; bus?: string; onMap?: boolean;
 }) {
   const now = useNow();
-  const { rows, loading, optymoDown, oursDown, fetchedAt } = arrivals;
+  const { rows, loading, optymoDown, oursDown, at, fetchedAt } = arrivals;
   const next = usePoll<Next>(bus ? nextUrl(bus) : null, 15_000);
   const searching = loading && rows.length === 0;
   return (
     <div className="space-y-4">
+      <Updated at={at} />
       <StopLine code={code} lines={lines} colors={colors} onMap={onMap} bus={bus} place={next.data?.place ?? null}
         coming={rows.find((r) => r.ours)?.ours?.shape_id} ready={!loading && (!bus || next.data !== null || next.error !== null)} />
       {searching && <p className="py-6 text-ardoise" role="status">Recherche des prochains bus…</p>}
@@ -122,7 +123,7 @@ export default function StopDetail({ code, arrivals, lines, colors, bus, onMap =
           </ul>
         </>
       )}
-      {fetchedAt && <p className="text-sm text-ardoise">Relevé à {time(fetchedAt)}, actualisé toutes les 30 s.</p>}
+      {fetchedAt && <p className="text-sm text-ardoise">Annonces d'Optymo relevées à {time(fetchedAt)}.</p>}
     </div>
   );
 }

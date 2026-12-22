@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import type { BikeStation } from "./api.ts";
+import { type BikeStation, useNow } from "./api.ts";
 import { type FavoriteKind, toggleFavorite, useFavorites } from "./favorites.ts";
 
 /* Classes partagées. */
@@ -50,6 +50,18 @@ export function LineBadge({ ligne, colors, className = "size-9 text-lg" }: { lig
       style={{ background: c, color: inkOn(c) }}>
       <span className="sr-only">Ligne </span>{ligne}
     </span>
+  );
+}
+
+/** Âge des données affichées, à la seconde : repart de 0 à chaque chargement réussi. */
+export function Updated({ at, className = "" }: { at: number | null; className?: string }) {
+  const now = useNow(1000);
+  if (at === null) return null;
+  const s = Math.max(0, Math.floor((now - at) / 1000));
+  return (
+    <p className={`text-sm text-ardoise tabular-nums ${className}`}>
+      Actualisé il y a {s < 60 ? `${s} s` : s < 3600 ? `${Math.floor(s / 60)} min` : `${Math.floor(s / 3600)} h`}
+    </p>
   );
 }
 
