@@ -24,6 +24,7 @@ A bus and bike-share tracker for Optymo (Belfort's bus network and its e-VLS bik
 - Bus model before/after a change: `/backtest [git ref]` (`.claude/skills/backtest/compare.ts`), on a frozen copy of the database and the 3 windows of `validateMl`.
 - Frontend dev server (port 5173, proxies `/api` to 8000): `npm --prefix web run dev`
 - Frontend build: `npm --prefix web run build`. Writes `web/dist`, which the backend serves at `/`.
+- iPhone (PWA): `certificat.ps1 [ip]` creates a local authority and the server's certificate in `data/`. With `data/serveur.key` present, `main.ts` also listens in HTTPS on port + 443 (8443), which iOS requires for the service worker. The phone installs `/certificat.crt` once; run the script again (and reinstall) if the PC's IP changes or after 825 days, since the authority's key is deleted on purpose.
 - `.claude/launch.json` defines the `optymo` (backend) and `web` (frontend) servers.
 
 `deno.json` enables `temporal` as unstable and limits write access to `data/`. `web/` is excluded from Deno and uses npm.
@@ -61,6 +62,7 @@ A bus and bike-share tracker for Optymo (Belfort's bus network and its e-VLS bik
 - `arrets.ts`: the static stop list. A stop's `code` is the `ar=` value from its `src` URL.
 - `web/`: Vite + React + TS app with Tailwind v4 (`@tailwindcss/vite`; theme tokens in the `@theme` block of `styles.css`), Leaflet (`react-leaflet`) and `recharts`. On the map, Leaflet panes stack the shapes, then the buses, then the joint bike badges, then the stops, and a bike station within 65 m of a stop is drawn as a badge around that stop's circle (`stopsByStation`, `joinedBikeIcon` in `mapIcons.ts`), unless the zoom puts them 40 px apart or more; the two panels link to each other.
   - `route.ts`: the page is in the URL hash (`#/carte/arret/<code>/<bus>`, `#/arrets/<code>`, `#/velos/signaler/<n>`…). Views link to each other with `href(...)`, never with callbacks. `App.tsx` picks the view.
+  - `public/sw.js`: hand-written service worker, registered in production only: page from the network first, hashed `/assets/` from the cache first. It never caches `/api` or map tiles: old arrival times must not look live.
   - `favorites.ts`: favourite stops and bike stations, in `localStorage` (`optymo-favorites`) and, once signed in, in the account; also the account state (`useUsername`, `signIn`, `signOut`). Signing in merges, signing out clears the browser. The account is read again when the window gets focus.
   - `AccountView`: `#/compte` (sign-in form or profile) and `#/compte/inscription`.
   - `ui.tsx`: shared pieces (line badge with readable ink, star button, search field, two-pane layout, button classes). `api.ts`: shared types, `usePoll` (`data` goes back to null when the URL changes, unless `keep`) and `useNow`.

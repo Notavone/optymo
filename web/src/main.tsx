@@ -14,3 +14,8 @@ createRoot(document.getElementById("root")!).render(
     <App />
   </StrictMode>,
 );
+
+// Absent hors HTTPS (sauf localhost). Pas en développement : il garderait de vieux fichiers.
+if (import.meta.env.PROD && "serviceWorker" in navigator) {
+  navigator.serviceWorker.register("/sw.js").catch((e) => console.error("service worker :", e));
+}

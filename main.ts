@@ -1,3 +1,5 @@
+import { existsSync, readFileSync } from "node:fs";
+import { createServer } from "node:https";
 import express from "express";
 import {
   addFavorites,
@@ -896,8 +898,23 @@ app.delete("/api/favorites/:kind/:code", (req, res) => {
   res.json(listFavorites(db, user.id));
 });
 
+// Autorité locale à installer sur l'iPhone (certificat.ps1). Seul fichier de data/ servi : la clé du serveur est à côté.
+app.get("/certificat.crt", (_req, res) => {
+  if (!existsSync("data/certificat.crt")) return void res.sendStatus(404);
+  res.type("application/x-x509-ca-cert").send(
+    readFileSync("data/certificat.crt"),
+  );
+});
 app.use(express.static("web/dist"));
 
 const port = Number(Deno.env.get("OPTYMO_PORT") || 8000);
 app.listen(port);
 console.log(`Server is running on http://localhost:${port}`);
+// HTTPS en plus : iOS n'active le service worker que sur une connexion sûre.
+if (existsSync("data/serveur.key")) {
+  createServer({
+    key: readFileSync("data/serveur.key"),
+    cert: readFileSync("data/serveur.crt"),
+  }, app).listen(port + 443);
+  console.log(`HTTPS on https://localhost:${port + 443}`);
+}

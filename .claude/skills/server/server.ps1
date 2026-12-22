@@ -18,7 +18,8 @@ function Get-Server {
       $id = $_.ProcessId
       [pscustomobject]@{
         Id = $id
-        Port = [int]($listen | Where-Object OwningProcess -eq $id | Select-Object -First 1).LocalPort
+        # Le plus petit : le serveur écoute aussi en HTTPS sur port + 443.
+        Port = [int]($listen | Where-Object OwningProcess -eq $id | Sort-Object LocalPort | Select-Object -First 1).LocalPort
         Depuis = $_.CreationDate.ToString('dd/MM HH:mm')
       }
     }

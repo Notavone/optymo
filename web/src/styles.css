@@ -26,6 +26,8 @@
 @layer base {
   html, body, #root { height: 100%; }
   body { @apply bg-brume font-sans text-encre antialiased; }
+  /* Encoche de l'iPhone en paysage. */
+  #root { padding-inline: env(safe-area-inset-left) env(safe-area-inset-right); }
   h1, h2, h3 { @apply font-display font-bold text-balance; }
   button, summary { cursor: pointer; }
   button:disabled { cursor: default; }
