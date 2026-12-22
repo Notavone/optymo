@@ -1,9 +1,10 @@
 import L from "leaflet";
 import { type ReactNode, useEffect, useMemo, useState } from "react";
-import { CircleMarker, MapContainer, Marker, Pane, Polyline, TileLayer, Tooltip, useMap, useMapEvents, ZoomControl } from "react-leaflet";
+import { CircleMarker, MapContainer, Marker, Pane, TileLayer, Tooltip, useMap, useMapEvents, ZoomControl } from "react-leaflet";
 import { type Arrivals, minutesTo, useArrivals } from "./arrivals.ts";
 import { type BikeStation, type Bus, type Line, norm, type Stop, time, useNow, usePoll } from "./api.ts";
 import { useFavorites } from "./favorites.ts";
+import LineLayer from "./LineLayer.tsx";
 import { bikeIcon, busIcon, joinedBikeIcon, stopsByStation, tooClose } from "./mapIcons.ts";
 import { go, href } from "./route.ts";
 import StationDetail from "./StationDetail.tsx";
@@ -221,13 +222,7 @@ export default function MapView({ lines, colors, parts }: { lines: Line[]; color
         <TileLayer {...OSM} />
         <ZoomControl position="topright" zoomInTitle="Zoomer" zoomOutTitle="Dézoomer" />
         <Camera target={waiting ? "" : parts.join("/")} points={waiting ? [] : points} onZoom={setZoom} />
-        {shownLines.map((l) => {
-          const front = !focused || lignes.has(l.ligne);
-          return (
-            <Polyline key={l.shape_id} interactive={false} positions={l.path.map((p) => [Number(p.lat), Number(p.lng)])}
-              pathOptions={{ color: lineColor(colors, l.ligne), weight: focused && front ? 5 : 3.5, opacity: front ? 0.75 : 0.12 }} />
-          );
-        })}
+        <LineLayer lines={shownLines} colors={colors} front={focused ? lignes : null} width={focused ? 4.5 : 3.5} />
         {/* De bas en haut, quel que soit l'ordre de chargement : tracés (calque 400), bus, arrêts et leurs vélos. */}
         <Pane name="bus" style={{ zIndex: 430 }} />
         <Pane name="velos-joints" style={{ zIndex: 440 }} />

@@ -1,8 +1,9 @@
 import { useState } from "react";
-import { MapContainer, Marker, CircleMarker, Polyline, TileLayer } from "react-leaflet";
+import { MapContainer, Marker, CircleMarker, TileLayer } from "react-leaflet";
 import { minutesTo, useArrivals } from "./arrivals.ts";
 import { type Bus, type Line, norm, type Prediction, type Stop, useNow, usePoll } from "./api.ts";
 import { useFavorites } from "./favorites.ts";
+import LineLayer from "./LineLayer.tsx";
 import { busIcon } from "./mapIcons.ts";
 import { OSM } from "./MapView.tsx";
 import { go, href } from "./route.ts";
@@ -39,10 +40,7 @@ function MiniMap({ stop, lines, buses, coming, colors }: { stop: Stop; lines: Li
       <MapContainer center={[stop.lat, stop.lng]} zoom={14} className="isolate h-full" zoomControl={false} dragging={false}
         scrollWheelZoom={false} doubleClickZoom={false} touchZoom={false} keyboard={false}>
         <TileLayer {...OSM} />
-        {lines.filter((l) => lignes.has(l.ligne)).map((l) => (
-          <Polyline key={l.shape_id} interactive={false} positions={l.path.map((p) => [Number(p.lat), Number(p.lng)])}
-            pathOptions={{ color: lineColor(colors, l.ligne), weight: 4, opacity: 0.6 }} />
-        ))}
+        <LineLayer lines={lines.filter((l) => lignes.has(l.ligne))} colors={colors} front={null} width={4} />
         <CircleMarker center={[stop.lat, stop.lng]} radius={9} interactive={false}
           pathOptions={{ color: "#15233b", weight: 4, fillColor: "#fff", fillOpacity: 1 }} />
         {shown.map((b) => <Marker key={b.pupitre} interactive={false} position={[b.lat, b.lng]} icon={busIcon(b, lineColor(colors, b.ligne))} />)}
