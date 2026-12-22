@@ -68,9 +68,20 @@ export async function getJson<T>(url: string): Promise<T> {
   return res.json();
 }
 
-export async function postJson<T>(url: string, body: unknown): Promise<T> {
-  const res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-  if (!res.ok) throw new Error(`${res.status} ${url}`);
+/** Réponse en erreur du serveur ; une panne de réseau reste une erreur ordinaire. */
+export class HttpError extends Error {
+  status: number;
+  constructor(status: number, url: string) {
+    super(`${status} ${url}`);
+    this.status = status;
+  }
+}
+
+export async function postJson<T>(url: string, body: unknown, method: "POST" | "DELETE" = "POST"): Promise<T> {
+  const res = await fetch(url, {
+    method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(15_000),
+  });
+  if (!res.ok) throw new HttpError(res.status, url);
   return res.json();
 }
 

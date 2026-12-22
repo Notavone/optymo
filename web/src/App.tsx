@@ -1,5 +1,6 @@
 import { useMemo } from "react";
 import { type Line, usePoll } from "./api.ts";
+import AccountView from "./AccountView.tsx";
 import BikeView from "./BikeView.tsx";
 import DataView from "./DataView.tsx";
 import MapView from "./MapView.tsx";
@@ -21,7 +22,7 @@ export default function App() {
         <nav aria-label="Pages" className="flex flex-1 pb-[env(safe-area-inset-bottom)] md:flex-none md:pb-0">
           {(Object.keys(TABS) as Tab[]).map((t) => (
             <a key={t} href={href(t)} aria-current={t === tab ? "page" : undefined}
-              className="flex min-h-14 flex-1 flex-col items-center justify-center gap-0.5 border-t-4 border-transparent px-4 text-sm font-semibold text-azur-200 -outline-offset-4 hover:text-white focus-visible:outline-or aria-[current=page]:border-or aria-[current=page]:text-white md:flex-row md:gap-2 md:border-t-0 md:border-b-4 md:pt-1 md:text-base">
+              className="flex min-h-14 flex-1 flex-col items-center justify-center gap-0.5 border-t-4 border-transparent px-1 text-sm font-semibold text-azur-200 -outline-offset-4 hover:text-white focus-visible:outline-or aria-[current=page]:border-or aria-[current=page]:text-white md:flex-row md:gap-2 md:px-4 md:border-t-0 md:border-b-4 md:pt-1 md:text-base">
               <Icon name={t} />{TABS[t]}
             </a>
           ))}
@@ -32,6 +33,7 @@ export default function App() {
         {tab === "arrets" && <StopView code={parts[0] ?? null} lines={lines} colors={colors} />}
         {tab === "velos" && <BikeView parts={parts} />}
         {tab === "donnees" && <DataView />}
+        {tab === "compte" && <AccountView signup={parts[0] === "inscription"} />}
       </main>
     </div>
   );

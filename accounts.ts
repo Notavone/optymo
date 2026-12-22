@@ -1,0 +1,135 @@
+import { createHash, randomBytes, scrypt, timingSafeEqual } from "node:crypto";
+import type { Db } from "./db.ts";
+
+export type Favorites = { stops: string[]; bikes: string[] };
+export type User = { id: number; username: string };
+
+const USERNAME_RE = /^[\w.-]{3,30}$/;
+export const SESSION_MS = 90 * 24 * 3600_000;
+
+/** Pseudo et mot de passe acceptables à l'inscription. */
+export const validCredentials = (username: unknown, password: unknown) =>
+  typeof username === "string" && USERNAME_RE.test(username) &&
+  typeof password === "string" && password.length >= 8 &&
+  password.length <= 200;
+
+// Asynchrone : la version synchrone bloquerait l'API et la collecte 0,2 s par connexion.
+const hash = (password: string, salt: Uint8Array) =>
+  new Promise<Uint8Array>((resolve, reject) =>
+    scrypt(
+      password,
+      salt,
+      32,
+      { N: 2 ** 15, r: 8, p: 3, maxmem: 2 ** 26 },
+      (e, key) => e ? reject(e) : resolve(key),
+    )
+  );
+
+/** Crée le compte ; null si le pseudo est déjà pris (majuscules ignorées). */
+export async function register(
+  db: Db,
+  username: string,
+  password: string,
+): Promise<User | null> {
+  const salt = randomBytes(16);
+  const key = await hash(password, salt);
+  const { changes, lastInsertRowid } = db.prepare(
+    "INSERT OR IGNORE INTO users (username, password, created_at) VALUES (?, ?, ?)",
+  ).run(
+    username,
+    `${salt.toString("hex")}:${Buffer.from(key).toString("hex")}`,
+    new Date().toISOString(),
+  );
+  return changes ? { id: Number(lastInsertRowid), username } : null;
+}
+
+/** null si le pseudo ou le mot de passe est faux. */
+export async function login(
+  db: Db,
+  username: string,
+  password: string,
+): Promise<User | null> {
+  const u = db.prepare(
+    "SELECT id, username, password FROM users WHERE username = ?",
+  ).get(username) as (User & { password: string }) | undefined;
+  // Pseudo inconnu : même calcul, pour que la durée de la réponse ne le révèle pas.
+  const [salt, key] = (u?.password ?? `${"0".repeat(32)}:${"0".repeat(64)}`)
+    .split(":").map((s) => Buffer.from(s, "hex"));
+  const ok = timingSafeEqual(await hash(password, salt), key);
+  return u && ok ? { id: u.id, username: u.username } : null;
+}
+
+const tokenHash = (token: string) =>
+  createHash("sha256").update(token).digest("hex");
+
+/** Ouvre une session et rend son jeton ; seule son empreinte est en base. */
+export function openSession(db: Db, userId: number, now = Date.now()): string {
+  const token = randomBytes(32).toString("hex");
+  db.prepare("DELETE FROM sessions WHERE expires_at <= ?")
+    .run(new Date(now).toISOString());
+  db.prepare(
+    "INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)",
+  ).run(tokenHash(token), userId, new Date(now + SESSION_MS).toISOString());
+  return token;
+}
+
+export function userOf(db: Db, token: string, now = Date.now()): User | null {
+  return (db.prepare(`
+    SELECT u.id, u.username FROM sessions s JOIN users u ON u.id = s.user_id
+    WHERE s.token_hash = ? AND s.expires_at > ?`)
+    .get(tokenHash(token), new Date(now).toISOString()) as User | undefined) ??
+    null;
+}
+
+export function closeSession(db: Db, token: string) {
+  db.prepare("DELETE FROM sessions WHERE token_hash = ?").run(tokenHash(token));
+}
+
+/** Codes favoris du compte, dans l'ordre d'ajout. */
+export function listFavorites(db: Db, userId: number): Favorites {
+  const rows = db.prepare(
+    "SELECT kind, code FROM favorites WHERE user_id = ? ORDER BY rowid",
+  ).all(userId) as { kind: string; code: string }[];
+  const of = (kind: string) =>
+    rows.filter((r) => r.kind === kind).map((r) => r.code);
+  return { stops: of("stops"), bikes: of("bikes") };
+}
+
+/** Ajoute des favoris reçus du navigateur (`{ stops, bikes }`, non vérifié) ; les codes inconnus sont ignorés. */
+export function addFavorites(db: Db, userId: number, favorites: unknown) {
+  const f = favorites as Partial<Record<string, unknown>> | null | undefined;
+  for (
+    const [kind, table] of [["stops", "stops"], ["bikes", "bike_stations"]]
+  ) {
+    const codes = f?.[kind];
+    if (!Array.isArray(codes)) continue;
+    const add = db.prepare(
+      `INSERT OR IGNORE INTO favorites (user_id, kind, code) SELECT ?, ?, code FROM ${table} WHERE code = ?`,
+    );
+    for (const c of codes) if (typeof c === "string") add.run(userId, kind, c);
+  }
+}
+
+export function removeFavorite(
+  db: Db,
+  userId: number,
+  kind: string,
+  code: string,
+) {
+  db.prepare(
+    "DELETE FROM favorites WHERE user_id = ? AND kind = ? AND code = ?",
+  )
+    .run(userId, kind, code);
+}
+
+// shortcut: essais comptés par IP et en mémoire ; derrière un proxy tous les visiteurs ont la même, régler alors
+// `trust proxy` dans Express.
+const MAX_TRIES = 20, WINDOW_MS = 15 * 60_000;
+const tries = new Map<string, { n: number; until: number }>();
+/** Compte un essai de connexion ou d'inscription ; vrai au-delà de 20 par IP en 15 min. */
+export function tooManyTries(ip: string, now = Date.now()): boolean {
+  for (const [k, t] of tries) if (t.until <= now) tries.delete(k);
+  const t = tries.get(ip) ?? { n: 0, until: now + WINDOW_MS };
+  tries.set(ip, t);
+  return ++t.n > MAX_TRIES;
+}

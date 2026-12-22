@@ -1,12 +1,13 @@
 import { useSyncExternalStore } from "react";
 
-export const TABS = { carte: "Carte", arrets: "Arrêts", velos: "Vélos", donnees: "Données" } as const;
+export const TABS = { carte: "Carte", arrets: "Arrêts", velos: "Vélos", donnees: "Données", compte: "Compte" } as const;
 export type Tab = keyof typeof TABS;
 
 /**
  * La page affichée est dans l'adresse : le bouton Retour marche et un lien s'envoie.
  *   #/carte, #/carte/arret/<code>[/<bus suivi>], #/carte/bus/<véhicule>, #/carte/velo/<station>
  *   #/arrets[/<code>]   #/velos[/station/<code>]   #/velos/signaler[/<numéro>]   #/donnees
+ *   #/compte[/inscription]
  */
 export const href = (tab: Tab, ...parts: string[]) => `#/${[tab, ...parts].map(encodeURIComponent).join("/")}`;
 export const go = (tab: Tab, ...parts: string[]) => { location.hash = href(tab, ...parts); };

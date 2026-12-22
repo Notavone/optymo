@@ -1,4 +1,18 @@
 import express from "express";
+import {
+  addFavorites,
+  closeSession,
+  listFavorites,
+  login,
+  openSession,
+  register,
+  removeFavorite,
+  SESSION_MS,
+  tooManyTries,
+  type User,
+  userOf,
+  validCredentials,
+} from "./accounts.ts";
 import { withOptymo } from "./accuracy.ts";
 import { listDefects, reportDefect, voteDefect } from "./bikeDefects.ts";
 import {
@@ -809,6 +823,74 @@ app.post("/api/bike-defects/:bike", (req, res) => {
     return void res.status(400).json({ error: "libellé invalide" });
   }
   res.json({ id: reportDefect(db, req.params.bike, label) });
+});
+
+// Comptes : session dans un cookie illisible par le JS de la page. SameSite=Lax et corps JSON écartent les requêtes forgées
+// depuis un autre site.
+const COOKIE = "optymo_session";
+const tokenOf = (req: express.Request) =>
+  req.headers.cookie?.match(/(?:^|;\s*)optymo_session=([0-9a-f]{64})/)?.[1] ??
+    "";
+const accountOf = (u: User) => ({
+  username: u.username,
+  favorites: listFavorites(db, u.id),
+});
+// Inscription et connexion ; les favoris déjà choisis dans le navigateur (`favorites`) s'ajoutent à ceux du compte.
+const signIn = (
+  open: typeof login,
+  failure: { status: number; error: string },
+) =>
+async (req: express.Request, res: express.Response) => {
+  const { username, password, favorites } = req.body ?? {};
+  if (!validCredentials(username, password)) {
+    return void res.status(400).json({
+      error: "pseudo ou mot de passe invalide",
+    });
+  }
+  if (tooManyTries(req.ip ?? "")) {
+    return void res.status(429).json({ error: "trop d'essais" });
+  }
+  const user = await open(db, username, password);
+  if (!user) {
+    return void res.status(failure.status).json({ error: failure.error });
+  }
+  addFavorites(db, user.id, favorites);
+  res.cookie(COOKIE, openSession(db, user.id), {
+    httpOnly: true,
+    sameSite: "lax",
+    secure: req.secure,
+    maxAge: SESSION_MS,
+  });
+  res.json(accountOf(user));
+};
+app.post(
+  "/api/auth/register",
+  signIn(register, { status: 409, error: "pseudo déjà pris" }),
+);
+app.post(
+  "/api/auth/login",
+  signIn(login, { status: 401, error: "pseudo ou mot de passe faux" }),
+);
+app.post("/api/auth/logout", (req, res) => {
+  closeSession(db, tokenOf(req));
+  res.clearCookie(COOKIE);
+  res.json({ ok: true });
+});
+app.get("/api/auth/me", (req, res) => {
+  const user = userOf(db, tokenOf(req));
+  res.json(user && accountOf(user));
+});
+app.post("/api/favorites", (req, res) => {
+  const user = userOf(db, tokenOf(req));
+  if (!user) return void res.status(401).json({ error: "non connecté" });
+  addFavorites(db, user.id, req.body);
+  res.json(listFavorites(db, user.id));
+});
+app.delete("/api/favorites/:kind/:code", (req, res) => {
+  const user = userOf(db, tokenOf(req));
+  if (!user) return void res.status(401).json({ error: "non connecté" });
+  removeFavorite(db, user.id, req.params.kind, req.params.code);
+  res.json(listFavorites(db, user.id));
 });
 
 app.use(express.static("web/dist"));
