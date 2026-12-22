@@ -1,7 +1,7 @@
-import type { Shape } from "./collector.ts";
+import { alongAfter, type Shape } from "./collector.ts";
 import type { Db } from "./db.ts";
 import { measure } from "./geoUtils.ts";
-import type { Trip } from "./timetable.ts";
+import { nextTrip, shapeTo, type Timetable, type Trip } from "./timetable.ts";
 
 // Modèle de temps de parcours par segment (arrêt -> arrêt suivant), appris sur les passages détectés de tous les tracés
 // qui l'empruntent : 86 % des segments sont communs à plusieurs tracés, et c'est la même rue.
@@ -230,7 +230,7 @@ export function predict(
   along: number,
   t: number,
   target: number,
-  trip?: Trip | null,
+  trip?: Pick<Trip, "times"> | null,
   factor?: SegmentFactor,
 ) {
   const stops = shape.stops;
@@ -262,6 +262,75 @@ export function predict(
   return { eta, learned: segments ? learned / segments : 0 };
 }
 
+const TURN_MS = 60_000; // demi-tour d'un bus en retard sur son départ : 0, 2 et 3 min donnaient un p90 moins bon au rejeu
+const LATE_MS = 15 * 60_000; // au-delà, un bus au terminus qui n'est pas parti a sans doute quitté le service
+/**
+ * Place d'un bus sur le tracé de sa course `run` (`blockTrip`) plutôt que sur celui où sa position l'a situé : les variantes
+ * d'une ligne partagent un tronc commun, où la position ne les distingue pas (un bus vers Châtenois y était annoncé à
+ * 1er RA, sur la branche Gare TGV). Sans `run` (bus très en retard), la destination affichée choisit la variante.
+ * `served` : son dernier arrêt desservi. `located` tel quel s'il est loin de ce tracé.
+ */
+export function onOwnShape(
+  tt: Timetable | null,
+  located: { shape: Shape; along: number },
+  run: Trip | null,
+  shapes: Map<string, Shape>,
+  bus: { lat: number; lng: number; course: string },
+  served?: string,
+) {
+  const own = run
+    ? shapes.get(run.gtfs.shape_id)
+    : shapeTo(tt, shapes, located.shape, bus.course);
+  if (!own || own.shape_id === located.shape.shape_id) return located;
+  const along = alongAfter(
+    own,
+    bus,
+    own.stops.find((s) => s.code === served)?.along,
+  );
+  return along === null ? located : { shape: own, along };
+}
+
+/**
+ * Course qu'un bus fera après celle en cours, d'ordinaire le retour sur sa ligne ou une variante, et son départ prévu
+ * (`from`, ms). Au bout de son tracé, le bus attend l'heure de cette course : sa pause (0 à 20 min selon le terminus et
+ * l'heure) est donc celle de l'horaire, qu'un bus en retard écourte. null s'il rentre au dépôt ou si rien ne le dit.
+ * `run` : sa course en cours (`blockTrip`). `located` : sa place sur son tracé (`onOwnShape`). Sans elle, c'est la course affichée
+ * qui est attendue : au terminus, un bus qui affiche déjà le retour n'est souvent situé sur aucun tracé.
+ */
+export function returnTrip(
+  model: Model,
+  shapes: Map<string, Shape>,
+  bus: { course: string; t: number },
+  run: Trip | null,
+  located: { shape: Shape; along: number; trip: Trip | null } | null,
+) {
+  if (bus.course?.includes("/")) return null; // suburbain : voir `blockTrip`
+  const trip = run ?? located?.trip;
+  const shape = shapes.get(trip?.gtfs.shape_id ?? "");
+  if (!trip || !shape) return null;
+  const start = (x: Trip) => x.midnight + x.gtfs.dep * 1000;
+  if (!located) {
+    return start(trip) > bus.t - LATE_MS
+      ? { trip, shape, from: Math.max(bus.t, start(trip)) }
+      : null;
+  }
+  const next = nextTrip(trip);
+  const back = shapes.get(next?.gtfs.shape_id ?? "");
+  if (!next || !back || shape.shape_id !== located.shape.shape_id) return null;
+  const { along } = located;
+  const eta = predict(model, shape, along, bus.t, shape.stops.length - 1, trip)
+    ?.eta ?? bus.t;
+  // Le tracé peut finir après le dernier arrêt que nous connaissons (ligne 8, suburbain).
+  const rest = measure(shape.path).lengths.at(-1)! -
+    Math.max(along, shape.stops.at(-1)?.along ?? 0);
+  const speed = model.speed.get(shape.shape_id) ?? DEFAULT_SPEED;
+  return {
+    trip: next,
+    shape: back,
+    from: Math.max(eta + rest / speed * 1000 + TURN_MS, start(next)),
+  };
+}
+
 const AHEAD_MS = 2 * 60_000; // une position a jusqu'à 75 s quand le site la reçoit, et sert encore 15 s
 /**
  * Trajet prévu d'un bus à `along` m le long du tracé à `t`, pour animer la carte : distance le long du tracé et heure (ms) de
@@ -274,12 +343,12 @@ export function timeline(
   shape: Shape,
   along: number,
   t: number,
-  trip?: Trip | null,
+  trip?: Pick<Trip, "times"> | null,
   factor?: SegmentFactor,
 ) {
   const { stops } = shape;
   const until = t + AHEAD_MS;
-  const eta = (k: number, trip?: Trip | null) =>
+  const eta = (k: number, trip?: Pick<Trip, "times"> | null) =>
     predict(model, shape, along, t, k, trip, factor)!.eta;
   const out = [{ along, at: t }];
   const next = nextStopIndex(shape, along);

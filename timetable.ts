@@ -4,21 +4,71 @@ import { haversineDistance } from "./geoUtils.ts";
 // Horaires théoriques Optymo (GTFS publié sur transport.data.gouv.fr). Le modèle de temps de parcours ignore l'horaire :
 // un bus en avance attend au terminus et, en pratique, ne passe guère plus d'une minute en avance sur l'horaire ailleurs.
 
-const GTFS_URL = "https://www.data.gouv.fr/api/1/datasets/r/797c424e-7d28-4e65-84f6-6677e47d8a6e";
+const GTFS_URL =
+  "https://www.data.gouv.fr/api/1/datasets/r/797c424e-7d28-4e65-84f6-6677e47d8a6e";
 const GTFS_FILE = "data/gtfs.zip";
 const STOP_MATCH_M = 50; // arrêt GTFS -> notre arrêt (code `ar=`) le plus proche
 const TRIP_MATCH_MS = 15 * 60_000; // écart maximal entre la position du bus et l'horaire de sa course
+const BLOCK_MATCH_MS = 8 * 60_000; // écart moyen maximal entre les passages d'un bus et son service voiture
+const LATE_MATCH_MS = 25 * 60_000; // le même pour un bus très en retard, qui n'est jamais en avance de plus de EARLY_MS
+const EARLY_MS = 3 * 60_000;
 
 type StopTime = { arr: number; dep: number; first: boolean }; // secondes depuis minuit du jour de service
-type GtfsTrip = { service: string; times: Map<string, StopTime> }; // code d'arrêt -> horaire
+type GtfsTrip = {
+  service: string;
+  times: Map<string, StopTime>; // code d'arrêt -> horaire
+  shape_id: string; // le nôtre, "" s'il nous est inconnu
+  course: string; // destination comme Optymo l'affiche (`courseName`)
+  dep: number; // départ et fin de la course, même si nous ne connaissons pas ces arrêts
+  end: number;
+  next?: GtfsTrip; // course suivante du même bus, si nous en connaissons le tracé
+};
 export type Timetable = {
   trips: Map<string, GtfsTrip[]>; // notre shape_id -> courses
+  blocks: GtfsTrip[][]; // services voiture : toutes les courses d'un bus dans la journée, dans l'ordre
   calendar: Record<string, string>[];
   dates: Record<string, string>[];
   active: Map<string, Set<string>>; // "20261221" -> services actifs (cache)
 };
 /** Course du jour, horaires en ms epoch. */
-export type Trip = { times: Map<string, { arr: number; dep: number; first: boolean }> };
+export type Trip = {
+  times: Map<string, { arr: number; dep: number; first: boolean }>;
+  gtfs: GtfsTrip;
+  midnight: number; // origine des horaires du GTFS ce jour-là
+};
+const dated = (gtfs: GtfsTrip, midnight: number): Trip => ({
+  times: new Map(
+    [...gtfs.times].map(([c, s]) => [c, {
+      arr: midnight + s.arr * 1000,
+      dep: midnight + s.dep * 1000,
+      first: s.first,
+    }]),
+  ),
+  gtfs,
+  midnight,
+});
+/** Course que le même bus fait ensuite : le retour, sur la variante de la ligne prévue. null s'il rentre au dépôt. */
+export const nextTrip = ({ gtfs, midnight }: Trip) =>
+  gtfs.next ? dated(gtfs.next, midnight) : null;
+
+/**
+ * Tracé de la ligne de `shape` qui mène à la destination affichée : `shape` s'il a des courses vers elle, sinon la variante
+ * qui en a le plus. undefined si l'horaire ne connaît pas cette destination, ou en suburbain (voir `blockTrip`).
+ */
+export function shapeTo(
+  tt: Timetable | null,
+  shapes: Map<string, Shape>,
+  shape: Shape,
+  course: string,
+) {
+  if (course?.includes("/")) return undefined;
+  const trips = (s: Shape) =>
+    tt?.trips.get(s.shape_id)?.filter((x) => x.course === course).length ?? 0;
+  if (trips(shape)) return shape;
+  return [...shapes.values()]
+    .filter((s) => s.ligne === shape.ligne && trips(s))
+    .sort((a, b) => trips(b) - trips(a))[0];
+}
 
 /** Contenu texte des fichiers d'un zip (méthodes stocké et deflate). shortcut: pas de zip64, inutile tant que le GTFS fait quelques Mo. */
 async function unzip(buf: Uint8Array) {
@@ -27,15 +77,30 @@ async function unzip(buf: Uint8Array) {
   while (e >= 0 && v.getUint32(e, true) !== 0x06054b50) e--;
   if (e < 0) throw new Error("zip invalide");
   const out = new Map<string, string>();
-  for (let k = 0, p = v.getUint32(e + 16, true); k < v.getUint16(e + 10, true); k++) {
-    const method = v.getUint16(p + 10, true), size = v.getUint32(p + 20, true), nameLen = v.getUint16(p + 28, true);
+  for (
+    let k = 0, p = v.getUint32(e + 16, true);
+    k < v.getUint16(e + 10, true);
+    k++
+  ) {
+    const method = v.getUint16(p + 10, true),
+      size = v.getUint32(p + 20, true),
+      nameLen = v.getUint16(p + 28, true);
     const off = v.getUint32(p + 42, true);
-    const name = new TextDecoder().decode(buf.subarray(p + 46, p + 46 + nameLen));
-    const start = off + 30 + v.getUint16(off + 26, true) + v.getUint16(off + 28, true);
+    const name = new TextDecoder().decode(
+      buf.subarray(p + 46, p + 46 + nameLen),
+    );
+    const start = off + 30 + v.getUint16(off + 26, true) +
+      v.getUint16(off + 28, true);
     const data = buf.slice(start, start + size);
-    if (method !== 0 && method !== 8) throw new Error(`zip : méthode ${method} non gérée`);
+    if (method !== 0 && method !== 8) {
+      throw new Error(`zip : méthode ${method} non gérée`);
+    }
     const bytes = method === 0 ? data : new Uint8Array(
-      await new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream("deflate-raw"))).arrayBuffer(),
+      await new Response(
+        new Blob([data]).stream().pipeThrough(
+          new DecompressionStream("deflate-raw"),
+        ),
+      ).arrayBuffer(),
     );
     out.set(name, new TextDecoder().decode(bytes));
     p += 46 + nameLen + v.getUint16(p + 30, true) + v.getUint16(p + 32, true);
@@ -46,7 +111,11 @@ async function unzip(buf: Uint8Array) {
 /** CSV GTFS : guillemets sans guillemet échappé (suffisant pour ce flux). */
 function csv(text: string) {
   const [head, ...rows] = text.replace(/^\uFEFF/, "").trim().split(/\r?\n/);
-  const split = (l: string) => [...l.matchAll(/("([^"]*)"|[^,]*)(,|$)/g)].map((m) => m[2] ?? m[1]).slice(0, -1);
+  const split = (l: string) =>
+    [...l.matchAll(/("([^"]*)"|[^,]*)(,|$)/g)].map((m) => m[2] ?? m[1]).slice(
+      0,
+      -1,
+    );
   const keys = split(head);
   return rows.map((r) => {
     const v = split(r);
@@ -54,10 +123,45 @@ function csv(text: string) {
   });
 }
 
+/** Passages détectés par ligne, destination affichée et tracé. */
+export type CourseCount = {
+  ligne: string;
+  course: string;
+  shape_id: string;
+  n: number;
+};
+
+/**
+ * Destination d'un tracé comme Optymo l'affiche ("Valdoie" du GTFS -> "Valdoie Mairie", "Eloie" -> "Chaume") : celle de la
+ * ligne qui ressemble à l'en-tête GTFS ou au dernier arrêt, et la plus vue sur ce tracé s'il y en a plusieurs (ligne 2 :
+ * un même terminus s'affiche "Justice" ou "Hauts de Belfort" selon d'où vient le bus). À défaut, l'en-tête.
+ */
+export function courseName(
+  shape: Shape,
+  headsign: string,
+  courses: CourseCount[],
+) {
+  const norm = (x: string) =>
+    x.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+  const names = [headsign, shape.ends[1]].map(norm).filter(Boolean);
+  const seen = (c: CourseCount) => c.shape_id === shape.shape_id ? c.n : 0;
+  return courses.filter((c) => {
+    const x = norm(c.course);
+    return c.ligne === shape.ligne && x &&
+      names.some((n) => n.includes(x) || x.includes(n));
+  }).sort((a, b) => seen(b) - seen(a))[0]?.course ?? headsign;
+}
+
 /** Relie les courses GTFS à nos tracés (même numéro, préfixe UN/UP de période) et à nos arrêts (au plus près). */
-export async function parseGtfs(zip: Uint8Array, shapes: Map<string, Shape>, ourStops: { code: string; lat: number; lng: number }[]) {
+export async function parseGtfs(
+  zip: Uint8Array,
+  shapes: Map<string, Shape>,
+  ourStops: { code: string; lat: number; lng: number }[],
+  courses: CourseCount[] = [],
+) {
   const f = await unzip(zip);
-  const sec = (x: string) => x.split(":").reduce((s, n) => s * 60 + Number(n), 0);
+  const sec = (x: string) =>
+    x.split(":").reduce((s, n) => s * 60 + Number(n), 0);
   const stopCode = new Map<string, string>();
   for (const s of csv(f.get("stops.txt") ?? "")) {
     let best: string | null = null, bd = STOP_MATCH_M;
@@ -67,35 +171,85 @@ export async function parseGtfs(zip: Uint8Array, shapes: Map<string, Shape>, our
     }
     if (best) stopCode.set(s.stop_id, best);
   }
-  const byId = new Map<string, { shape: string; trip: GtfsTrip }>();
+  const byId = new Map<string, GtfsTrip>();
+  const byBlock = new Map<string, GtfsTrip[]>();
+  const names = new Map<string, string>(); // "tracé|en-tête" -> destination affichée
   for (const t of csv(f.get("trips.txt") ?? "")) {
-    const shape = shapes.has(t.shape_id) ? t.shape_id : `UN${t.shape_id.slice(2)}`;
-    if (shapes.has(shape)) byId.set(t.trip_id, { shape, trip: { service: t.service_id, times: new Map() } });
+    const id = shapes.has(t.shape_id) ? t.shape_id : `UN${t.shape_id.slice(2)}`;
+    const shape = shapes.get(id), nk = `${id}|${t.trip_headsign}`;
+    if (shape && !names.has(nk)) {
+      names.set(nk, courseName(shape, t.trip_headsign, courses));
+    }
+    const trip: GtfsTrip = {
+      service: t.service_id,
+      times: new Map(),
+      shape_id: shape ? id : "",
+      course: names.get(nk) ?? t.trip_headsign,
+      dep: Infinity,
+      end: 0,
+    };
+    byId.set(t.trip_id, trip);
+    if (!t.block_id) continue;
+    const bk = `${t.service_id}|${t.block_id}`;
+    (byBlock.get(bk) ?? byBlock.set(bk, []).get(bk)!).push(trip);
   }
   for (const st of csv(f.get("stop_times.txt") ?? "")) {
-    const t = byId.get(st.trip_id), code = stopCode.get(st.stop_id);
-    if (!t || !code || !shapes.get(t.shape)!.stops.some((s) => s.code === code)) continue;
-    t.trip.times.set(code, { arr: sec(st.arrival_time), dep: sec(st.departure_time), first: st.stop_sequence === "1" });
+    const trip = byId.get(st.trip_id);
+    if (!trip) continue;
+    const arr = sec(st.arrival_time), dep = sec(st.departure_time);
+    trip.dep = Math.min(trip.dep, dep);
+    trip.end = Math.max(trip.end, arr);
+    const code = stopCode.get(st.stop_id);
+    if (
+      !code || !shapes.get(trip.shape_id)?.stops.some((s) => s.code === code)
+    ) continue;
+    trip.times.set(code, { arr, dep, first: st.stop_sequence === "1" });
   }
   const trips = new Map<string, GtfsTrip[]>();
-  for (const { shape, trip } of byId.values()) (trips.get(shape) ?? trips.set(shape, []).get(shape)!).push(trip);
-  return { trips, calendar: csv(f.get("calendar.txt") ?? ""), dates: csv(f.get("calendar_dates.txt") ?? ""), active: new Map() } as Timetable;
+  for (const trip of byId.values()) {
+    if (!trip.shape_id) continue;
+    (trips.get(trip.shape_id) ??
+      trips.set(trip.shape_id, []).get(trip.shape_id)!).push(trip);
+  }
+  const blocks = [...byBlock.values()];
+  for (const block of blocks) {
+    block.sort((a, b) => a.dep - b.dep);
+    block.forEach((trip, i) => {
+      if (block[i + 1]?.shape_id) trip.next = block[i + 1];
+    });
+  }
+  return {
+    trips,
+    blocks,
+    calendar: csv(f.get("calendar.txt") ?? ""),
+    dates: csv(f.get("calendar_dates.txt") ?? ""),
+    active: new Map(),
+  } as Timetable;
 }
 
 /** Télécharge le GTFS (gardé dans data/ pour redémarrer sans réseau) et le relie à nos tracés ; null s'il n'y en a aucun. */
-export async function loadTimetable(shapes: Map<string, Shape>, ourStops: { code: string; lat: number; lng: number }[]) {
+export async function loadTimetable(
+  shapes: Map<string, Shape>,
+  ourStops: { code: string; lat: number; lng: number }[],
+  courses: CourseCount[],
+) {
   try {
     const res = await fetch(GTFS_URL, { signal: AbortSignal.timeout(60_000) });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const zip = new Uint8Array(await res.arrayBuffer());
-    const timetable = await parseGtfs(zip, shapes, ourStops); // lu avant d'écrire : une page d'erreur n'écrase pas le bon fichier
+    const timetable = await parseGtfs(zip, shapes, ourStops, courses); // lu avant d'écrire : une page d'erreur n'écrase pas le bon fichier
     Deno.writeFileSync(GTFS_FILE, zip);
     return timetable;
   } catch (e) {
     console.error("GTFS :", (e as Error).message);
   }
   try {
-    return await parseGtfs(Deno.readFileSync(GTFS_FILE), shapes, ourStops);
+    return await parseGtfs(
+      Deno.readFileSync(GTFS_FILE),
+      shapes,
+      ourStops,
+      courses,
+    );
   } catch {
     return null;
   }
@@ -104,30 +258,65 @@ export async function loadTimetable(shapes: Map<string, Shape>, ourStops: { code
 export function activeServices(tt: Timetable, date: Temporal.PlainDate) {
   const ymd = date.toString().replaceAll("-", "");
   if (!tt.active.has(ymd)) {
-    const dow = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"][date.dayOfWeek - 1];
-    const set = new Set(tt.calendar.filter((c) => c[dow] === "1" && c.start_date <= ymd && c.end_date >= ymd).map((c) => c.service_id));
-    for (const d of tt.dates) if (d.date === ymd) d.exception_type === "1" ? set.add(d.service_id) : set.delete(d.service_id);
+    const dow = [
+      "monday",
+      "tuesday",
+      "wednesday",
+      "thursday",
+      "friday",
+      "saturday",
+      "sunday",
+    ][date.dayOfWeek - 1];
+    const set = new Set(
+      tt.calendar.filter((c) =>
+        c[dow] === "1" && c.start_date <= ymd && c.end_date >= ymd
+      ).map((c) => c.service_id),
+    );
+    for (const d of tt.dates) {
+      if (d.date === ymd) {
+        d.exception_type === "1"
+          ? set.add(d.service_id)
+          : set.delete(d.service_id);
+      }
+    }
     tt.active.set(ymd, set);
   }
   return tt.active.get(ymd)!;
 }
 
 /**
- * Course théorique d'un bus à `along` m sur `shape` à `t` : celle du jour dont l'horaire à cette position est le plus proche
- * (au plus 15 min d'écart). Les jours de service d'hier et d'aujourd'hui sont essayés (horaires après minuit : "25:10:00").
+ * Jours de service d'hier et d'aujourd'hui (horaires après minuit : "25:10:00"), leurs services et l'origine de leurs
+ * heures : midi moins 12 h (et non minuit, décalé d'une heure les jours de changement d'heure).
  */
-export function findTrip(tt: Timetable | null, shape: Shape, along: number, t: number): Trip | null {
+function serviceDays(tt: Timetable, t: number) {
+  const today = Temporal.Instant.fromEpochMilliseconds(t).toZonedDateTimeISO(
+    "Europe/Paris",
+  ).toPlainDate();
+  return [today.subtract({ days: 1 }), today].map((day) => ({
+    midnight:
+      day.toZonedDateTime({ timeZone: "Europe/Paris", plainTime: "12:00" })
+        .epochMilliseconds - 12 * 3600_000,
+    services: activeServices(tt, day),
+  }));
+}
+
+/**
+ * Course théorique d'un bus à `along` m sur `shape` à `t` : celle du jour dont l'horaire à cette position est le plus proche
+ * (au plus 15 min d'écart).
+ */
+export function findTrip(
+  tt: Timetable | null,
+  shape: Shape,
+  along: number,
+  t: number,
+): Trip | null {
   const trips = tt?.trips.get(shape.shape_id);
   if (!trips) return null;
   const stops = shape.stops;
   let i = -1;
   while (i + 1 < stops.length && stops[i + 1].along <= along) i++;
-  const today = Temporal.Instant.fromEpochMilliseconds(t).toZonedDateTimeISO("Europe/Paris").toPlainDate();
   let best: Trip | null = null, bestGap = TRIP_MATCH_MS;
-  for (const day of [today.subtract({ days: 1 }), today]) {
-    // Origine des heures GTFS : midi moins 12 h (et non minuit, décalé d'une heure les jours de changement d'heure).
-    const midnight = day.toZonedDateTime({ timeZone: "Europe/Paris", plainTime: "12:00" }).epochMilliseconds - 12 * 3600_000;
-    const services = activeServices(tt!, day);
+  for (const { midnight, services } of serviceDays(tt!, t)) {
     for (const trip of trips) {
       if (!services.has(trip.service)) continue;
       // Horaire à la position du bus : interpolé entre les arrêts horaires qui l'encadrent (certains de nos arrêts n'en
@@ -135,16 +324,83 @@ export function findTrip(tt: Timetable | null, shape: Shape, along: number, t: n
       let ia = i, ib = i + 1;
       while (ia >= 0 && !trip.times.has(stops[ia].code)) ia--;
       while (ib < stops.length && !trip.times.has(stops[ib].code)) ib++;
-      const a = ia >= 0 ? trip.times.get(stops[ia].code) : undefined, b = trip.times.get(stops[ib]?.code);
+      const a = ia >= 0 ? trip.times.get(stops[ia].code) : undefined,
+        b = trip.times.get(stops[ib]?.code);
       const sched = a && b
-        ? a.dep + (b.arr - a.dep) * (along - stops[ia].along) / (stops[ib].along - stops[ia].along || 1)
-        : b?.first ? b.dep : a && ib === stops.length ? a.arr : null;
+        ? a.dep +
+          (b.arr - a.dep) * (along - stops[ia].along) /
+            (stops[ib].along - stops[ia].along || 1)
+        : b?.first
+        ? b.dep
+        : a && ib === stops.length
+        ? a.arr
+        : null;
       if (sched === null) continue;
       const gap = Math.abs(t - (midnight + sched * 1000));
       if (gap < bestGap) {
         bestGap = gap;
-        best = { times: new Map([...trip.times].map(([c, s]) => [c, { arr: midnight + s.arr * 1000, dep: midnight + s.dep * 1000, first: s.first }])) };
+        best = dated(trip, midnight);
       }
+    }
+  }
+  return best;
+}
+
+/**
+ * Course en cours (ou attendue au terminus) d'un bus qui affiche `course` à `t`, d'après ses passages récents : on retrouve
+ * son service voiture, celui dont les horaires collent le mieux à ces passages, puis sa course vers cette destination la
+ * plus proche de `t`. Plus sûr que `findTrip` pour savoir ce que le bus fera ensuite : un bus en retard n'y est pas pris
+ * pour le suivant, ni une variante pour une autre sur leur tronc commun.
+ * Si aucun service ne colle (bus très en retard, ou qui a pris le service d'un autre), seuls comptent les passages de sa
+ * dernière course, avec plus de tolérance au retard et presque aucune à l'avance.
+ */
+export function blockTrip(
+  tt: Timetable | null,
+  passes: { course: string; stop_code: string; t: number }[],
+  course: string,
+  t: number,
+): Trip | null {
+  // Suburbain ("Aéroparc/République") : le GTFS nomme et trace ces courses autrement, une sur quatre était fausse.
+  if (!tt || course?.includes("/")) return null;
+  const last = passes.at(-1)?.course;
+  const own = passes.slice(passes.findLastIndex((p) => p.course !== last) + 1);
+  return matchBlock(tt, passes, course, t, BLOCK_MATCH_MS) ??
+    matchBlock(tt, own, course, t, LATE_MATCH_MS, EARLY_MS);
+}
+
+function matchBlock(
+  tt: Timetable,
+  passes: { course: string; stop_code: string; t: number }[],
+  course: string,
+  t: number,
+  max: number, // écart moyen maximal
+  early = Infinity, // avance maximale d'un passage
+): Trip | null {
+  let best: Trip | null = null, bestSum = max * passes.length;
+  for (const { midnight, services } of serviceDays(tt, t)) {
+    const away = (x: GtfsTrip) =>
+      Math.max(midnight + x.dep * 1000 - t, t - midnight - x.end * 1000, 0);
+    for (const block of tt.blocks) {
+      if (!services.has(block[0].service)) continue;
+      let sum = 0;
+      for (const p of passes) {
+        let gap = Math.max(TRIP_MATCH_MS, 1.5 * max); // passage que ce service ne prévoit pas
+        for (const x of block) {
+          const s = x.course === p.course && x.times.get(p.stop_code);
+          if (!s) continue;
+          const late = p.t - midnight - s.arr * 1000;
+          if (late >= -early) gap = Math.min(gap, Math.abs(late));
+        }
+        if ((sum += gap) >= bestSum) break;
+      }
+      if (sum >= bestSum) continue;
+      const trips = block.filter((x) => x.shape_id && x.course === course);
+      if (!trips.length) continue;
+      bestSum = sum;
+      best = dated(
+        trips.reduce((a, b) => away(b) < away(a) ? b : a),
+        midnight,
+      );
     }
   }
   return best;

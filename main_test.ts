@@ -27,7 +27,9 @@ import { passesOnPath } from "./geoUtils.ts";
 import { forecastBikes, profileAt, trainBikeModel } from "./bikePredictor.ts";
 import {
   emptyModel,
+  onOwnShape,
   predict,
+  returnTrip,
   segmentTime,
   slotOf,
   stillStopIndex,
@@ -35,7 +37,14 @@ import {
   trainModel,
 } from "./predictor.ts";
 import { detectDisruptions } from "./external.ts";
-import { findTrip, type Timetable } from "./timetable.ts";
+import {
+  blockTrip,
+  courseName,
+  findTrip,
+  nextTrip,
+  parseGtfs,
+  type Timetable,
+} from "./timetable.ts";
 
 // Extrait réel de siv.optymo.fr/passage.php?ar=degaulle&type=2
 const HTML = `<h1 class='txtCenter'>Arrêt De Gaulle</h1>
@@ -645,6 +654,10 @@ function sansBus(depuis: number, derniere = 0) {
   // Deux courses de 9 h à 9 h 30 (secondes depuis minuit).
   const course = {
     service: "S1",
+    shape_id: "S",
+    course: "B",
+    dep: 32400,
+    end: 34200,
     times: new Map([["a", { arr: 32400, dep: 32400, first: true }], ["b", {
       arr: 34200,
       dep: 34200,
@@ -653,6 +666,7 @@ function sansBus(depuis: number, derniere = 0) {
   };
   const tt: Timetable = {
     trips: new Map([["S", [course, course]]]),
+    blocks: [],
     calendar: [],
     dates: [{ service_id: "S1", date: "20261221", exception_type: "1" }],
     active: new Map(),
@@ -684,6 +698,10 @@ Deno.test("findTrip : course après minuit du service de la veille, horaires en 
   };
   const course = (debut: number) => ({
     service: "S1",
+    shape_id: "S",
+    course: "B",
+    dep: debut,
+    end: debut + 1200,
     times: new Map([["a", { arr: debut, dep: debut, first: true }], ["b", {
       arr: debut + 1200,
       dep: debut + 1200,
@@ -693,6 +711,7 @@ Deno.test("findTrip : course après minuit du service de la veille, horaires en 
   const tt: Timetable = {
     // 23 h et 25 h (1 h du matin) du service du 21.
     trips: new Map([["S", [course(23 * 3600), course(25 * 3600)]]]),
+    blocks: [],
     calendar: [],
     dates: [{ service_id: "S1", date: "20261221", exception_type: "1" }],
     active: new Map(),
@@ -755,5 +774,213 @@ Deno.test("stopPosition : sur un arrêt, entre deux, et hors des extrémités", 
   assertEquals(
     [0, 90, 300, 480, 525, 600, 2000].map((a) => stopPosition(shape, a)),
     [0, 0, 0.5, 1, 1, 1.5, 2],
+  );
+});
+
+// Ligne de 1,1 km entre A et C, dans les deux sens ; le bus fait A->C à 8 h, C->A à 8 h 15 (10 min de pause), A->C à 8 h 25.
+const ALLER: Shape = {
+  shape_id: "UN1",
+  ligne: "1",
+  path: [{ lat: 47.63, lng: 6.85 }, { lat: 47.64, lng: 6.85 }],
+  stops: [{ code: "a", along: 0 }, { code: "b", along: 556 }, {
+    code: "c",
+    along: 1112,
+  }],
+  ends: ["Alpha", "Cité Mairie"],
+};
+const RETOUR: Shape = {
+  ...ALLER,
+  shape_id: "UN2",
+  path: ALLER.path.toReversed(),
+  stops: [{ code: "c", along: 0 }, { code: "b", along: 556 }, {
+    code: "a",
+    along: 1112,
+  }],
+  ends: ["Cité Mairie", "Alpha"],
+};
+const TRACES = new Map([["UN1", ALLER], ["UN2", RETOUR]]);
+
+/** Zip sans compression : assez pour `parseGtfs`. */
+function zipOf(files: Record<string, string>) {
+  const enc = new TextEncoder(), local: number[] = [], central: number[] = [];
+  const u16 = (n: number) => [n & 255, n >> 8 & 255];
+  const u32 = (n: number) => [...u16(n & 65535), ...u16(n >>> 16)];
+  for (const [name, text] of Object.entries(files)) {
+    const n = enc.encode(name), d = enc.encode(text), at = local.length;
+    const sizes = [...u32(d.length), ...u32(d.length), ...u16(n.length)];
+    local.push(...u32(0x04034b50), ...Array(14).fill(0), ...sizes, 0, 0);
+    local.push(...n, ...d);
+    central.push(...u32(0x02014b50), ...Array(16).fill(0), ...sizes);
+    central.push(...Array(12).fill(0), ...u32(at), ...n);
+  }
+  const count = u16(Object.keys(files).length);
+  const end = [...u32(0x06054b50), 0, 0, 0, 0, ...count, ...count];
+  end.push(...u32(central.length), ...u32(local.length), 0, 0);
+  return new Uint8Array([...local, ...central, ...end]);
+}
+
+const horaires = () =>
+  parseGtfs(
+    zipOf({
+      "stops.txt":
+        "stop_id,stop_lat,stop_lon\nA,47.63,6.85\nB,47.635,6.85\nC,47.64,6.85",
+      // Le service V1 finit par une course sur un tracé inconnu ; V2 fait l'aller 7 min plus tard, puis rentre.
+      "trips.txt":
+        "service_id,trip_id,trip_headsign,block_id,shape_id\nS,t3,Cité,V1,UN1\nS,t1,Cité,V1,UP1\nS,t2,Alpha,V1,UP2\nS,t4,Ailleurs,V1,UN9\nS,u1,Cité,V2,UN1",
+      "stop_times.txt":
+        `trip_id,arrival_time,departure_time,stop_id,stop_sequence
+t1,08:00:00,08:00:00,A,1
+t1,08:02:00,08:02:00,B,2
+t1,08:05:00,08:05:00,C,3
+t2,08:15:00,08:15:00,C,1
+t2,08:20:00,08:20:00,A,3
+t3,08:25:00,08:25:00,A,1
+t3,08:30:00,08:30:00,C,3
+t4,08:40:00,08:40:00,C,1
+u1,08:07:00,08:07:00,A,1
+u1,08:09:00,08:09:00,B,2
+u1,08:12:00,08:12:00,C,3`,
+      "calendar_dates.txt": "service_id,date,exception_type\nS,20261221,1",
+    }),
+    TRACES,
+    [
+      { code: "a", lat: 47.63, lng: 6.85 },
+      { code: "b", lat: 47.635, lng: 6.85 },
+      { code: "c", lat: 47.64, lng: 6.85 },
+    ],
+    [{ ligne: "1", course: "Cité Mairie", shape_id: "UN1", n: 9 }],
+  );
+const a8h = (min: number) =>
+  Date.parse("2026-12-21T08:00:00+01:00") + min * 60_000;
+const passage = (stop_code: string, min: number, course = "Cité Mairie") => ({
+  pupitre: "7",
+  course,
+  shape_id: "UN1",
+  stop_code,
+  t: a8h(min),
+});
+
+Deno.test("courseName : destination d'Optymo, la plus vue sur le tracé quand deux conviennent", () => {
+  const n = (course: string, shape_id: string, n: number, ligne = "1") => ({
+    ligne,
+    course,
+    shape_id,
+    n,
+  });
+  const vues = [
+    n("Cité Mairie", "UN2", 9),
+    n("Justice", "UN1", 5),
+    n("Cité Mairie", "UN1", 1),
+    n("Justice", "UN1", 99, "2"),
+  ];
+  assertEquals(courseName(ALLER, "Justice", vues), "Justice");
+  assertEquals(courseName(ALLER, "Eloie", vues), "Cité Mairie"); // par le nom du dernier arrêt
+  assertEquals(
+    courseName(RETOUR, "Evette (La Forêt)", vues),
+    "Evette (La Forêt)",
+  );
+});
+
+Deno.test("parseGtfs enchaîne les courses d'un même service voiture, sans sauter une course au tracé inconnu", async () => {
+  const tt = await horaires();
+  const t1 = blockTrip(tt, [passage("b", 2)], "Cité Mairie", a8h(2))!;
+  const t2 = nextTrip(t1)!, t3 = nextTrip(t2)!;
+  assertEquals([t1, t2, t3].map((x) => [x.gtfs.shape_id, x.gtfs.course]), [
+    ["UN1", "Cité Mairie"],
+    ["UN2", "Alpha"],
+    ["UN1", "Cité Mairie"],
+  ]);
+  assertEquals(t2.times.get("c")!.dep, a8h(15));
+  assertEquals(nextTrip(t3), null);
+});
+
+Deno.test("blockTrip : un bus en retard garde sa course, que findTrip prend pour la suivante", async () => {
+  const tt = await horaires();
+  // V1 est passé à l'heure en a, puis a pris 5 min de retard : à 8 h 07 en b, V2 (8 h 09) est plus proche.
+  const passes = [passage("a", 0), passage("b", 7)];
+  assertEquals(findTrip(tt, ALLER, 556, a8h(7))!.gtfs.dep, 8 * 3600 + 7 * 60);
+  assertEquals(
+    blockTrip(tt, passes, "Cité Mairie", a8h(7))!.gtfs.dep,
+    8 * 3600,
+  );
+  assertEquals(blockTrip(tt, [], "Cité Mairie", a8h(7)), null);
+  assertEquals(blockTrip(tt, [passage("b", 45)], "Cité Mairie", a8h(45)), null); // aucun service si loin
+  // 17 min de retard sur V2, après une course d'un autre service : la course affichée suffit. 12 min d'avance : aucune.
+  const retard = [passage("c", 1, "Alpha"), passage("b", 26)];
+  assertEquals(
+    blockTrip(tt, retard, "Cité Mairie", a8h(26))!.gtfs.dep,
+    8 * 3600 + 7 * 60,
+  );
+  // 24 min de retard sur V1, il affiche déjà le retour sans l'avoir commencé.
+  assertEquals(
+    blockTrip(tt, [passage("b", 26), passage("c", 29)], "Alpha", a8h(30))!.gtfs
+      .dep,
+    8 * 3600 + 15 * 60,
+  );
+  assertEquals(
+    blockTrip(tt, [passage("b", -10)], "Cité Mairie", a8h(-10)),
+    null,
+  );
+});
+
+Deno.test("returnTrip : le retour part à l'heure prévue, ou après le demi-tour si le bus est en retard", async () => {
+  const tt = await horaires(), model = emptyModel();
+  const retour = (min: number, passes: ReturnType<typeof passage>[]) => {
+    const t = a8h(min);
+    return returnTrip(
+      model,
+      TRACES,
+      { course: "Cité Mairie", t },
+      blockTrip(tt, passes, "Cité Mairie", t),
+      { shape: ALLER, along: 556, trip: findTrip(tt, ALLER, 556, t) },
+    )!;
+  };
+  // À l'heure en b : au terminus vers 8 h 04, il y attend 8 h 15.
+  const r = retour(2, [passage("b", 2)]);
+  assertEquals([r.shape.shape_id, r.from], ["UN2", a8h(15)]);
+  // En b à 8 h 14, 12 min de retard : 556 m à 18 km/h, 1 min de demi-tour, départ vers 8 h 17 sans autre pause.
+  const tard = retour(14, [passage("a", 0), passage("a", 0), passage("b", 14)]);
+  assertAlmostEquals(tard.from, a8h(14) + 111_200 + 60_000, 500);
+});
+
+Deno.test("returnTrip : au terminus, un bus non situé attend la course qu'il affiche", async () => {
+  const tt = await horaires();
+  const au = (min: number, course: string) =>
+    returnTrip(
+      emptyModel(),
+      TRACES,
+      { course, t: a8h(min) },
+      blockTrip(tt, [passage("b", 2), passage("c", 5)], course, a8h(min)),
+      null,
+    );
+  assertEquals(au(8, "Alpha")!.from, a8h(15));
+  assertEquals(au(17, "Alpha")!.from, a8h(17)); // en retard : part au plus tôt maintenant
+  assertEquals(au(40, "Alpha"), null); // jamais parti : plus en service
+  assertEquals(au(8, "Alpha/Cité Mairie"), null); // suburbain
+});
+
+Deno.test("onOwnShape : sur un tronc commun, le bus va sur la variante de sa course", async () => {
+  const tt = await horaires();
+  const run = blockTrip(tt, [passage("b", 2)], "Cité Mairie", a8h(2));
+  // Même rue que ALLER, mais la branche continue ailleurs après b.
+  const autre: Shape = {
+    ...ALLER,
+    shape_id: "UN3",
+    stops: [...ALLER.stops.slice(0, 2), { code: "z", along: 1112 }],
+  };
+  const located = { shape: autre, along: 600 };
+  const enB = { lat: 47.6355, lng: 6.85, course: "Cité Mairie" };
+  const own = onOwnShape(tt, located, run, TRACES, enB, "b");
+  assertEquals(own.shape.shape_id, "UN1");
+  assertAlmostEquals(own.along, 612, 2);
+  // Sans course connue (très en retard), la destination affichée suffit ; inconnue de l'horaire, il reste où on l'a situé.
+  const sans = (course: string) =>
+    onOwnShape(tt, located, null, TRACES, { ...enB, course }, "b").shape;
+  assertEquals(sans("Cité Mairie").shape_id, "UN1");
+  assertEquals(sans("Dépôt"), autre);
+  // À 750 m de ce tracé (déviation) : il reste où on l'a situé.
+  assertEquals(
+    onOwnShape(tt, located, run, TRACES, { ...enB, lng: 6.86 }, "b"),
+    located,
   );
 });

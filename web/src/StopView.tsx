@@ -20,7 +20,7 @@ function FavoriteStop({ stop, colors, current }: { stop: Stop; colors: Colors; c
       <span className="flex items-center gap-2 font-semibold"><Star on className="size-4" />{stop.nom}</span>
       <span className="mt-1.5 flex min-h-6 flex-wrap items-center gap-x-4 gap-y-1 text-sm">
         {data?.predictions.slice(0, 3).map((p) => (
-          <span key={p.pupitre} className="flex items-center gap-1.5">
+          <span key={`${p.pupitre}|${p.course}`} className="flex items-center gap-1.5">
             <LineBadge ligne={p.ligne} colors={colors} className="size-6 text-sm" />
             {minutesTo(Date.parse(p.eta_at), now) || "< 1"} min
           </span>
@@ -68,8 +68,8 @@ function StopPage({ stop, lines, colors }: { stop: Stop; lines: Line[]; colors: 
       </div>
       <MiniMap stop={stop} lines={lines} buses={buses ?? []} coming={coming} colors={colors} />
       <p className="max-w-prose text-sm text-ardoise">
-        Le grand chiffre est notre estimation, calculée d'après la position GPS du bus. Elle couvre les bus déjà en route ;
-        pour les départs suivants, seule l'annonce d'Optymo est connue. Touchez un bus pour le suivre sur la carte.
+        Le grand chiffre est notre estimation, calculée d'après la position GPS du bus. Elle couvre les bus en route et leur trajet
+        suivant, après le terminus ; pour les départs d'après, seule l'annonce d'Optymo est connue. Touchez un bus pour le suivre sur la carte.
       </p>
     </article>
   );

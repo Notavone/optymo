@@ -53,16 +53,19 @@ import {
 } from "./features.ts";
 import { measure, type Measured, pointAt } from "./geoUtils.ts";
 import {
+  type ArrivalRow,
   loadArrivals,
   type Model,
   nextStopIndex,
+  onOwnShape,
   predict,
+  returnTrip,
   stillStopIndex,
   timeline,
   trainModel,
 } from "./predictor.ts";
 import { currentLines, matchStats } from "./roadMatch.ts";
-import { findTrip, type Timetable, type Trip } from "./timetable.ts";
+import { blockTrip, findTrip, type Timetable, type Trip } from "./timetable.ts";
 
 const db = openDb();
 // Tracés de la carte recalés sur les rues à chaque lecture des tracés Optymo (chaque jour, et pour une nouvelle ligne).
@@ -563,13 +566,12 @@ function liveBuses(minutes = 5) {
 
 // Sens du bus : tracé de son dernier passage détecté sur cette course, sinon celui où il avance, sinon celui au départ
 // duquel il attend, si l'horaire y prévoit une course (sans elle, 299 positions sur 346 étaient celles de bus garés).
-function locate(b: LiveBus, prev: LiveBus | null, shapes: Map<string, Shape>) {
-  const last = db.prepare(
-    "SELECT shape_id, stop_code FROM arrivals WHERE pupitre = ? AND course = ? AND arrived_at > ? ORDER BY arrived_at DESC LIMIT 1",
-  ).get(b.pupitre, b.course, minutesAgo(20)) as {
-    shape_id: string;
-    stop_code: string;
-  } | undefined;
+function locate(
+  b: LiveBus,
+  prev: LiveBus | null,
+  shapes: Map<string, Shape>,
+  last?: ArrivalRow,
+) {
   const shape = shapes.get(last?.shape_id ?? "");
   if (shape) {
     const along = alongAfter(
@@ -589,15 +591,31 @@ function locate(b: LiveBus, prev: LiveBus | null, shapes: Map<string, Shape>) {
     : null;
 }
 
-// Bus actifs placés sur leur tracé, avec leur course théorique.
+// Passages de la dernière heure, par bus.
+const recentPasses = () =>
+  Map.groupBy(
+    loadArrivals(db, minutesAgo(60), new Date().toISOString()),
+    (a) => a.pupitre,
+  );
+const runOf = (b: LiveBus, passes: ReturnType<typeof recentPasses>) =>
+  blockTrip(
+    timetable,
+    passes.get(b.pupitre) ?? [],
+    b.course,
+    Date.parse(b.horodate),
+  );
+
+// Bus actifs placés sur leur tracé, avec leur course théorique : `trip` d'après leur position (`findTrip`), `run` d'après
+// leurs passages (`blockTrip`, null si rien ne la dit), qui donne la variante et la course suivante.
 type Seen = {
   b: LiveBus;
   prev: LiveBus | null;
   shape: Shape;
   along: number;
   trip: Trip | null;
+  run: Trip | null;
 };
-function seenBuses(buses = liveBuses()): Seen[] {
+function seenBuses(buses = liveBuses(), passes = recentPasses()): Seen[] {
   const shapes = shapesById();
   return buses.flatMap((b, i) => {
     if (b.rn !== 1) return [];
@@ -605,12 +623,19 @@ function seenBuses(buses = liveBuses()): Seen[] {
       buses[i + 1]?.pupitre === b.pupitre && buses[i + 1].course === b.course
         ? buses[i + 1]
         : null;
-    const loc = locate(b, prev, shapes);
+    const last = passes.get(b.pupitre)?.findLast((p) =>
+      p.course === b.course && p.t > Date.now() - 20 * 60_000
+    );
+    const found = locate(b, prev, shapes, last);
+    const run = found && runOf(b, passes);
+    const loc = found &&
+      onOwnShape(timetable, found, run, shapes, b, last?.stop_code);
     return loc
       ? [{
         b,
         prev,
         ...loc,
+        run,
         trip: findTrip(timetable, loc.shape, loc.along, Date.parse(b.horodate)),
       }]
       : [];
@@ -742,10 +767,12 @@ app.get("/api/bus/:pupitre/next", (req, res) => {
   });
 });
 
-// Nos prévisions pour un arrêt, à partir des positions GPS actuelles et du modèle.
+// Nos prévisions pour un arrêt, à partir des positions GPS actuelles et du modèle : chaque bus sur son trajet en cours, puis
+// sur le suivant (`returnTrip`), sans attendre qu'il ait fait demi-tour. `after` : destination qu'il doit d'abord atteindre.
 app.get("/api/stops/:code/predictions", (req, res) => {
   const code = req.params.code;
-  const all = seenBuses();
+  const buses = liveBuses(), passes = recentPasses();
+  const all = seenBuses(buses, passes);
   const now = Date.now();
   const out = [];
   for (const me of all) {
@@ -767,6 +794,34 @@ app.get("/api/stops/:code/predictions", (req, res) => {
       minutes: Math.round((eta - now) / 60_000),
       learned: Math.round(r.learned * 100) / 100,
       from_optymo,
+      after: null as string | null,
+    });
+  }
+  const shapes = shapesById();
+  for (const b of buses) {
+    if (b.rn !== 1) continue;
+    const me = all.find((x) => x.b === b) ?? null;
+    const r = returnTrip(
+      model,
+      shapes,
+      { course: b.course, t: Date.parse(b.horodate) },
+      me ? me.run : runOf(b, passes),
+      me,
+    );
+    const target = r ? r.shape.stops.findIndex((s) => s.code === code) : -1;
+    const p = r && predict(model, r.shape, 0, r.from, target, r.trip);
+    if (!p || p.eta - now > 45 * 60_000) continue;
+    const eta = Math.max(p.eta, now);
+    out.push({
+      pupitre: b.pupitre,
+      ligne: r.shape.ligne,
+      course: r.trip.gtfs.course,
+      shape_id: r.shape.shape_id,
+      eta_at: new Date(eta).toISOString(),
+      minutes: Math.round((eta - now) / 60_000),
+      learned: Math.round(p.learned * 100) / 100,
+      from_optymo: false,
+      after: me && b.course,
     });
   }
   res.json({

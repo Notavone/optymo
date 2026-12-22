@@ -100,6 +100,10 @@ Deno.test("delayIndex et delayAt : un bus en retard de 8 min le reste sur la cou
     trips: new Map([["S", [
       {
         service: "S1",
+        shape_id: "S",
+        course: "C",
+        dep: 28800,
+        end: 29400,
         times: new Map([["a", { arr: 28800, dep: 28800, first: true }], ["c", {
           arr: 29400,
           dep: 29400,
@@ -108,6 +112,10 @@ Deno.test("delayIndex et delayAt : un bus en retard de 8 min le reste sur la cou
       },
       {
         service: "S1",
+        shape_id: "S",
+        course: "C",
+        dep: 29400,
+        end: 30000,
         times: new Map([["a", { arr: 29400, dep: 29400, first: true }], ["c", {
           arr: 30000,
           dep: 30000,
@@ -115,6 +123,7 @@ Deno.test("delayIndex et delayAt : un bus en retard de 8 min le reste sur la cou
         }]]),
       },
     ]]]),
+    blocks: [],
     calendar: [{
       service_id: "S1",
       monday: "1",

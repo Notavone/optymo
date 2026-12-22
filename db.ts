@@ -31,6 +31,7 @@ export function openDb(path = "data/optymo.db") {
       UNIQUE (pupitre, stop_code, arrived_at)
     );
     CREATE INDEX IF NOT EXISTS arrivals_stop ON arrivals (stop_code, ligne, arrived_at);
+    CREATE INDEX IF NOT EXISTS arrivals_at ON arrivals (arrived_at); -- passages récents (loadArrivals), sans relire tout l'historique
     -- Pas de doublons, même si une collecte lente finit après la suivante ou si deux serveurs tournent : une position
     -- plus ancienne que la dernière du bus est ignorée, comme un passage déjà vu dans les 10 min (même course, même tracé).
     CREATE TRIGGER IF NOT EXISTS positions_in_order BEFORE INSERT ON positions

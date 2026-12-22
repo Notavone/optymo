@@ -26,7 +26,7 @@ function pair(passages: Passage[], preds: Prediction[]): Arrival[] {
       const o = os.find((o) => free.has(o) && at(o.eta_at) === e);
       if (o) free.delete(o);
       const m = ms[i];
-      rows.push({ key: `m${m.pupitre}`, ligne: m.ligne, destination: o?.destination ?? m.course, eta: at(m.eta_at), ours: m, optymo: o });
+      rows.push({ key: `m${m.pupitre}|${m.course}`, ligne: m.ligne, destination: o?.destination ?? m.course, eta: at(m.eta_at), ours: m, optymo: o });
     });
   }
   for (const o of free) {

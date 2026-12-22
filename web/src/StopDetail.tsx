@@ -65,6 +65,7 @@ function Row({ r, now, colors, code, followed }: { r: Arrival; now: number; colo
         <span className="block text-sm text-ardoise">
           {source}
           {r.ours?.from_optymo && ". À l'arrêt pour l'instant"}
+          {r.ours?.after && `. Finit d'abord son trajet vers ${r.ours.after}`}
         </span>
       </span>
       <span className="shrink-0 text-right">
