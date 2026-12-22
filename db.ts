@@ -5,11 +5,14 @@ export function openDb(path = "data/optymo.db") {
   const db = new DatabaseSync(path);
   db.exec(`
     PRAGMA journal_mode = WAL;
+    PRAGMA busy_timeout = 5000; -- le serveur et le worker écrivent tous les deux
     CREATE TABLE IF NOT EXISTS stops (
       code TEXT PRIMARY KEY, nom TEXT NOT NULL, lat REAL NOT NULL, lng REAL NOT NULL
     );
     CREATE TABLE IF NOT EXISTS lines (
-      shape_id TEXT PRIMARY KEY, ligne TEXT NOT NULL, color TEXT, path TEXT NOT NULL, updated_at TEXT NOT NULL
+      shape_id TEXT PRIMARY KEY, ligne TEXT NOT NULL, color TEXT, path TEXT NOT NULL, updated_at TEXT NOT NULL,
+      -- Recalage sur les rues (roadMatch.ts), pour la carte seulement : tracé recalé, version calculée, raison du repli, date.
+      display_path TEXT, match_key TEXT, match_error TEXT, match_at TEXT
     );
     CREATE TABLE IF NOT EXISTS positions (
       pupitre TEXT NOT NULL, ligne TEXT, course TEXT, horodate TEXT NOT NULL,
@@ -69,6 +72,11 @@ export function openDb(path = "data/optymo.db") {
     );
     CREATE INDEX IF NOT EXISTS disruptions_ref ON disruptions (source, ref, last_seen);
   `);
+  // Bases créées avant le recalage des tracés.
+  const cols = new Set((db.prepare("PRAGMA table_info(lines)").all() as { name: string }[]).map((c) => c.name));
+  for (const c of ["display_path", "match_key", "match_error", "match_at"]) {
+    if (!cols.has(c)) db.exec(`ALTER TABLE lines ADD COLUMN ${c} TEXT`);
+  }
   return db;
 }
 

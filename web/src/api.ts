@@ -45,6 +45,10 @@ export type Stats = {
     validation: { at: string; beats: boolean; windows: BikeWindow[] } | null;
   };
   disruptions: { kind: string; label: string; lignes: string[] }[];
+  lines: {
+    total: number; matched: number; pending: number; at: string | null;
+    fallbacks: { shape_id: string; ligne: string; reason: string }[];
+  };
 };
 export type BikeSummary = { n: number; median: number; p90: number; bias: number; mae: number } | null;
 export type BikeRowStats = { key: string; persistence: BikeSummary; model: BikeSummary; ml: BikeSummary };

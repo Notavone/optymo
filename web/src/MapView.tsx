@@ -1,10 +1,10 @@
 import L from "leaflet";
-import { type ReactNode, useEffect, useState } from "react";
-import { CircleMarker, MapContainer, Marker, Polyline, TileLayer, Tooltip, useMap, useMapEvents, ZoomControl } from "react-leaflet";
+import { type ReactNode, useEffect, useMemo, useState } from "react";
+import { CircleMarker, MapContainer, Marker, Pane, Polyline, TileLayer, Tooltip, useMap, useMapEvents, ZoomControl } from "react-leaflet";
 import { type Arrivals, minutesTo, useArrivals } from "./arrivals.ts";
 import { type BikeStation, type Bus, type Line, norm, type Stop, time, useNow, usePoll } from "./api.ts";
 import { useFavorites } from "./favorites.ts";
-import { bikeIcon, busIcon } from "./mapIcons.ts";
+import { bikeIcon, busIcon, joinedBikeIcon, stopsByStation, tooClose } from "./mapIcons.ts";
 import { go, href } from "./route.ts";
 import StationDetail from "./StationDetail.tsx";
 import StopDetail from "./StopDetail.tsx";
@@ -107,6 +107,20 @@ function Panel({ title, badge, action, footer, children }: {
   );
 }
 
+/** Lien entre un arrêt et la station vélo d'à côté. */
+function Neighbour({ icon, to, name, m, info }: { icon: "velos" | "arrets"; to: string; name: string; m: number; info?: string }) {
+  return (
+    <a href={to} className="mb-4 flex min-h-11 items-center gap-3 rounded-md bg-brume px-3 py-2 hover:bg-azur-50">
+      <Icon name={icon} className="size-5 text-ardoise" />
+      <span className="min-w-0 flex-1">
+        <span className="block leading-tight font-semibold">{name}</span>
+        <span className="text-sm text-ardoise">à {Math.max(5, Math.round(m / 5) * 5)} m</span>
+      </span>
+      {info && <b className="font-display text-lg font-bold">{info}</b>}
+    </a>
+  );
+}
+
 /** Recherche d'un arrêt ou d'une station, et raccourcis vers les favoris. */
 function Finder({ stops, bikes, showFavorites }: { stops: Stop[]; bikes: BikeStation[]; showFavorites: boolean }) {
   const [q, setQ] = useState("");
@@ -175,6 +189,9 @@ export default function MapView({ lines, colors, parts }: { lines: Line[]; color
   const busId = kind === "bus" ? id : followed;
   const bus = busId ? buses?.find((b) => b.pupitre === busId) : undefined;
 
+  const nextTo = useMemo(() => stopsByStation(stops ?? [], bikes ?? []), [stops, bikes]);
+  const stationOfStop = stop && bikes?.find((b) => nextTo.get(b.code)?.stop === stop);
+
   // Une sélection met ses bus et ses lignes en avant, le reste s'efface : les bus attendus à l'arrêt, ou le bus suivi.
   const coming = new Set(bus ? [bus.pupitre] : arrivals.rows.flatMap((r) => (r.ours ? [r.ours.pupitre] : [])));
   const lignes = new Set(bus ? [bus.ligne] : arrivals.rows.map((r) => r.ligne));
@@ -211,25 +228,39 @@ export default function MapView({ lines, colors, parts }: { lines: Line[]; color
               pathOptions={{ color: lineColor(colors, l.ligne), weight: focused && front ? 5 : 3.5, opacity: front ? 0.75 : 0.12 }} />
           );
         })}
-        {stops?.map((s) => {
-          const on = s.code === stopCode;
-          const isFav = fav.stops.includes(s.code);
+        {/* De bas en haut, quel que soit l'ordre de chargement : tracés (calque 400), bus, arrêts et leurs vélos. */}
+        <Pane name="bus" style={{ zIndex: 430 }} />
+        <Pane name="velos-joints" style={{ zIndex: 440 }} />
+        <Pane name="arrets" style={{ zIndex: 450 }}>
+          {stops?.map((s) => {
+            const on = s.code === stopCode;
+            const isFav = fav.stops.includes(s.code);
+            return (
+              <CircleMarker key={s.code} center={[s.lat, s.lng]} radius={on ? 10 : (zoom >= 15 ? 7 : zoom >= 14 ? 5.5 : 4) + (isFav ? 2 : 0)}
+                pathOptions={{ color: "#15233b", weight: on ? 5 : 1.5, fillColor: isFav ? "#f5b921" : "#fff", fillOpacity: 1 }}
+                eventHandlers={{ click: () => go("carte", "arret", s.code) }}>
+                {/* Clé : Leaflet ne sait pas rendre permanente une étiquette déjà créée. */}
+                <Tooltip key={String(on)} pane="tooltipPane" className="nom" direction="top" offset={[0, on ? -12 : -6]} permanent={on}>{s.nom}</Tooltip>
+              </CircleMarker>
+            );
+          })}
+        </Pane>
+        {bikes?.filter((s) => layers.bikes || s === station).map((s) => {
+          const near = nextTo.get(s.code);
+          const joined = near && tooClose(near.m, s.lat, zoom) ? near.stop : null;
+          const at = joined ?? s;
+          const dim = focused && !(joined && joined === stop);
+          const classes = `${s === station ? "choisi" : dim ? "efface" : ""} ${fav.bikes.includes(s.code) ? "favori" : ""} ${zoom < 14 ? "petit" : ""}`;
           return (
-            <CircleMarker key={s.code} center={[s.lat, s.lng]} radius={on ? 10 : (zoom >= 15 ? 7 : zoom >= 14 ? 5.5 : 4) + (isFav ? 2 : 0)}
-              pathOptions={{ color: "#15233b", weight: on ? 5 : 1.5, fillColor: isFav ? "#f5b921" : "#fff", fillOpacity: 1 }}
-              eventHandlers={{ click: () => go("carte", "arret", s.code) }}>
-              {/* Clé : Leaflet ne sait pas rendre permanente une étiquette déjà créée. */}
-              <Tooltip key={String(on)} className="nom" direction="top" offset={[0, on ? -12 : -6]} permanent={on}>{s.nom}</Tooltip>
-            </CircleMarker>
+            // Clé : Leaflet ne change pas un repère de calque.
+            <Marker key={s.code + (joined ? "+" : "")} position={[at.lat, at.lng]} pane={joined ? "velos-joints" : "markerPane"}
+              title={`Station vélo ${s.nom}${near ? `, à côté de l'arrêt ${near.stop.nom}` : ""}`}
+              zIndexOffset={s === station ? 900 : -500} icon={(joined ? joinedBikeIcon : bikeIcon)(s, classes)}
+              eventHandlers={{ click: () => go("carte", "velo", s.code) }} />
           );
         })}
-        {bikes?.filter((s) => layers.bikes || s === station).map((s) => (
-          <Marker key={s.code} position={[s.lat, s.lng]} title={`Station vélo ${s.nom}`} zIndexOffset={s === station ? 900 : -500}
-            icon={bikeIcon(s, `${s === station ? "choisi" : focused ? "efface" : ""} ${fav.bikes.includes(s.code) ? "favori" : ""} ${zoom < 14 ? "petit" : ""}`)}
-            eventHandlers={{ click: () => go("carte", "velo", s.code) }} />
-        ))}
         {shownBuses.map((b) => (
-          <Marker key={b.pupitre} position={[b.lat, b.lng]} title={`Ligne ${b.ligne} vers ${b.course}`}
+          <Marker key={b.pupitre} pane="bus" position={[b.lat, b.lng]} title={`Ligne ${b.ligne} vers ${b.course}`}
             zIndexOffset={coming.has(b.pupitre) ? 1000 : 0}
             icon={busIcon(b, lineColor(colors, b.ligne), b === bus ? "suivi" : focused && !coming.has(b.pupitre) ? "efface" : "")}
             eventHandlers={{ click: () => go("carte", "bus", b.pupitre) }} />
@@ -241,6 +272,11 @@ export default function MapView({ lines, colors, parts }: { lines: Line[]; color
       {stop && (
         <Panel key={stop.code} title={stop.nom} action={<FavoriteButton kind="stops" code={stop.code} name={stop.nom} />}
           footer={<a className={`${secondary} w-full`} href={href("arrets", stop.code)}><Icon name="arrets" />Ouvrir la page de l'arrêt</a>}>
+          {stationOfStop && (
+            <Neighbour icon="velos" to={href("carte", "velo", stationOfStop.code)} m={nextTo.get(stationOfStop.code)!.m}
+              name={`Station vélo ${stationOfStop.nom}`}
+              info={stationOfStop.available === null ? undefined : `${stationOfStop.available} vélo${stationOfStop.available > 1 ? "s" : ""}`} />
+          )}
           <StopDetail code={stop.code} arrivals={arrivals} colors={colors} bus={followed} onMap />
         </Panel>
       )}
@@ -248,6 +284,10 @@ export default function MapView({ lines, colors, parts }: { lines: Line[]; color
         <Panel key={station.code} title={station.nom} badge={<Icon name="velos" className="size-6 text-ardoise" />}
           action={<FavoriteButton kind="bikes" code={station.code} name={station.nom} />}
           footer={<a className={`${secondary} w-full`} href={href("velos", "signaler")}>Signaler un problème de vélo</a>}>
+          {nextTo.has(station.code) && (
+            <Neighbour icon="arrets" to={href("carte", "arret", nextTo.get(station.code)!.stop.code)} m={nextTo.get(station.code)!.m}
+              name={`Arrêt ${nextTo.get(station.code)!.stop.nom}`} />
+          )}
           <StationDetail s={station} />
         </Panel>
       )}

@@ -249,6 +249,40 @@ function BikeSection({ ml }: { ml: Stats["bikeMl"] }) {
   );
 }
 
+/** Tracés de la carte : combien suivent les rues d'OpenStreetMap, et pourquoi les autres gardent celui d'Optymo. */
+function LinesSection({ lines }: { lines: Stats["lines"] }) {
+  const { fallbacks, pending } = lines;
+  return (
+    <section className={card}>
+      <h3 className="text-xl">Tracés des lignes sur la carte</h3>
+      <p className="max-w-prose">
+        <b className="font-semibold">{lines.matched} tracés sur {lines.total}</b> recalés sur les rues d'OpenStreetMap
+        {fallbacks.length > 0 && `, ${fallbacks.length} avec le tracé d'Optymo`}
+        {pending > 0 && `, ${pending} en attente de calcul`}.
+      </p>
+      <p className="max-w-prose text-sm text-ardoise">
+        {lines.at && `Dernier calcul : ${dateTime(lines.at)}. `}
+        Seul l'affichage change : les prévisions utilisent toujours les tracés d'Optymo.
+      </p>
+      {fallbacks.length > 0 && (
+        <details className="mt-2">
+          <summary className={summary}>Voir les tracés non recalés</summary>
+          <div className="overflow-x-auto">
+            <table className="w-full">
+              <thead><tr><th className={th}>Ligne</th><th className={th}>Tracé</th><th className={th}>Raison</th></tr></thead>
+              <tbody>
+                {fallbacks.map((f) => (
+                  <tr key={f.shape_id}><td className={td}>{f.ligne}</td><td className={td}>{f.shape_id}</td><td className={td}>{f.reason}</td></tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </details>
+      )}
+    </section>
+  );
+}
+
 /** Le résultat en une phrase, tiré des indicateurs affichés. */
 function verdict(row: Row, series: Series[]) {
   if (!row.optymo) return "Comparaison en cours de calcul…";
@@ -426,6 +460,7 @@ export default function DataView() {
       <BusComparison key={days} days={days} stats={stats} />
       {error && <p className="text-vide" role="alert">Statistiques indisponibles. Nouvel essai dans une minute.</p>}
       {stats?.bikeMl && <BikeSection ml={stats.bikeMl} />}
+      {stats?.lines && <LinesSection lines={stats.lines} />}
       {stats && <Collected stats={stats} />}
     </div>
   );

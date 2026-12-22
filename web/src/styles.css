@@ -48,6 +48,9 @@
 /* Sur téléphone, on zoome avec les doigts et la recherche prend toute la largeur. */
 @media (max-width: 767px) { .leaflet-control-zoom { display: none; } }
 
+/* Pas de cadre orange du navigateur autour d'un arrêt cliqué ; il reste au clavier. */
+.leaflet-container path.leaflet-interactive:focus:not(:focus-visible) { outline: none; }
+
 /* Marqueurs Leaflet (HTML fabriqué hors React, voir mapIcons.ts). */
 .m-bus {
   position: relative; width: 28px; height: 28px; border-radius: 50%;
@@ -67,6 +70,8 @@
   box-shadow: 0 1px 4px rgb(15 47 99 / 0.45); display: grid; place-items: center; font: 700 13px/1 var(--font-display);
 }
 .m-velo.petit { transform: scale(0.78); }
+/* Autour du rond d'un arrêt de bus : le nombre de vélos à droite, la place du rond à gauche. */
+.m-velo.joint { width: 46px; border-radius: 12px 6px 6px 12px; padding-left: 21px; transform-origin: 13px 11px; }
 .m-velo.efface { opacity: 0.35; }
 .m-velo.choisi { box-shadow: 0 0 0 3px var(--color-azur-600); }
 .m-velo.favori::after {

@@ -10,6 +10,7 @@ import { openDb } from "./db.ts";
 import { loadExternal } from "./external.ts";
 import { trainMl } from "./features.ts";
 import { loadArrivals, trainModel } from "./predictor.ts";
+import { downloadRoads, matchLines, parseRoads, refreshRoads, roadsOnDisk } from "./roadMatch.ts";
 import { loadTimetable, type Timetable } from "./timetable.ts";
 
 const db = openDb();
@@ -38,6 +39,13 @@ export async function refreshTimetable() {
   const stops = db.prepare("SELECT code, lat, lng FROM stops").all() as { code: string; lat: number; lng: number }[];
   timetable = await loadTimetable(shapesFromDb(db), stops) ?? timetable;
   return timetable;
+}
+
+// Tracés de la carte recalés sur les rues OSM. Sans copie des rues, la carte garde ceux d'Optymo.
+export async function alignLines() {
+  const roadsAt = await refreshRoads(roadsOnDisk, downloadRoads, Date.now());
+  if (roadsAt === null) return 0;
+  return matchLines(db, roadsAt, async () => parseRoads(await roadsOnDisk.read()), Date.now());
 }
 
 // Backtest : testHours > 0, notés sur les N dernières heures, entraînés sur les `days` jours d'avant ;
@@ -166,7 +174,7 @@ function accuracy(since: string, until: string) {
   };
 }
 
-const jobs: Record<string, (...args: never[]) => unknown> = { train, refreshTimetable, runBacktest, accuracy, validateMl, validateBikeMl };
+const jobs: Record<string, (...args: never[]) => unknown> = { train, refreshTimetable, alignLines, runBacktest, accuracy, validateMl, validateBikeMl };
 
 // Une erreur est renvoyée à l'appelant au lieu de tuer le worker.
 self.onmessage = async ({ data: { id, kind, args } }: MessageEvent<{ id: number; kind: string; args: never[] }>) => {

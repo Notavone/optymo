@@ -45,10 +45,18 @@ import {
   predict,
   trainModel,
 } from "./predictor.ts";
+import { currentLines, matchStats } from "./roadMatch.ts";
 import { findTrip, type Timetable, type Trip } from "./timetable.ts";
 
 const db = openDb();
-const { recordStop, shapesByLine } = startCollector(db);
+// Tracés de la carte recalés sur les rues à chaque lecture des tracés Optymo (chaque jour, et pour une nouvelle ligne).
+const { recordStop, shapesByLine } = startCollector(
+  db,
+  () =>
+    inWorker<number>("alignLines").then((n) =>
+      n && console.log(`tracés recalés sur les rues : ${n}`)
+    ).catch((e) => console.error("recalage des tracés :", e.message)),
+);
 const app = express();
 app.use(express.json());
 
@@ -440,10 +448,14 @@ app.get("/api/bikes/:code/forecast", (req, res) => {
 });
 
 app.get("/api/lines", (_, res) => {
-  const rows = db.prepare(
-    "SELECT shape_id, ligne, color, path FROM lines ORDER BY ligne",
-  ).all() as { path: string }[];
-  res.json(rows.map((r) => ({ ...r, path: JSON.parse(r.path) })));
+  res.json(
+    currentLines(db, Date.now()).map((l) => ({
+      shape_id: l.shape_id,
+      ligne: l.ligne,
+      color: l.color,
+      path: JSON.parse(l.display_path ?? l.path),
+    })),
+  );
 });
 
 app.get("/api/stops", (_, res) => {
@@ -734,6 +746,7 @@ app.get("/api/stats", (req, res) => {
     ml: mlStatus(),
     bikeMl: bikeMlStatus(),
     disruptions,
+    lines: matchStats(db, Date.now()),
     totals: {
       positions: total("positions"),
       passages: total("passages"),

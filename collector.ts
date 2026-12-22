@@ -197,9 +197,20 @@ export function shapesFromDb(db: Db) {
   );
 }
 
+/** Enregistre un tracé d'Optymo. S'il a changé, son recalage sur les rues (roadMatch.ts) est à refaire. */
+export const UPSERT_LINE = `
+  INSERT INTO lines (shape_id, ligne, color, path, updated_at) VALUES (?, ?, ?, ?, ?)
+  ON CONFLICT (shape_id) DO UPDATE SET
+    display_path = CASE WHEN path = excluded.path THEN display_path END,
+    match_key = CASE WHEN path = excluded.path THEN match_key END,
+    match_error = CASE WHEN path = excluded.path THEN match_error END,
+    match_at = CASE WHEN path = excluded.path THEN match_at END,
+    ligne = excluded.ligne, color = excluded.color, path = excluded.path, updated_at = excluded.updated_at`;
+
 const stopCode = (src: string) => new URL(src).searchParams.get("ar")!;
 
-export function startCollector(db: Db) {
+/** `onLines` : appelé quand des tracés ont été relus chez Optymo. */
+export function startCollector(db: Db, onLines: () => void = () => {}) {
   const shapesByLine = new Map<string, Shape[]>();
   const stops = arrets.map((a) => ({
     code: stopCode(a.src),
@@ -215,7 +226,7 @@ export function startCollector(db: Db) {
   for (const s of uniqueStops) upsertStop.run(s.code, s.nom, s.lat, s.lng);
 
   const upsertLine = db.prepare(
-    "INSERT OR REPLACE INTO lines (shape_id, ligne, color, path, updated_at) VALUES (?, ?, ?, ?, ?)",
+    UPSERT_LINE,
   );
   const insertPos = db.prepare(
     `INSERT OR IGNORE INTO positions (pupitre, ligne, course, horodate, lat, lng, icone, fetched_at)
@@ -258,7 +269,7 @@ export function startCollector(db: Db) {
   async function refreshLine(ligne: string) {
     try {
       const shapes = await fetchLine(ligne);
-      if (!Array.isArray(shapes) || shapes.length === 0) return;
+      if (!Array.isArray(shapes) || shapes.length === 0) return false;
       const now = new Date().toISOString();
       for (const sh of shapes) {
         upsertLine.run(
@@ -270,14 +281,17 @@ export function startCollector(db: Db) {
         );
       }
       loadShapes(ligne, shapes);
+      return true;
     } catch (e) {
       console.error(`ligne ${ligne}:`, (e as Error).message);
+      return false;
     }
   }
 
   async function refreshLines() {
     const known = new Set(["1", "2", "3", "4", "5", ...shapesByLine.keys()]);
     for (const l of known) await refreshLine(l);
+    onLines();
   }
 
   async function pollPositions() {
@@ -334,7 +348,9 @@ export function startCollector(db: Db) {
         );
         if (res.changes === 0) continue;
         added++;
-        if (!shapesByLine.has(b.ligne)) refreshLine(b.ligne); // nouvelle ligne : prise en compte au prochain tour
+        if (!shapesByLine.has(b.ligne)) {
+          refreshLine(b.ligne).then((ok) => ok && onLines()); // nouvelle ligne : prise en compte au prochain tour
+        }
         if (!prev) continue;
         const found = detectArrivals(
           shapesByLine.get(b.ligne) ?? [],
