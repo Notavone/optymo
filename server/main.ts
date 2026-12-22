@@ -19,13 +19,12 @@ import { withOptymo } from "../shared/accuracy.ts";
 import { listDefects, reportDefect, voteDefect } from "./bikeDefects.ts";
 import { type BikeSeries, bikeSeries, forecastBikesMl } from "./bikeMl.ts";
 import { forecastBikes, loadBikeObs, profileAt } from "./bikePredictor.ts";
-import { alongAt, onPath } from "../shared/busTrack.ts";
+import { alongAt, onPath, stopPosition } from "../shared/busTrack.ts";
 import {
   alongAfter,
   movingOn,
   type Shape,
   startCollector,
-  stopPosition,
   waitingAt,
 } from "./collector.ts";
 import { openDb } from "./db.ts";
@@ -485,17 +484,27 @@ app.get("/api/lines", (_, res) => {
     }[]).map((s) => [s.code, s.nom]),
   );
   res.json(
-    currentLines(db, Date.now()).map((l) => ({
-      shape_id: l.shape_id,
-      ligne: l.ligne,
-      color: l.color,
-      path: JSON.parse(l.display_path ?? l.path),
-      // Dans l'ordre de passage.
-      stops: (shapes.get(l.shape_id)?.stops ?? []).map(({ code }) => ({
-        code,
-        nom: names.get(code) ?? code,
-      })),
-    })),
+    currentLines(db, Date.now()).map((l) => {
+      const path = JSON.parse(l.display_path ?? l.path);
+      const stops = shapes.get(l.shape_id)?.stops ?? [];
+      const shown = onPath(
+        stops.map(({ along }) => ({ along, at: 0 })),
+        measure(JSON.parse(l.path)),
+        measure(path),
+      );
+      return {
+        shape_id: l.shape_id,
+        ligne: l.ligne,
+        color: l.color,
+        path,
+        // Dans l'ordre de passage. `along` : distance (m) le long de `path`, comme `estimated.points` de /api/bus.
+        stops: stops.map(({ code }, i) => ({
+          code,
+          nom: names.get(code) ?? code,
+          along: shown[i].along,
+        })),
+      };
+    }),
   );
 });
 
@@ -717,7 +726,8 @@ function estimate(me: Seen, all: Seen[], target: number) {
   };
 }
 
-// Prochain arrêt d'un bus : notre prévision et l'annonce Optymo de ce bus (`estimate`), s'il en a une. `place` : son tracé,
+// `ahead` : les arrêts devant un bus (`rank` : rang sur son tracé), avec notre prévision et l'annonce Optymo de ce bus
+// (`estimate`), s'il en a une. Tous, et pas le prochain seul : le site passe au suivant sans attendre. `place` : son tracé,
 // sa position parmi les arrêts (`stopPosition`) et son heure à chaque arrêt (`times` : passage détecté, sinon prévision, null
 // si inconnue) ; null si on ne sait pas le situer. Pas d'heure au premier arrêt : on n'y détecte que l'arrivée du bus au
 // terminus, pas son départ. Ailleurs, jamais avant l'arrêt précédent : l'annonce Optymo mêlée à chaque prévision les
@@ -748,23 +758,25 @@ app.get("/api/bus/:pupitre/next", (req, res) => {
       }),
     }
     : null;
-  if (!me || target < 0) {
-    res.json({ place, stop: null });
-    return;
-  }
-  const code = me.shape.stops[target].code;
-  const stop = db.prepare("SELECT code, nom FROM stops WHERE code = ?").get(
-    code,
-  ) as { code: string; nom: string } | undefined;
-  const e = etas[target];
-  res.json({
-    place,
-    stop: stop ?? { code, nom: code },
-    model: e
-      ? { eta_at: new Date(e.eta).toISOString(), from_optymo: e.from_optymo }
-      : null,
-    optymo: e?.own ? { eta_at: new Date(e.own).toISOString() } : null,
-  });
+  const stopName = db.prepare("SELECT nom FROM stops WHERE code = ?");
+  const ahead = target < 0 ? [] : me!.shape.stops.slice(target).map(
+    ({ code }, k) => {
+      const e = etas[target + k];
+      const stop = stopName.get(code) as { nom: string } | undefined;
+      return {
+        rank: target + k,
+        stop: { code, nom: stop?.nom ?? code },
+        model: e
+          ? {
+            eta_at: new Date(e.eta).toISOString(),
+            from_optymo: e.from_optymo,
+          }
+          : null,
+        optymo: e?.own ? { eta_at: new Date(e.own).toISOString() } : null,
+      };
+    },
+  );
+  res.json({ place, ahead });
 });
 
 // Nos prévisions pour un arrêt, à partir des positions GPS actuelles et du modèle : chaque bus sur son trajet en cours, puis

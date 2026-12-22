@@ -3,7 +3,7 @@ import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { CircleMarker, MapContainer, Marker, Pane, TileLayer, Tooltip, useMap, useMapEvents, ZoomControl } from "react-leaflet";
 import { type Arrivals, minutesTo, useArrivals } from "../lib/arrivals.ts";
 import { type BikeStation, type Bus, type Line, type Next, nextUrl, norm, type Stop, time, useNow, usePoll } from "../lib/api.ts";
-import BusMarker from "../components/BusMarker.tsx";
+import BusMarker, { useShownAlong } from "../components/BusMarker.tsx";
 import { useFavorites } from "../lib/favorites.ts";
 import LineLayer from "../components/LineLayer.tsx";
 import LineStops, { isUrban } from "../components/LineStops.tsx";
@@ -49,7 +49,10 @@ function Camera({ target, points, onZoom }: { target: string; points: [number, n
 
 function BusDetail({ bus, lines, colors }: { bus: Bus; lines: Line[]; colors: Colors }) {
   const { data, at, error } = usePoll<Next>(nextUrl(bus.pupitre), 15_000);
-  const line = lines.find((l) => l.shape_id === data?.place?.shape_id && isUrban(l));
+  const line = lines.find((l) => l.shape_id === data?.place?.shape_id);
+  const along = useShownAlong()(bus.pupitre, line?.shape_id ?? "");
+  // Le premier arrêt que le bus de la carte n'a pas encore passé, sans attendre le relevé GPS suivant.
+  const next = data?.ahead.find(({ rank }) => along === undefined || !(line!.stops[rank]?.along < along));
   const now = useNow();
   const when = (e: { eta_at: string } | null) => {
     if (!e) return "Inconnu";
@@ -61,26 +64,26 @@ function BusDetail({ bus, lines, colors }: { bus: Bus; lines: Line[]; colors: Co
       <Updated at={at} />
       {error && <p className="text-vide" role="alert">Prochain arrêt indisponible. Nouvel essai dans 15 s.</p>}
       {!data && !error && <p className="text-ardoise" role="status">Recherche du prochain arrêt…</p>}
-      {data && !data.stop && <p className="text-ardoise">Prochain arrêt inconnu : le bus est hors de son tracé ou au terminus.</p>}
-      {data?.stop && (
+      {data && !next && <p className="text-ardoise">Prochain arrêt inconnu : le bus est hors de son tracé ou au terminus.</p>}
+      {next && (
         <>
           <p>
             <span className="block text-sm text-ardoise">Prochain arrêt</span>
-            <span className="font-display text-2xl font-bold">{data.stop.nom}</span>
+            <span className="font-display text-2xl font-bold">{next.stop.nom}</span>
           </p>
           <dl className="grid grid-cols-2 gap-2">
-            {[["Notre estimation", when(data.model)], ["Annonce Optymo", when(data.optymo)]].map(([k, v]) => (
+            {[["Notre estimation", when(next.model)], ["Annonce Optymo", when(next.optymo)]].map(([k, v]) => (
               <div key={k} className="rounded-md bg-brume px-3 py-2">
                 <dt className="text-sm text-ardoise">{k}</dt>
                 <dd className="font-display text-xl font-bold">{v}</dd>
               </div>
             ))}
           </dl>
-          {data.model?.from_optymo && <p className="text-sm text-ardoise">Bus à l'arrêt : l'estimation suit l'horaire d'Optymo.</p>}
-          <a className={`${secondary} w-full`} href={href("carte", "arret", data.stop.code, bus.pupitre)}>Tous les bus à cet arrêt</a>
+          {next.model?.from_optymo && <p className="text-sm text-ardoise">Bus à l'arrêt : l'estimation suit l'horaire d'Optymo.</p>}
+          <a className={`${secondary} w-full`} href={href("carte", "arret", next.stop.code, bus.pupitre)}>Tous les bus à cet arrêt</a>
         </>
       )}
-      {line && <LineStops line={line} colors={colors} place={data!.place!} link={(c) => href("carte", "arret", c, bus.pupitre)} />}
+      {line && isUrban(line) && <LineStops line={line} colors={colors} bus={bus.pupitre} place={data!.place!} link={(c) => href("carte", "arret", c, bus.pupitre)} />}
       <p className="text-sm text-ardoise">Véhicule {bus.pupitre}, {bus.estimated ? "position estimée depuis le relevé GPS" : "position"} de {time(bus.horodate)}.</p>
     </div>
   );

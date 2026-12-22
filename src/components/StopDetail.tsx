@@ -1,5 +1,7 @@
+import { hasPassed } from "../../shared/busTrack.ts";
 import { type Arrival, type Arrivals, minutesTo } from "../lib/arrivals.ts";
 import { type Line, type Next, nextUrl, time, useNow, usePoll } from "../lib/api.ts";
+import { useShownAlong } from "./BusMarker.tsx";
 import { StopLine } from "./LineStops.tsx";
 import { href } from "../lib/route.ts";
 import { type Colors, LineBadge, Updated } from "./ui.tsx";
@@ -92,7 +94,16 @@ export default function StopDetail({ code, arrivals, lines, colors, bus, onMap =
   code: string; arrivals: Arrivals; lines: Line[]; colors: Colors; bus?: string; onMap?: boolean;
 }) {
   const now = useNow();
-  const { rows, loading, optymoDown, oursDown, at, fetchedAt } = arrivals;
+  const shownAlong = useShownAlong();
+  const { loading, optymoDown, oursDown, at, fetchedAt } = arrivals;
+  // Un bus qui a passé l'arrêt sur la carte quitte la liste sans attendre le relevé GPS suivant. Pas dans `useArrivals` : la
+  // carte ne dessinerait plus ce bus, sa place serait perdue et il reviendrait dans la liste.
+  const rows = arrivals.rows.filter(({ ours }) => {
+    if (!ours || ours.after) return true;
+    const along = shownAlong(ours.pupitre, ours.shape_id);
+    const line = lines.find((l) => l.shape_id === ours.shape_id);
+    return along === undefined || !line || !hasPassed(line.stops, code, along);
+  });
   const next = usePoll<Next>(bus ? nextUrl(bus) : null, 15_000);
   const searching = loading && rows.length === 0;
   return (
