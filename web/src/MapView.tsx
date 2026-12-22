@@ -2,9 +2,10 @@ import L from "leaflet";
 import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { CircleMarker, MapContainer, Marker, Pane, TileLayer, Tooltip, useMap, useMapEvents, ZoomControl } from "react-leaflet";
 import { type Arrivals, minutesTo, useArrivals } from "./arrivals.ts";
-import { type BikeStation, type Bus, type Line, norm, type Stop, time, useNow, usePoll } from "./api.ts";
+import { type BikeStation, type Bus, type Line, type Next, nextUrl, norm, type Stop, time, useNow, usePoll } from "./api.ts";
 import { useFavorites } from "./favorites.ts";
 import LineLayer from "./LineLayer.tsx";
+import LineStops, { isUrban } from "./LineStops.tsx";
 import { bikeIcon, busIcon, joinedBikeIcon, stopsByStation, tooClose } from "./mapIcons.ts";
 import { go, href } from "./route.ts";
 import StationDetail from "./StationDetail.tsx";
@@ -47,14 +48,9 @@ function Camera({ target, points, onZoom }: { target: string; points: [number, n
   return null;
 }
 
-type Next = { stop: null } | {
-  stop: { code: string; nom: string };
-  model: { eta_at: string; from_optymo: boolean } | null;
-  optymo: { eta_at: string } | null; // annonce de ce bus (alignée côté serveur), absente si Optymo ne le liste pas
-};
-
-function BusDetail({ bus }: { bus: Bus }) {
-  const { data, error } = usePoll<Next>(`/api/bus/${encodeURIComponent(bus.pupitre)}/next`, 15_000);
+function BusDetail({ bus, lines, colors }: { bus: Bus; lines: Line[]; colors: Colors }) {
+  const { data, error } = usePoll<Next>(nextUrl(bus.pupitre), 15_000);
+  const line = lines.find((l) => l.shape_id === data?.place?.shape_id && isUrban(l));
   const now = useNow();
   const when = (e: { eta_at: string } | null) => {
     if (!e) return "Inconnu";
@@ -84,6 +80,7 @@ function BusDetail({ bus }: { bus: Bus }) {
           <a className={`${secondary} w-full`} href={href("carte", "arret", data.stop.code, bus.pupitre)}>Tous les bus à cet arrêt</a>
         </>
       )}
+      {line && <LineStops line={line} colors={colors} pos={data!.place!.pos} link={(c) => href("carte", "arret", c, bus.pupitre)} />}
       <p className="text-sm text-ardoise">Véhicule {bus.pupitre}, position de {time(bus.horodate)}.</p>
     </div>
   );
@@ -184,7 +181,7 @@ export default function MapView({ lines, colors, parts }: { lines: Line[]; color
   const toggle = (k: Layer) => setLayers((l) => (saved.layers = { ...l, [k]: !l[k] }));
 
   // Lignes urbaines : tracés "UN…" chez Optymo. Le reste est suburbain ("SN…", ou la 84, sans tracé).
-  const urban = new Set(lines.filter((l) => l.shape_id.startsWith("UN")).map((l) => l.ligne));
+  const urban = new Set(lines.filter(isUrban).map((l) => l.ligne));
   const stop = stops?.find((s) => s.code === stopCode);
   const station = kind === "velo" ? bikes?.find((s) => s.code === id) : undefined;
   const busId = kind === "bus" ? id : followed;
@@ -272,7 +269,7 @@ export default function MapView({ lines, colors, parts }: { lines: Line[]; color
               name={`Station vélo ${stationOfStop.nom}`}
               info={stationOfStop.available === null ? undefined : `${stationOfStop.available} vélo${stationOfStop.available > 1 ? "s" : ""}`} />
           )}
-          <StopDetail code={stop.code} arrivals={arrivals} colors={colors} bus={followed} onMap />
+          <StopDetail code={stop.code} arrivals={arrivals} lines={lines} colors={colors} bus={followed} onMap />
         </Panel>
       )}
       {station && (
@@ -287,7 +284,7 @@ export default function MapView({ lines, colors, parts }: { lines: Line[]; color
         </Panel>
       )}
       {kind === "bus" && bus && (
-        <Panel key={bus.pupitre} title={bus.course} badge={<LineBadge ligne={bus.ligne} colors={colors} />}><BusDetail bus={bus} /></Panel>
+        <Panel key={bus.pupitre} title={bus.course} badge={<LineBadge ligne={bus.ligne} colors={colors} />}><BusDetail bus={bus} lines={lines} colors={colors} /></Panel>
       )}
       {((kind === "bus" && buses && !bus) || (stopCode && stops && !stop) || (kind === "velo" && bikes && !station)) && (
         <Panel title={kind === "bus" ? "Bus introuvable" : "Lieu introuvable"}>

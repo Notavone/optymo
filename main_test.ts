@@ -19,6 +19,7 @@ import {
   positionTime,
   prunePassages,
   type Shape,
+  stopPosition,
   waitingAt,
 } from "./collector.ts";
 import { horodateToIso, parseBikeStation, parsePassages } from "./optymo.ts";
@@ -713,4 +714,18 @@ Deno.test("withOptymo : un bus à l'arrêt retardé par son annonce au prochain 
     own: null,
     delay: m(4),
   });
+});
+
+Deno.test("stopPosition : sur un arrêt, entre deux, et hors des extrémités", () => {
+  const shape: Shape = {
+    shape_id: "T",
+    ligne: "1",
+    path: [],
+    ends: ["", ""],
+    stops: [100, 500, 900].map((along) => ({ code: String(along), along })),
+  };
+  assertEquals(
+    [0, 90, 300, 480, 525, 600, 2000].map((a) => stopPosition(shape, a)),
+    [0, 0, 0.5, 1, 1, 1.5, 2],
+  );
 });

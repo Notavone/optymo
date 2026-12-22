@@ -22,6 +22,7 @@ import type { Coords, OptymoItrObj, Passage } from "./types.ts";
 const STOP_ON_SHAPE_M = 40; // un arrêt appartient au tracé s'il est à moins de 40 m
 const BUS_ON_SHAPE_M = 50;
 const AT_START_M = 100; // un bus attend son départ jusqu'à 100 m après le premier arrêt
+const AT_STOP_M = 30; // précision du GPS d'un bus à l'arrêt
 const MAX_GAP_MS = 3 * 60_000; // au-delà, on n'interpole pas (PC éteint, trou de données)
 const STOPS_ROUND_MS = 2 * 60_000;
 const POSITIONS_MS = 30_000;
@@ -116,6 +117,17 @@ export function alongAfter(shape: Shape, p: Coords, after = 0) {
   );
   const next = at.find((x) => x.along >= after - BUS_ON_SHAPE_M) ?? at[0];
   return next ? next.along : null;
+}
+
+/**
+ * Place d'un bus parmi les arrêts de son tracé, pour l'affichage : `i` s'il est à moins de 30 m de l'arrêt i, `i - 0.5`
+ * entre les arrêts i-1 et i. Avant le premier ou après le dernier : à cet arrêt.
+ */
+export function stopPosition({ stops }: Shape, along: number) {
+  const near = stops.findIndex((s) => Math.abs(s.along - along) <= AT_STOP_M);
+  if (near >= 0) return near;
+  const next = stops.findIndex((s) => s.along > along);
+  return next < 0 ? stops.length - 1 : Math.max(0, next - 0.5);
 }
 
 /** Tracé au départ duquel un bus attend : il mène à sa destination et commence là où est le bus. */

@@ -13,6 +13,7 @@ export const textLink = "font-semibold text-azur-700 underline decoration-azur-2
 const PATHS = {
   carte: "M9 4 3 6.5v13L9 17l6 3 6-2.5v-13L15 7 9 4Zm0 0v13m6-10v13",
   arrets: "M6 3h12v9H6zM12 12v9M9 21h6M9 7.5h6",
+  bus: "M5 17V6a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v11H5Zm0-6h14M8 17v2.5M16 17v2.5M8.5 14h.01M15.5 14h.01",
   velos: "M6 18.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Zm12 0a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7ZM6 15l4-7h5l3 7M9 5h2.5L15 15h-3L9.5 9",
   donnees: "M4 20h16M7 20v-7m5 7V5m5 15v-10",
   search: "M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14Zm5-2 4.5 4.5",

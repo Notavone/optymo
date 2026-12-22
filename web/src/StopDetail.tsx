@@ -1,5 +1,6 @@
 import { type Arrival, type Arrivals, minutesTo } from "./arrivals.ts";
-import { time, useNow } from "./api.ts";
+import { type Line, type Next, nextUrl, time, useNow, usePoll } from "./api.ts";
+import { StopLine } from "./LineStops.tsx";
 import { href } from "./route.ts";
 import { type Colors, LineBadge } from "./ui.tsx";
 
@@ -86,14 +87,18 @@ function Row({ r, now, colors, code, followed }: { r: Arrival; now: number; colo
 }
 
 /** Prochains passages à un arrêt : la frise puis la liste. Partagé par la carte et la page Arrêts. */
-export default function StopDetail({ code, arrivals, colors, bus, onMap = false }: {
-  code: string; arrivals: Arrivals; colors: Colors; bus?: string; onMap?: boolean;
+export default function StopDetail({ code, arrivals, lines, colors, bus, onMap = false }: {
+  code: string; arrivals: Arrivals; lines: Line[]; colors: Colors; bus?: string; onMap?: boolean;
 }) {
   const now = useNow();
   const { rows, loading, optymoDown, oursDown, fetchedAt } = arrivals;
-  if (loading && rows.length === 0) return <p className="py-6 text-ardoise" role="status">Recherche des prochains bus…</p>;
+  const next = usePoll<Next>(bus ? nextUrl(bus) : null, 15_000);
+  const searching = loading && rows.length === 0;
   return (
     <div className="space-y-4">
+      <StopLine code={code} lines={lines} colors={colors} onMap={onMap} bus={bus} place={next.data?.place ?? null}
+        coming={rows.find((r) => r.ours)?.ours?.shape_id} ready={!loading && (!bus || next.data !== null || next.error !== null)} />
+      {searching && <p className="py-6 text-ardoise" role="status">Recherche des prochains bus…</p>}
       {(optymoDown || oursDown) && (
         <p className="rounded-md bg-or/20 px-3 py-2 text-sm" role="alert">
           {optymoDown && oursDown
@@ -103,7 +108,7 @@ export default function StopDetail({ code, arrivals, colors, bus, onMap = false 
             : "Notre estimation est indisponible : seules les annonces d'Optymo sont affichées."}
         </p>
       )}
-      {rows.length === 0 && !(optymoDown && oursDown) && <p className="py-4 text-ardoise">Aucun bus annoncé à cet arrêt pour le moment.</p>}
+      {rows.length === 0 && !searching && !(optymoDown && oursDown) && <p className="py-4 text-ardoise">Aucun bus annoncé à cet arrêt pour le moment.</p>}
       {rows.length > 0 && (
         <>
           {/* Sur la carte d'un téléphone, la place va à la liste : les bus se voient déjà derrière. */}

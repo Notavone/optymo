@@ -20,6 +20,7 @@ import {
   movingOn,
   type Shape,
   startCollector,
+  stopPosition,
   waitingAt,
 } from "./collector.ts";
 import { openDb } from "./db.ts";
@@ -451,12 +452,24 @@ app.get("/api/bikes/:code/forecast", (req, res) => {
 });
 
 app.get("/api/lines", (_, res) => {
+  const shapes = shapesById();
+  const names = new Map(
+    (db.prepare("SELECT code, nom FROM stops").all() as {
+      code: string;
+      nom: string;
+    }[]).map((s) => [s.code, s.nom]),
+  );
   res.json(
     currentLines(db, Date.now()).map((l) => ({
       shape_id: l.shape_id,
       ligne: l.ligne,
       color: l.color,
       path: JSON.parse(l.display_path ?? l.path),
+      // Dans l'ordre de passage.
+      stops: (shapes.get(l.shape_id)?.stops ?? []).map(({ code }) => ({
+        code,
+        nom: names.get(code) ?? code,
+      })),
     })),
   );
 });
@@ -626,13 +639,17 @@ function estimate(me: Seen, all: Seen[], target: number) {
   };
 }
 
-// Prochain arrêt d'un bus : notre prévision et l'annonce Optymo de ce bus (`estimate`), s'il en a une.
+// Prochain arrêt d'un bus : notre prévision et l'annonce Optymo de ce bus (`estimate`), s'il en a une. `place` : son tracé
+// et sa position parmi les arrêts (`stopPosition`), null si on ne sait pas le situer.
 app.get("/api/bus/:pupitre/next", (req, res) => {
   const all = seenBuses();
   const me = all.find((x) => x.b.pupitre === req.params.pupitre);
   const target = me ? me.shape.stops.findIndex((s) => s.along >= me.along) : -1;
+  const place = me && me.shape.stops.length
+    ? { shape_id: me.shape.shape_id, pos: stopPosition(me.shape, me.along) }
+    : null;
   if (!me || target < 0) {
-    res.json({ stop: null });
+    res.json({ place, stop: null });
     return;
   }
   const code = me.shape.stops[target].code;
@@ -641,6 +658,7 @@ app.get("/api/bus/:pupitre/next", (req, res) => {
   ) as { code: string; nom: string } | undefined;
   const e = estimate(me, all, target);
   res.json({
+    place,
     stop: stop ?? { code, nom: code },
     model: e
       ? { eta_at: new Date(e.eta).toISOString(), from_optymo: e.from_optymo }
@@ -669,6 +687,7 @@ app.get("/api/stops/:code/predictions", (req, res) => {
       pupitre: b.pupitre,
       ligne: b.ligne,
       course: b.course,
+      shape_id: me.shape.shape_id,
       eta_at: new Date(eta).toISOString(),
       minutes: Math.round((eta - now) / 60_000),
       learned: Math.round(r.learned * 100) / 100,

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 
 export type LatLng = { lat: number | string; lng: number | string };
-export type Line = { shape_id: string; ligne: string; color: string; path: LatLng[] };
+export type Line = { shape_id: string; ligne: string; color: string; path: LatLng[]; stops: { code: string; nom: string }[] };
 export type Stop = { code: string; nom: string; lat: number; lng: number };
 export type Bus = {
   pupitre: string; ligne: string; course: string; horodate: string;
@@ -20,7 +20,15 @@ export type BikeDefect = {
   id: number; label: string; created_at: string; present: number; fixed: number; last_vote_at: string; isFixed: boolean;
 };
 export type Passage = { rank: number; ligne: string; destination: string; raw: string; eta_at: string | null };
-export type Prediction = { pupitre: string; ligne: string; course: string; eta_at: string; minutes: number; learned: number; from_optymo: boolean };
+export type Prediction = { pupitre: string; ligne: string; course: string; shape_id: string; eta_at: string; minutes: number; learned: number; from_optymo: boolean };
+/** Place d'un bus sur un tracé : `pos` = rang d'un arrêt, ou rang - 0,5 s'il roule vers cet arrêt. */
+export type Place = { shape_id: string; pos: number };
+export type Next = { place: Place | null } & ({ stop: null } | {
+  stop: { code: string; nom: string };
+  model: { eta_at: string; from_optymo: boolean } | null;
+  optymo: { eta_at: string } | null; // annonce de ce bus (alignée côté serveur), absente si Optymo ne le liste pas
+});
+export const nextUrl = (pupitre: string) => `/api/bus/${encodeURIComponent(pupitre)}/next`;
 export type Summary = { n: number; median: number; p90: number; bias: number; within2: number; early: number } | null;
 export type BacktestRow = { key: string; model: Summary; ml: Summary; baseline: Summary };
 export type Backtest = {
