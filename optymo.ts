@@ -7,7 +7,8 @@ const TZ = "Europe/Paris";
 export const iso = (i: Temporal.Instant) => new Date(i.epochMilliseconds).toISOString();
 
 async function getOk(url: string) {
-  const res = await fetch(url);
+  // Une connexion muette arrêterait pour de bon la boucle de collecte qui l'attend.
+  const res = await fetch(url, { signal: AbortSignal.timeout(20_000) });
   if (!res.ok) throw new Error(`${res.status} ${url}`);
   return res;
 }

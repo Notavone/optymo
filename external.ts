@@ -1,4 +1,4 @@
-import type { Shape } from "./collector.ts";
+import type { FeedReads, Shape } from "./collector.ts";
 import type { Db } from "./db.ts";
 import { projectOnPath } from "./geoUtils.ts";
 import { activeServices, type Timetable } from "./timetable.ts";
@@ -32,7 +32,7 @@ export const emptyExternal = (): External => ({
 });
 
 async function getJson(url: string) {
-  const res = await fetch(url);
+  const res = await fetch(url, { signal: AbortSignal.timeout(20_000) });
   if (!res.ok) throw new Error(`${res.status} ${url}`);
   return res.json();
 }
@@ -164,7 +164,9 @@ export function recordDisruption(
 }
 
 export async function refreshTrafficInfos(db: Db) {
-  const res = await fetch("https://www.optymo.fr/infos_trafic/feed");
+  const res = await fetch("https://www.optymo.fr/infos_trafic/feed", {
+    signal: AbortSignal.timeout(20_000),
+  });
   if (!res.ok) throw new Error(`${res.status} infos trafic`);
   for (const it of parseTrafficFeed(await res.text())) {
     recordDisruption(db, "optymo", it.ref, { kind: "info", ...it }, Date.now());
@@ -177,12 +179,14 @@ export async function refreshTrafficInfos(db: Db) {
  * - arrêt sauté : sur 90 min, au moins 3 bus passés aux arrêts qui l'encadrent sans passer par lui, et aucun par lui
  *   (arrêt déplacé, rue fermée) ;
  * - ligne sans bus : au moins 2 courses théoriques en cours (GTFS) et aucun bus de la ligne vu depuis 20 min (grève,
- *   interruption), pour une ligne vue dans la semaine.
+ *   interruption), pour une ligne vue dans la semaine, et seulement si son flux a été lu pendant ces 20 min
+ *   (`feedReads`) : sinon, c'est notre collecte ou le site d'Optymo qui était en panne.
  */
 export function detectDisruptions(
   db: Db,
   shapesByLine: Map<string, Shape[]>,
   timetable: Timetable | null,
+  feedReads: Record<"urb" | "sub", FeedReads>,
   now: number,
 ) {
   const iso = (ms: number) => new Date(now - ms).toISOString();
@@ -196,7 +200,7 @@ export function detectDisruptions(
   }[] = [];
 
   const pos = db.prepare(
-    "SELECT pupitre, ligne, course, lat, lng FROM positions WHERE horodate > ? ORDER BY pupitre, horodate DESC",
+    "SELECT pupitre, ligne, course, lat, lng FROM positions INDEXED BY positions_fetched WHERE fetched_at > ? ORDER BY pupitre, horodate DESC",
   )
     .all(iso(10 * 60_000)) as {
       pupitre: string;
@@ -271,11 +275,11 @@ export function detectDisruptions(
 
   if (timetable) {
     const seen = new Set(
-      (db.prepare("SELECT DISTINCT ligne FROM positions WHERE horodate > ?")
+      (db.prepare("SELECT DISTINCT ligne FROM positions WHERE fetched_at > ?")
         .all(iso(20 * 60_000)) as { ligne: string }[]).map((r) => r.ligne),
     );
     const week = new Set(
-      (db.prepare("SELECT DISTINCT ligne FROM positions WHERE horodate > ?")
+      (db.prepare("SELECT DISTINCT ligne FROM positions WHERE fetched_at > ?")
         .all(iso(7 * 86_400_000)) as { ligne: string }[]).map((r) => r.ligne),
     );
     const z = Temporal.Instant.fromEpochMilliseconds(now).toZonedDateTimeISO(
@@ -285,6 +289,11 @@ export function detectDisruptions(
     const sec = (now - z.startOfDay().epochMilliseconds) / 1000;
     for (const [ligne, list] of shapesByLine) {
       if (seen.has(ligne) || !week.has(ligne)) continue;
+      const read =
+        feedReads[list[0]?.shape_id.startsWith("SN") ? "sub" : "urb"];
+      if (read.since > now - 20 * 60_000 || read.last < now - 3 * 60_000) {
+        continue;
+      }
       const running = list.flatMap((s) =>
         timetable.trips.get(s.shape_id) ?? []
       ).filter((t) => {

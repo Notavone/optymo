@@ -59,15 +59,22 @@ const PARIS = new Intl.DateTimeFormat("fr-FR", {
   month: "2-digit",
   day: "2-digit",
 });
+const parisHours = new Map<number, { day: string; hour: number }>(); // heure epoch -> jour et heure pleine à Paris (cache)
 /** "2026-12-21" et heure décimale à Paris. */
 export function parisTime(t: number) {
-  const p = Object.fromEntries(
-    PARIS.formatToParts(t).map((x) => [x.type, x.value]),
-  );
-  return {
-    day: `${p.year}-${p.month}-${p.day}`,
-    hour: Number(p.hour) + Number(p.minute) / 60,
-  };
+  const h = Math.floor(t / 3600_000);
+  let c = parisHours.get(h);
+  if (!c) {
+    const p = Object.fromEntries(
+      PARIS.formatToParts(h * 3600_000).map((x) => [x.type, x.value]),
+    );
+    parisHours.set(
+      h,
+      c = { day: `${p.year}-${p.month}-${p.day}`, hour: Number(p.hour) },
+    );
+  }
+  // Le décalage de Paris est d'un nombre entier d'heures : les minutes sont celles d'UTC.
+  return { day: c.day, hour: c.hour + (Math.floor(t / 60_000) - h * 60) / 60 };
 }
 
 /** Segment parcouru : fin, clé, ligne, bus et log-ratio réel / modèle. */

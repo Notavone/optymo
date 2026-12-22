@@ -310,7 +310,7 @@ function BusComparison({ days, stats }: { days: number; stats: Stats | null }) {
   if (!bt) {
     return (
       <p className={`${card} text-ardoise`} role="status">
-        Calcul de la comparaison, quelques secondes… S'il ne se passe rien, il n'y a pas encore assez de passages sur cette période.
+        Calcul de la comparaison, une à deux minutes… S'il ne se passe rien, il n'y a pas encore assez de passages sur cette période.
       </p>
     );
   }

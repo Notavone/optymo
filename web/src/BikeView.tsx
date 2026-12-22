@@ -29,7 +29,8 @@ function Stations({ code }: { code: string | null }) {
   const all = stations ?? [];
   const favs = favorites.flatMap((c) => all.find((s) => s.code === c) ?? []);
   const matches = all.filter((s) => norm(s.nom).includes(norm(q.trim())));
-  const bikes = all.reduce((n, s) => n + (s.available ?? 0), 0);
+  const read = all.filter((s) => s.available !== null);
+  const bikes = read.reduce((n, s) => n + s.available!, 0);
   const empty = all.filter((s) => s.available === 0).map((s) => s.nom);
 
   const rows = (list: BikeStation[]) => (
@@ -68,9 +69,9 @@ function Stations({ code }: { code: string | null }) {
     ? <p className={card}>Cette station n'existe pas ou plus. <a className="font-semibold text-azur-700 underline" href={href("velos")}>Voir toutes les stations</a></p>
     : stations && (
       <div className={`${card} grid min-h-80 place-content-center justify-items-center gap-3 text-center lg:sticky lg:top-6`}>
-        <h2 className="text-3xl">{bikes} vélos disponibles</h2>
+        <h2 className="text-3xl">{read.length ? `${bikes} vélos disponibles` : "Pas de relevé récent"}</h2>
         <p className="max-w-sm text-ardoise">
-          dans {all.length} stations. {empty.length > 0 && `En ce moment, plus aucun vélo à : ${empty.join(", ")}.`}
+          {read.length > 0 && `dans ${read.length} stations. `}{empty.length > 0 && `En ce moment, plus aucun vélo à : ${empty.join(", ")}.`}
         </p>
         <p className="max-w-sm text-ardoise">Choisissez une station pour voir ses prévisions et ses habitudes.</p>
       </div>

@@ -1,4 +1,4 @@
-import type { Arret, Coords } from "./types.ts";
+import type { Coords } from "./types.ts";
 
 export type PossibleCoord = number | string;
 
@@ -9,8 +9,6 @@ function haversineDistance(
   lat2: PossibleCoord,
   lng2: PossibleCoord,
 ) {
-  // console.log(lat1, Number(lat1), lat2, Number(lat2), lng1, Number(lng1), lng2, Number(lng2));
-
   const toRad = (deg: number) => deg * Math.PI / 180;
 
   const R = 6371e3; // Rayon de la Terre en mètres
@@ -22,87 +20,6 @@ function haversineDistance(
   const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 
   return R * c; // Distance en mètres
-}
-
-// Fonction pour trouver le point le plus proche
-function closestPoint(
-  lat: PossibleCoord,
-  lng: PossibleCoord,
-  listePoints: Arret[],
-  blackList: string[],
-) {
-  const rMax = 50;
-  let pointLePlusProche = null;
-  let distanceMin = Infinity;
-
-  listePoints = [...listePoints].sort((a, b) => {
-    const l1 = (a.lat.toString() + a.lng.toString()).length;
-    const l2 = (b.lat.toString() + b.lng.toString()).length;
-    return l1 - l2;
-  });
-
-  for (const point of listePoints) {
-    const distance = haversineDistance(lat, lng, point.lat, point.lng);
-    if (
-      distance <= rMax && distance < distanceMin &&
-      !blackList.includes(point.nom ?? "")
-    ) {
-      distanceMin = distance;
-      pointLePlusProche = point;
-    }
-  }
-
-  return pointLePlusProche;
-}
-
-function analyzeTrajectory(
-  vehiclePath: Coords[],
-  waypoints: Coords[],
-  threshold = 30,
-) {
-  // Seuil en mètres pour considérer un point comme atteint
-  const lastPosition = vehiclePath[vehiclePath.length - 1];
-
-  // Identifier les points atteints
-  const passed = [];
-  const remaining = [];
-
-  for (const point of waypoints) {
-    // Est-ce qu'on est passé à proximité de ce point à un moment ?
-    const wasPassed = vehiclePath.some((pos: Coords) =>
-      haversineDistance(pos.lat, pos.lng, point.lat, point.lng) < threshold
-    );
-
-    if (wasPassed) {
-      passed.push(point);
-    } else {
-      remaining.push(point);
-    }
-  }
-
-  // Trouver le point le plus proche du véhicule actuellement
-  let minDist = Infinity;
-  let closestPoint = null;
-
-  for (const point of waypoints) {
-    const dist = haversineDistance(
-      lastPosition.lat,
-      lastPosition.lng,
-      point.lat,
-      point.lng,
-    );
-    if (dist < minDist) {
-      minDist = dist;
-      closestPoint = point;
-    }
-  }
-
-  return {
-    passed,
-    currentPosition: lastPosition,
-    closestWaypoint: closestPoint,
-    remaining,
-  };
 }
 
 const NEARBY_M = 50; // le tracé s'éloigne davantage puis revient : un autre passage
@@ -161,8 +78,6 @@ const projectOnPath = (path: Coords[], p: Coords) =>
   passesOnPath(path, p).reduce((a, b) => (b.offset < a.offset ? b : a));
 
 export {
-  analyzeTrajectory,
-  closestPoint,
   haversineDistance,
   passesOnPath,
   projectOnPath,

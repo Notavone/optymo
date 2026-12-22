@@ -52,7 +52,7 @@ function Start-Server([int]$p) {
   $deno = (Get-Command deno -CommandType Application | Select-Object -First 1).Source
   # Win32_Process.Create : le serveur survit à la fin de la commande et de la session.
   $r = Invoke-CimMethod Win32_Process -MethodName Create -Arguments @{
-    CommandLine = "cmd.exe /d /s /c `"set `"OPTYMO_PORT=$p`"&& `"$deno`" task dev > `"$log`" 2>&1`""
+    CommandLine = "cmd.exe /d /s /c `"set `"OPTYMO_PORT=$p`"&& `"$deno`" task start > `"$log`" 2>&1`""
     CurrentDirectory = $root
     ProcessStartupInformation = New-CimInstance -ClassName Win32_ProcessStartup -ClientOnly -Property @{ ShowWindow = [uint16]0 }
   }
@@ -63,7 +63,6 @@ function Start-Server([int]$p) {
     $s = Get-Server | Where-Object Port -eq $p
     if ($s) { return "Allumé : $(Show-Server $s). Journal : $log" }
     if (-not (Get-Process -Id $r.ProcessId -ErrorAction SilentlyContinue)) { break }
-    if (Select-String -LiteralPath $log -Pattern "Process failed" -Quiet) { break } # planté : le mode watch reste en attente
   }
   Get-Content $log -Tail 20 -Encoding UTF8
   throw "Le serveur n'écoute pas sur le port $p. Journal : $log"

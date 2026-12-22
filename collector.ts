@@ -17,7 +17,7 @@ import {
   parseBikeStation,
   parsePassages,
 } from "./optymo.ts";
-import type { Coords, OptymoItrObj } from "./types.ts";
+import type { Coords, OptymoItrObj, Passage } from "./types.ts";
 
 const STOP_ON_SHAPE_M = 40; // un arrêt appartient au tracé s'il est à moins de 40 m
 const BUS_ON_SHAPE_M = 50;
@@ -209,6 +209,16 @@ export const UPSERT_LINE = `
 
 const stopCode = (src: string) => new URL(src).searchParams.get("ar")!;
 
+const PASSAGES_DAYS = 90; // la table prend 0,5 M lignes par jour ; les modèles n'en relisent que 28 jours
+/** Efface les vieilles annonces d'un arrêt. Arrêt par arrêt pour suivre l'index : un balayage de la table bloquerait l'API. */
+export function prunePassages(db: Db, code: string, now: number) {
+  db.prepare("DELETE FROM passages WHERE stop_code = ? AND fetched_at < ?")
+    .run(code, new Date(now - PASSAGES_DAYS * 86_400_000).toISOString());
+}
+
+/** Lectures d'un flux de bus sans trou de plus de 3 min : depuis quand, et la dernière (ms). */
+export type FeedReads = { since: number; last: number };
+
 /** `onLines` : appelé quand des tracés ont été relus chez Optymo. */
 export function startCollector(db: Db, onLines: () => void = () => {}) {
   const shapesByLine = new Map<string, Shape[]>();
@@ -294,6 +304,11 @@ export function startCollector(db: Db, onLines: () => void = () => {}) {
     onLines();
   }
 
+  const feedReads: Record<"urb" | "sub", FeedReads> = {
+    urb: { since: 0, last: 0 },
+    sub: { since: 0, last: 0 },
+  };
+
   async function pollPositions() {
     try {
       const fetched = Date.now(), fetchedAt = new Date(fetched).toISOString();
@@ -302,73 +317,80 @@ export function startCollector(db: Db, onLines: () => void = () => {}) {
       for (const reseau of ["urb", "sub"] as const) {
         try {
           buses.push(...Object.values(await fetchBuses(reseau)));
+          const r = feedReads[reseau];
+          if (fetched - r.last > MAX_GAP_MS) r.since = fetched;
+          r.last = fetched;
         } catch (e) {
           console.error(`positions ${reseau}:`, (e as Error).message);
         }
       }
       let added = 0, arrived = 0;
       for (const b of buses) {
-        const cur = {
-          lat: Number(b.lat),
-          lng: Number(b.lng),
-          t: positionTime(Date.parse(horodateToIso(b.horodate)), fetched),
-          fetched,
-        };
-        const horodate = new Date(cur.t).toISOString();
-        // Suburbain : `course` est un numéro, la destination lisible est dans `trajet`.
-        const course = b.trajet ?? b.course;
-        const row = prevPos.get(b.pupitre, horodate) as
-          | {
-            ligne: string;
-            course: string;
-            horodate: string;
-            fetched_at: string;
-            lat: number;
-            lng: number;
-          }
-          | undefined;
-        const prev = row?.ligne === b.ligne && row.course === course
-          ? {
-            lat: row.lat,
-            lng: row.lng,
-            t: Date.parse(row.horodate),
-            fetched: Date.parse(row.fetched_at),
-          }
-          : null;
-        if (prev && isRepeat(prev, cur)) continue;
-        const res = insertPos.run(
-          b.pupitre,
-          b.ligne,
-          course,
-          horodate,
-          cur.lat,
-          cur.lng,
-          b.icone ?? null,
-          fetchedAt,
-        );
-        if (res.changes === 0) continue;
-        added++;
-        if (!shapesByLine.has(b.ligne)) {
-          refreshLine(b.ligne).then((ok) => ok && onLines()); // nouvelle ligne : prise en compte au prochain tour
-        }
-        if (!prev) continue;
-        const found = detectArrivals(
-          shapesByLine.get(b.ligne) ?? [],
-          prev,
-          cur,
-          course ?? "",
-        );
-        for (const a of found) {
-          arrived += Number(
-            insertArrival.run(
-              b.pupitre,
-              b.ligne,
-              course,
-              a.shape_id,
-              a.stop_code,
-              a.arrived_at,
-            ).changes,
+        try {
+          const cur = {
+            lat: Number(b.lat),
+            lng: Number(b.lng),
+            t: positionTime(Date.parse(horodateToIso(b.horodate)), fetched),
+            fetched,
+          };
+          const horodate = new Date(cur.t).toISOString();
+          // Suburbain : `course` est un numéro, la destination lisible est dans `trajet`.
+          const course = b.trajet ?? b.course;
+          const row = prevPos.get(b.pupitre, horodate) as
+            | {
+              ligne: string;
+              course: string;
+              horodate: string;
+              fetched_at: string;
+              lat: number;
+              lng: number;
+            }
+            | undefined;
+          const prev = row?.ligne === b.ligne && row.course === course
+            ? {
+              lat: row.lat,
+              lng: row.lng,
+              t: Date.parse(row.horodate),
+              fetched: Date.parse(row.fetched_at),
+            }
+            : null;
+          if (prev && isRepeat(prev, cur)) continue;
+          const res = insertPos.run(
+            b.pupitre,
+            b.ligne,
+            course,
+            horodate,
+            cur.lat,
+            cur.lng,
+            b.icone ?? null,
+            fetchedAt,
           );
+          if (res.changes === 0) continue;
+          added++;
+          if (!shapesByLine.has(b.ligne)) {
+            refreshLine(b.ligne).then((ok) => ok && onLines()); // nouvelle ligne : prise en compte au prochain tour
+          }
+          if (!prev) continue;
+          const found = detectArrivals(
+            shapesByLine.get(b.ligne) ?? [],
+            prev,
+            cur,
+            course ?? "",
+          );
+          for (const a of found) {
+            arrived += Number(
+              insertArrival.run(
+                b.pupitre,
+                b.ligne,
+                course,
+                a.shape_id,
+                a.stop_code,
+                a.arrived_at,
+              ).changes,
+            );
+          }
+        } catch (e) {
+          console.error(`bus ${b.pupitre}:`, (e as Error).message);
         }
       }
       console.log(
@@ -378,6 +400,12 @@ export function startCollector(db: Db, onLines: () => void = () => {}) {
       console.error("positions:", (e as Error).message);
     }
   }
+
+  // Dernière page lue par arrêt, même vide : une page vide ne laisse aucune ligne en base.
+  const lastPages = new Map<
+    string,
+    { fetched_at: string; passages: Passage[] }
+  >();
 
   async function recordStop(code: string) {
     const now = Temporal.Instant.fromEpochMilliseconds(Date.now());
@@ -394,7 +422,10 @@ export function startCollector(db: Db, onLines: () => void = () => {}) {
         p.eta_at,
       );
     }
-    return passages;
+    prunePassages(db, code, now.epochMilliseconds);
+    const page = { fetched_at: at, passages };
+    lastPages.set(code, page);
+    return page;
   }
 
   // Un arrêt toutes les 2 min / N, en boucle ; on ralentit après une erreur (429, réseau…).
@@ -432,7 +463,13 @@ export function startCollector(db: Db, onLines: () => void = () => {}) {
       for (const s of stations) {
         upsertBikeStation.run(s.code, s.nom, s.lat, s.lng);
       }
-      if (stations.length) bikeCodes = stations.map((s) => s.code);
+      if (stations.length) {
+        bikeCodes = stations.map((s) => s.code);
+        // Stations disparues de la liste ; leurs relevés (bike_status) restent.
+        db.prepare(
+          "DELETE FROM bike_stations WHERE code NOT IN (SELECT value FROM json_each(?))",
+        ).run(JSON.stringify(bikeCodes));
+      }
     } catch (e) {
       console.error("stations vélos:", (e as Error).message);
     }
@@ -485,5 +522,5 @@ export function startCollector(db: Db, onLines: () => void = () => {}) {
     stopsTick();
   })();
 
-  return { recordStop, shapesByLine };
+  return { recordStop, lastPages, feedReads, shapesByLine };
 }

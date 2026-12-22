@@ -69,7 +69,7 @@ export function slotOf(t: number) {
   return slot;
 }
 
-const median = (xs: number[]) => {
+export const median = (xs: number[]) => {
   const s = [...xs].sort((a, b) => a - b);
   return s.length % 2
     ? s[s.length >> 1]
@@ -180,7 +180,7 @@ export function segmentTime(
   const prior = (stops[i + 1].along - stops[i].along) /
     (model.speed.get(shape.shape_id) ?? DEFAULT_SPEED) * 1000;
   const all = model.seg.get(key);
-  const f = model.slotFactor?.get(slot) ?? 1; // `?.` : modèle cloné avant l'ajout du champ
+  const f = model.slotFactor.get(slot) ?? 1;
   return {
     ms: shrink(model.segSlot.get(`${key}|${slot}`), shrink(all, prior) * f),
     learned: !!all,
@@ -204,6 +204,16 @@ export function loadArrivals(db: Db, from: string, to: string): ArrivalRow[] {
 /** Indice du prochain arrêt sur le tracé (-1 si le bus a passé le dernier) : le premier strictement devant lui. */
 export const nextStopIndex = (shape: Shape, along: number) =>
   shape.stops.findIndex((s) => s.along > along);
+
+const AT_STOP_M = 30; // le GPS place souvent quelques mètres avant l'arrêt un bus qui y est
+/**
+ * Arrêt où lire l'annonce d'un bus immobile, -1 si aucun jusqu'à `target`. Celui où il se trouve est sauté : Optymo l'y a
+ * déjà retiré de la liste, et on prenait l'annonce du bus suivant (10 min de trop sur une base de test).
+ */
+export const stillStopIndex = (shape: Shape, along: number, target: number) => {
+  const next = nextStopIndex(shape, along + AT_STOP_M);
+  return next <= target ? next : -1;
+};
 
 /**
  * Heure d'arrivée prévue (ms) à l'arrêt d'indice `target` de `shape`, pour un bus à `along` m le long du tracé à `t`.

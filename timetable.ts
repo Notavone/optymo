@@ -85,9 +85,12 @@ export async function parseGtfs(zip: Uint8Array, shapes: Map<string, Shape>, our
 /** Télécharge le GTFS (gardé dans data/ pour redémarrer sans réseau) et le relie à nos tracés ; null s'il n'y en a aucun. */
 export async function loadTimetable(shapes: Map<string, Shape>, ourStops: { code: string; lat: number; lng: number }[]) {
   try {
-    const res = await fetch(GTFS_URL);
+    const res = await fetch(GTFS_URL, { signal: AbortSignal.timeout(60_000) });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    Deno.writeFileSync(GTFS_FILE, new Uint8Array(await res.arrayBuffer()));
+    const zip = new Uint8Array(await res.arrayBuffer());
+    const timetable = await parseGtfs(zip, shapes, ourStops); // lu avant d'écrire : une page d'erreur n'écrase pas le bon fichier
+    Deno.writeFileSync(GTFS_FILE, zip);
+    return timetable;
   } catch (e) {
     console.error("GTFS :", (e as Error).message);
   }

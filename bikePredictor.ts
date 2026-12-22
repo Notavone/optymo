@@ -1,5 +1,5 @@
 import type { Db } from "./db.ts";
-import { slotOf } from "./predictor.ts";
+import { median, slotOf } from "./predictor.ts";
 
 // Profil de remplissage des stations e-VLS : médiane des vélos disponibles par station et créneau
 // (type de jour + heure de Paris), repli sur la médiane de l'heure tous jours confondus, puis de la station.
@@ -14,11 +14,6 @@ export type BikeModel = {
   hour: Map<string, number>; // "station|07" -> médiane
   all: Map<string, number>; // station -> médiane
   days: Map<string, number>; // clé de `slot` ou `hour` -> jours distincts observés
-};
-
-const median = (xs: number[]) => {
-  const s = [...xs].sort((a, b) => a - b);
-  return s.length % 2 ? s[s.length >> 1] : (s[s.length / 2 - 1] + s[s.length / 2]) / 2;
 };
 
 export function trainBikeModel(obs: BikeObs[]): BikeModel {

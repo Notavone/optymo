@@ -174,7 +174,31 @@ function accuracy(since: string, until: string) {
   };
 }
 
-const jobs: Record<string, (...args: never[]) => unknown> = { train, refreshTimetable, alignLines, runBacktest, accuracy, validateMl, validateBikeMl };
+/** Volumes par jour (UTC), totaux et trous de collecte (> 5 min sans relevé de positions) des `days` derniers jours. */
+export function counts(days: number) {
+  const since = minutesAgo(days * 1440);
+  const perDay = (table: string, col: string) =>
+    db.prepare(`SELECT substr(${col}, 1, 10) AS day, COUNT(*) AS n FROM ${table} WHERE ${col} > ? GROUP BY day`)
+      .all(since) as { day: string; n: number }[];
+  const total = (t: string) => (db.prepare(`SELECT COUNT(*) AS n FROM ${t}`).get() as { n: number }).n;
+  const fetches = db.prepare("SELECT DISTINCT fetched_at AS t FROM positions WHERE fetched_at > ? ORDER BY t").all(since) as { t: string }[];
+  const gaps: { from: string; to: string }[] = [];
+  for (let i = 1; i < fetches.length; i++) {
+    const from = fetches[i - 1].t, to = fetches[i].t;
+    if (Date.parse(to) - Date.parse(from) > 5 * 60_000) gaps.push({ from, to });
+  }
+  return {
+    totals: { positions: total("positions"), passages: total("passages"), arrivals: total("arrivals") },
+    gaps,
+    perDay: {
+      positions: perDay("positions", "fetched_at"),
+      passages: perDay("passages", "fetched_at"),
+      arrivals: perDay("arrivals", "arrived_at"),
+    },
+  };
+}
+
+const jobs: Record<string, (...args: never[]) => unknown> = { counts, train, refreshTimetable, alignLines, runBacktest, accuracy, validateMl, validateBikeMl };
 
 // Une erreur est renvoyée à l'appelant au lieu de tuer le worker.
 self.onmessage = async ({ data: { id, kind, args } }: MessageEvent<{ id: number; kind: string; args: never[] }>) => {

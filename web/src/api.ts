@@ -31,7 +31,7 @@ export type Group = { key: string } & NonNullable<Summary>;
 export type Accuracy = { predictions: number; matched: number; overall: Summary; byBucket: Group[]; byHour: Group[]; byLigne: Group[] };
 export type Stats = {
   totals: { positions: number; passages: number; arrivals: number };
-  first: string | null; last: string | null;
+  last: string | null;
   gaps: { from: string; to: string }[];
   perDay: Record<"positions" | "passages" | "arrivals", { day: string; n: number }[]>;
   ml: {

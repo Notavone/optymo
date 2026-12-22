@@ -100,8 +100,12 @@ function Defects({ bike }: { bike: string }) {
   }, [notice, data]);
 
   const remember = (id: number, present: boolean) => {
-    const next = { ...loadVotes(), [id]: present };
-    localStorage.setItem(VOTES_KEY, JSON.stringify(next));
+    const next = { ...votes, ...loadVotes(), [id]: present };
+    try {
+      localStorage.setItem(VOTES_KEY, JSON.stringify(next));
+    } catch {
+      // Stockage refusé : le vote est déjà enregistré par le serveur, on ne le retient que le temps de la visite.
+    }
     setVotes(next);
   };
   const send = (at: "add" | number, path: string, body: unknown, done: (res: { id?: number }) => void) => {

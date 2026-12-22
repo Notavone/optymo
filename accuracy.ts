@@ -83,6 +83,23 @@ export function blendWithOptymo(own: number | null, ours: number, t: number) {
 }
 
 /**
+ * Heure retenue pour un bus vu à `t`, que notre modèle prévoit à `ours` à l'arrêt visé : départ calé sur son annonce à son
+ * prochain arrêt s'il est à l'arrêt (`still`, sinon null), puis mêlée à son annonce à l'arrêt visé (`page`). Pour chaque
+ * arrêt : `etas` = annonces de la page, `others` = nos estimations des autres bus de la ligne et destination.
+ * Commun au direct et au backtest : la note porte sur la formule servie.
+ */
+export function withOptymo(
+  ours: number,
+  t: number,
+  page: { etas: number[]; others: (number | null)[] },
+  still: { ours: number; etas: number[]; others: (number | null)[] } | null,
+) {
+  const delay = still ? stillDelay(announcementForStill(still.etas, still.others, still.ours, t), still.ours) : 0;
+  const own = announcementsOf(page.etas, [ours, ...page.others], t)[0];
+  return { eta: blendWithOptymo(own, ours + delay, t), own, delay };
+}
+
+/**
  * Associe les annonces d'une page (même arrêt, ligne et destination, triées) aux passages détectés ensuite (triés), par
  * `alignInOrder` : un bus jamais annoncé (ça arrive chez Optymo) est sauté. Temps en ms epoch ; null = pas de passage
  * à moins de 30 min. Tolérance large exprès : la resserrer (3 min + 30 % de l'horizon) écartait 11 % des annonces à

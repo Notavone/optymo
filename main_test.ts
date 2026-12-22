@@ -6,6 +6,7 @@ import {
   blendWithOptymo,
   matchSnapshot,
   stillDelay,
+  withOptymo,
 } from "./accuracy.ts";
 import { summarize } from "./backtest.ts";
 import { listDefects, reportDefect, voteDefect } from "./bikeDefects.ts";
@@ -16,6 +17,7 @@ import {
   isRepeat,
   movingOn,
   positionTime,
+  prunePassages,
   type Shape,
   waitingAt,
 } from "./collector.ts";
@@ -27,8 +29,11 @@ import {
   predict,
   segmentTime,
   slotOf,
+  stillStopIndex,
   trainModel,
 } from "./predictor.ts";
+import { detectDisruptions } from "./external.ts";
+import { findTrip, type Timetable } from "./timetable.ts";
 
 // Extrait réel de siv.optymo.fr/passage.php?ar=degaulle&type=2
 const HTML = `<h1 class='txtCenter'>Arrêt De Gaulle</h1>
@@ -553,6 +558,25 @@ Deno.test("base : une position pas plus récente que la dernière du bus est ign
   assertEquals(add("2", 4), 1);
 });
 
+Deno.test("prunePassages efface les annonces de plus de 90 jours, de cet arrêt seulement", () => {
+  const db = openDb(":memory:");
+  const now = Date.parse(heure(0)), jour = 24 * 60;
+  const q = db.prepare(
+    "INSERT INTO passages VALUES (?, ?, 0, '1', 'A', '7 min', NULL)",
+  );
+  for (
+    const [j, stop] of [[91, "a"], [89, "a"], [0, "a"], [91, "b"]] as const
+  ) {
+    q.run(heure(-j * jour), stop);
+  }
+  prunePassages(db, "a", now);
+  assertEquals(
+    db.prepare("SELECT stop_code, fetched_at FROM passages ORDER BY rowid")
+      .all().map((r) => [r.stop_code, r.fetched_at]),
+    [["a", heure(-89 * jour)], ["a", heure(0)], ["b", heure(-91 * jour)]],
+  );
+});
+
 Deno.test("base : le même passage à moins de 10 min est ignoré", () => {
   const db = openDb(":memory:");
   const q = db.prepare(
@@ -567,4 +591,126 @@ Deno.test("base : le même passage à moins de 10 min est ignoré", () => {
   assertEquals(add(20, "2"), 1);
   assertEquals(add(31), 1);
   assertEquals(add(9), 1);
+});
+
+// Ligne 1 vue il y a 2 jours puis plus rien, alors que 2 courses théoriques sont en cours à 9 h 10 (Paris). Flux des bus lu
+// sans trou depuis `depuis` min, la dernière fois il y a `derniere` min.
+function sansBus(depuis: number, derniere = 0) {
+  const now = Date.parse("2026-12-21T09:10:00+01:00");
+  const iso = (ms: number) => new Date(ms).toISOString();
+  const db = openDb(":memory:");
+  db.prepare(
+    "INSERT INTO positions VALUES ('1', '1', 'A', ?, 47.63, 6.85, '', ?)",
+  ).run(iso(now - 2 * 86_400_000), iso(now - 2 * 86_400_000));
+  const read = {
+    since: now - depuis * 60_000,
+    last: now - derniere * 60_000,
+  };
+  const shape: Shape = {
+    shape_id: "S",
+    ligne: "1",
+    path: [],
+    stops: [],
+    ends: ["A", "B"],
+  };
+  // Deux courses de 9 h à 9 h 30 (secondes depuis minuit).
+  const course = {
+    service: "S1",
+    times: new Map([["a", { arr: 32400, dep: 32400, first: true }], ["b", {
+      arr: 34200,
+      dep: 34200,
+      first: false,
+    }]]),
+  };
+  const tt: Timetable = {
+    trips: new Map([["S", [course, course]]]),
+    calendar: [],
+    dates: [{ service_id: "S1", date: "20261221", exception_type: "1" }],
+    active: new Map(),
+  };
+  detectDisruptions(db, new Map([["1", [shape]]]), tt, {
+    urb: read,
+    sub: read,
+  }, now);
+  return db.prepare("SELECT lignes FROM disruptions WHERE kind = 'sans_bus'")
+    .all().map((r) => r.lignes);
+}
+
+Deno.test("detectDisruptions : ligne sans bus quand le flux a été lu pendant les 20 dernières minutes", () => {
+  assertEquals(sansBus(20), ["1"]);
+});
+
+Deno.test("detectDisruptions : pas de ligne sans bus après un redémarrage ou une panne du flux", () => {
+  assertEquals(sansBus(2), []);
+  assertEquals(sansBus(60, 5), []);
+});
+
+Deno.test("findTrip : course après minuit du service de la veille, horaires en ms epoch", () => {
+  const shape: Shape = {
+    shape_id: "S",
+    ligne: "1",
+    path: [],
+    stops: [{ code: "a", along: 0 }, { code: "b", along: 1000 }],
+    ends: ["A", "B"],
+  };
+  const course = (debut: number) => ({
+    service: "S1",
+    times: new Map([["a", { arr: debut, dep: debut, first: true }], ["b", {
+      arr: debut + 1200,
+      dep: debut + 1200,
+      first: false,
+    }]]),
+  });
+  const tt: Timetable = {
+    // 23 h et 25 h (1 h du matin) du service du 21.
+    trips: new Map([["S", [course(23 * 3600), course(25 * 3600)]]]),
+    calendar: [],
+    dates: [{ service_id: "S1", date: "20261221", exception_type: "1" }],
+    active: new Map(),
+  };
+  const at = (hm: string) => Date.parse(`2026-12-22T${hm}:00+01:00`);
+  const trip = findTrip(tt, shape, 500, at("01:10"))!;
+  assertEquals(trip.times.get("a"), {
+    arr: at("01:00"),
+    dep: at("01:00"),
+    first: true,
+  });
+  assertEquals(trip.times.get("b"), {
+    arr: at("01:20"),
+    dep: at("01:20"),
+    first: false,
+  });
+  assertEquals(findTrip(tt, shape, 500, at("12:00")), null);
+});
+
+Deno.test("stillStopIndex : un bus immobile à son arrêt, au GPS près, est annoncé au suivant", () => {
+  const shape = {
+    stops: [{ code: "a", along: 0 }, { code: "b", along: 1000 }, {
+      code: "c",
+      along: 2000,
+    }],
+  } as Shape;
+  assertEquals(stillStopIndex(shape, 990, 2), 2); // 10 m avant b : il y est
+  assertEquals(stillStopIndex(shape, 900, 2), 1); // 100 m avant b : il y va
+  assertEquals(stillStopIndex(shape, 990, 1), -1); // b visé : pas d'annonce à lire
+});
+
+Deno.test("withOptymo : sans annonce ni arrêt, notre estimation telle quelle", () => {
+  const m = (min: number) => min * 60_000;
+  assertEquals(withOptymo(m(12), 0, { etas: [], others: [] }, null), {
+    eta: m(12),
+    own: null,
+    delay: 0,
+  });
+});
+
+Deno.test("withOptymo : un bus à l'arrêt retardé par son annonce au prochain arrêt", () => {
+  const m = (min: number) => min * 60_000;
+  // Prévu à 3 min au prochain arrêt, annoncé à 7 : 4 min de retard reportées sur l'arrêt visé, sans annonce là-bas.
+  const still = { ours: m(3), etas: [m(7)], others: [] };
+  assertEquals(withOptymo(m(12), 0, { etas: [], others: [] }, still), {
+    eta: m(16),
+    own: null,
+    delay: m(4),
+  });
 });

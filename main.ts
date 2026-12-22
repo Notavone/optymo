@@ -1,10 +1,5 @@
 import express from "express";
-import {
-  announcementForStill,
-  announcementsOf,
-  blendWithOptymo,
-  stillDelay,
-} from "./accuracy.ts";
+import { withOptymo } from "./accuracy.ts";
 import { listDefects, reportDefect, voteDefect } from "./bikeDefects.ts";
 import {
   type BikeMl,
@@ -43,6 +38,7 @@ import {
   type Model,
   nextStopIndex,
   predict,
+  stillStopIndex,
   trainModel,
 } from "./predictor.ts";
 import { currentLines, matchStats } from "./roadMatch.ts";
@@ -50,7 +46,7 @@ import { findTrip, type Timetable, type Trip } from "./timetable.ts";
 
 const db = openDb();
 // Tracés de la carte recalés sur les rues à chaque lecture des tracés Optymo (chaque jour, et pour une nouvelle ligne).
-const { recordStop, shapesByLine } = startCollector(
+const { recordStop, lastPages, feedReads, shapesByLine } = startCollector(
   db,
   () =>
     inWorker<number>("alignLines").then((n) =>
@@ -92,6 +88,15 @@ const inWorker = <T>(kind: string, ...args: unknown[]) =>
     });
     worker.postMessage({ id: nextJob, kind, args });
   });
+
+// Volumes collectés (onglet Données) : compter des millions de lignes prend des secondes. Demandés avant l'entraînement.
+type Counts = ReturnType<typeof import("./worker.ts").counts>;
+let counts: Counts | null = null;
+const refreshCounts = () =>
+  inWorker<Counts>("counts", 30).then((r) => void (counts = r))
+    .catch((e) => console.error("volumes :", e.message));
+refreshCounts();
+setInterval(refreshCounts, 10 * 60_000);
 
 // Modèle réentraîné toutes les 10 min sur les 28 derniers jours ; vide (distance / vitesse) jusqu'au premier entraînement.
 const TRAIN_DAYS = 28;
@@ -289,10 +294,7 @@ function trackBikes() {
   if (!bikeMl.gbm.trees.length) return;
   const { series, ext } = bikeCtx();
   for (const s of db.prepare(BIKES_SQL).all() as BikeRow[]) {
-    if (
-      s.available === null || !s.updated_at ||
-      Date.parse(s.updated_at) < now - 10 * 60_000
-    ) continue;
+    if (s.available === null) continue;
     for (const minutes of [15, 30, 60]) {
       pendingBikes.push({
         code: s.code,
@@ -347,42 +349,43 @@ setInterval(() => {
     mlActive = mlStatus().active;
     trackBikes();
     bikeMlActive = bikeMlStatus().active;
-    detectDisruptions(db, shapesByLine, timetable, Date.now());
+    detectDisruptions(db, shapesByLine, timetable, feedReads, Date.now());
   } catch (e) {
     console.error("suivi ML / perturbations :", (e as Error).message);
   }
 }, 2 * 60_000);
 
-// Dernière position de chaque bus actif + la précédente (pour le cap).
-app.get("/api/bus", (_, res) => {
-  const rows = db.prepare(`
-    SELECT * FROM (
-      SELECT *, ROW_NUMBER() OVER (PARTITION BY pupitre ORDER BY horodate DESC) AS rn
-      FROM positions WHERE horodate > ?
-    ) WHERE rn <= 2 ORDER BY pupitre, rn`).all(minutesAgo(10)) as Record<
-    string,
-    unknown
-  >[];
-  const bus = new Map<unknown, Record<string, unknown>>();
-  for (const r of rows) {
-    if (r.rn === 1) bus.set(r.pupitre, { ...r, prev: null });
-    else if (bus.has(r.pupitre)) {
-      bus.get(r.pupitre)!.prev = {
-        lat: r.lat,
-        lng: r.lng,
-        horodate: r.horodate,
-      };
-    }
-  }
-  res.json([...bus.values()].map(({ rn: _rn, ...b }) => b));
+// Périodes proposées par l'onglet Données : chaque autre valeur lancerait son propre backtest.
+app.use("/api", (req, res, next) => {
+  const { days, testHours } = req.query;
+  if (
+    (days !== undefined && !["1", "7", "14", "30"].includes(String(days))) ||
+    (testHours !== undefined && !["0", "24"].includes(String(testHours)))
+  ) return void res.status(400).json({ error: "période invalide" });
+  next();
 });
 
-// Stations e-VLS et leur dernier état connu.
+// Dernière position de chaque bus actif + la précédente (pour le cap).
+app.get("/api/bus", (_, res) => {
+  const rows = liveBuses(10);
+  res.json(rows.flatMap(({ rn, ...b }, i) => {
+    if (rn !== 1) return [];
+    const p = rows[i + 1];
+    const prev = p?.pupitre === b.pupitre
+      ? { lat: p.lat, lng: p.lng, horodate: p.horodate }
+      : null;
+    return [{ ...b, prev }];
+  }));
+});
+
+// Stations e-VLS et leur dernier relevé de moins de 10 min (null sinon : un vieux compte passerait pour l'état actuel).
 const BIKES_SQL = `
   SELECT s.code, s.nom, s.lat, s.lng, b.available, b.capacity, b.updated_at
   FROM bike_stations s
   LEFT JOIN bike_status b ON b.rowid = (
-    SELECT rowid FROM bike_status WHERE station_code = s.code ORDER BY fetched_at DESC LIMIT 1)`;
+    SELECT rowid FROM bike_status WHERE station_code = s.code
+      AND fetched_at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-10 minutes')
+    ORDER BY fetched_at DESC LIMIT 1)`;
 type BikeRow = {
   code: string;
   nom: string;
@@ -470,20 +473,11 @@ app.get("/api/stops/:code/passages", async (req, res) => {
     res.status(404).json({ error: "arrêt inconnu" });
     return;
   }
-  const last = db.prepare(
-    "SELECT MAX(fetched_at) AS at FROM passages WHERE stop_code = ?",
-  ).get(code) as { at: string | null };
-  if (last.at && last.at > minutesAgo(1)) {
-    const rows = db.prepare(
-      "SELECT rank, ligne, destination, raw, eta_at FROM passages WHERE stop_code = ? AND fetched_at = ? ORDER BY rank",
-    )
-      .all(code, last.at);
-    res.json({ fetched_at: last.at, passages: rows });
-    return;
-  }
+  const last = lastPages.get(code);
   try {
-    const passages = await recordStop(code);
-    res.json({ fetched_at: new Date().toISOString(), passages });
+    res.json(
+      last && last.fetched_at > minutesAgo(1) ? last : await recordStop(code),
+    );
   } catch (e) {
     res.status(502).json({ error: (e as Error).message });
   }
@@ -499,14 +493,15 @@ type LiveBus = {
   rn: number;
 };
 
-// Deux dernières positions (< 5 min) des bus.
-function liveBuses() {
+// Deux dernières positions de chaque bus, de moins de `minutes` min. INDEXED BY : sans lui, SQLite relit tout l'historique
+// pour trier par bus. 1 min de marge : une position peut être datée un peu après sa collecte.
+function liveBuses(minutes = 5) {
   return db.prepare(`
     SELECT * FROM (
-      SELECT pupitre, ligne, course, horodate, lat, lng,
-        ROW_NUMBER() OVER (PARTITION BY pupitre ORDER BY horodate DESC) AS rn
-      FROM positions WHERE horodate > ?
-    ) WHERE rn <= 2 ORDER BY pupitre, rn`).all(minutesAgo(5)) as LiveBus[];
+      SELECT *, ROW_NUMBER() OVER (PARTITION BY pupitre ORDER BY horodate DESC) AS rn
+      FROM positions INDEXED BY positions_fetched WHERE fetched_at > ? AND horodate > ?
+    ) WHERE rn <= 2 ORDER BY pupitre, rn`)
+    .all(minutesAgo(minutes + 1), minutesAgo(minutes)) as LiveBus[];
 }
 
 // Sens du bus : tracé de son dernier passage détecté sur cette course, sinon celui où il avance, sinon celui au départ
@@ -583,14 +578,14 @@ const othersTo = (stop: string, me: Seen, all: Seen[]) =>
   );
 
 // Annonces Optymo (ms, par rang) pour ce bus à cet arrêt : dernière page lue, de moins de 3 min.
-const optymoEtas = (stop: string, b: LiveBus) =>
-  (db.prepare(`
-    SELECT eta_at FROM passages
-    WHERE stop_code = ? AND fetched_at = (SELECT MAX(fetched_at) FROM passages WHERE stop_code = ?) AND fetched_at > ?
-      AND ligne = ? AND lower(destination) = lower(?) AND eta_at IS NOT NULL
-    ORDER BY rank`).all(stop, stop, minutesAgo(3), b.ligne, b.course) as {
-    eta_at: string;
-  }[]).map((r) => Date.parse(r.eta_at));
+const optymoEtas = (stop: string, b: LiveBus) => {
+  const page = lastPages.get(stop);
+  if (!page || page.fetched_at <= minutesAgo(3)) return [];
+  return page.passages.filter((p) =>
+    p.eta_at && p.ligne === b.ligne &&
+    p.destination.toLowerCase() === b.course?.toLowerCase()
+  ).map((p) => Date.parse(p.eta_at!));
+};
 
 // Notre estimation (ms) pour l'arrêt `target`, avec l'horaire théorique de la course, jamais dans le passé (position
 // vieille d'au plus 1 min). Bus à l'arrêt (même position que la précédente) : il peut attendre plus que l'horaire ne le
@@ -606,28 +601,23 @@ function estimate(me: Seen, all: Seen[], target: number) {
     : undefined;
   const r = predict(model, shape, along, t, target, trip, factor);
   if (!r) return null;
-  const next = Math.min(nextStopIndex(shape, along), target);
-  let delay = 0;
-  if (prev && prev.lat === b.lat && prev.lng === b.lng && next >= 0) {
-    const code = shape.stops[next].code;
-    const oursNext = predict(model, shape, along, t, next, trip, factor)!.eta;
-    delay = stillDelay(
-      announcementForStill(
-        optymoEtas(code, b),
-        othersTo(code, me, all),
-        oursNext,
-        t,
-      ),
-      oursNext,
-    );
-  }
-  const code = shape.stops[target].code;
-  const own = announcementsOf(
-    optymoEtas(code, b),
-    [r.eta, ...othersTo(code, me, all)],
+  const next = stillStopIndex(shape, along, target);
+  const at = (i: number) => {
+    const code = shape.stops[i].code;
+    return { etas: optymoEtas(code, b), others: othersTo(code, me, all) };
+  };
+  const still = prev && prev.lat === b.lat && prev.lng === b.lng && next >= 0;
+  const { eta, own, delay } = withOptymo(
+    r.eta,
     t,
-  )[0];
-  const eta = blendWithOptymo(own, r.eta + delay, t);
+    at(target),
+    still
+      ? {
+        ours: predict(model, shape, along, t, next, trip, factor)!.eta,
+        ...at(next),
+      }
+      : null,
+  );
   return {
     eta: Math.max(eta, Date.now()),
     learned: r.learned,
@@ -695,49 +685,43 @@ app.get("/api/stops/:code/predictions", (req, res) => {
 
 // Backtest : entraîne sur les premiers 70 % de la période, évalue sur les 30 % suivants.
 // Recalculé au plus toutes les 10 min (worker.ts), en mémoire.
-const backtestCache = new Map<string, { at: number; result: unknown }>();
+const backtestCache = new Map<
+  string,
+  { at: number; result: Promise<unknown> }
+>();
 app.get("/api/model/backtest", async (req, res) => {
   const days = Number(req.query.days ?? 7);
   // testHours : notés sur les N dernières heures, entraînés sur les `days` jours d'avant (sinon 70 % / 30 % de la période).
   const testHours = Number(req.query.testHours ?? 0);
   const key = `${days}|${testHours}`;
-  const cached = backtestCache.get(key);
-  if (cached && Date.now() - cached.at < 10 * 60_000) {
-    res.json(cached.result);
-    return;
+  // Le calcul en cours est gardé aussi : deux visiteurs ne le lancent pas deux fois.
+  let cached = backtestCache.get(key);
+  if (!cached || Date.now() - cached.at > 10 * 60_000) {
+    cached = {
+      at: Date.now(),
+      result: inWorker("runBacktest", days, testHours),
+    };
+    backtestCache.set(key, cached);
   }
   try {
-    const result = await inWorker("runBacktest", days, testHours);
-    backtestCache.set(key, { at: Date.now(), result });
-    res.json(result);
+    res.json(await cached.result);
   } catch (e) {
+    if (backtestCache.get(key) === cached) backtestCache.delete(key);
     res.status(500).json({ error: (e as Error).message });
   }
 });
 
-// Volumes par jour (UTC) et trous de collecte (> 5 min sans relevé de positions).
+// Volumes collectés sur `days` jours, état des modèles et perturbations.
 app.get("/api/stats", (req, res) => {
-  const days = Number(req.query.days ?? 14);
-  const since = minutesAgo(days * 1440);
-  const perDay = (table: string, col: string) =>
-    db.prepare(
-      `SELECT substr(${col}, 1, 10) AS day, COUNT(*) AS n FROM ${table} WHERE ${col} > ? GROUP BY day`,
-    ).all(since);
-  const fetches = (db.prepare(
-    "SELECT DISTINCT fetched_at AS t FROM positions WHERE fetched_at > ? ORDER BY t",
-  ).all(since) as { t: string }[])
-    .map((r) => Date.parse(r.t));
-  const gaps = [];
-  for (let i = 1; i < fetches.length; i++) {
-    if (fetches[i] - fetches[i - 1] > 5 * 60_000) {
-      gaps.push({
-        from: new Date(fetches[i - 1]).toISOString(),
-        to: new Date(fetches[i]).toISOString(),
-      });
-    }
+  if (!counts) {
+    return void res.status(503).json({ error: "volumes en cours de calcul" });
   }
-  const total = (t: string) =>
-    (db.prepare(`SELECT COUNT(*) AS n FROM ${t}`).get() as { n: number }).n;
+  const since = minutesAgo(Number(req.query.days ?? 14) * 1440);
+  const { totals, gaps, perDay } = counts;
+  const recent = (rows: { day: string; n: number }[]) =>
+    rows.filter((r) => r.day >= since.slice(0, 10));
+  const { last } = db.prepare("SELECT MAX(fetched_at) AS last FROM positions")
+    .get() as { last: string | null };
   const disruptions = loadExternal(db, Date.now()).disruptions.filter((d) =>
     d.from <= Date.now() && Date.now() <= d.to
   )
@@ -747,18 +731,13 @@ app.get("/api/stats", (req, res) => {
     bikeMl: bikeMlStatus(),
     disruptions,
     lines: matchStats(db, Date.now()),
-    totals: {
-      positions: total("positions"),
-      passages: total("passages"),
-      arrivals: total("arrivals"),
-    },
-    first: fetches.length ? new Date(fetches[0]).toISOString() : null,
-    last: fetches.length ? new Date(fetches.at(-1)!).toISOString() : null,
-    gaps,
+    totals,
+    last,
+    gaps: gaps.filter((g) => g.to > since),
     perDay: {
-      positions: perDay("positions", "fetched_at"),
-      passages: perDay("passages", "fetched_at"),
-      arrivals: perDay("arrivals", "arrived_at"),
+      positions: recent(perDay.positions),
+      passages: recent(perDay.passages),
+      arrivals: recent(perDay.arrivals),
     },
   });
 });

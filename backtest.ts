@@ -1,11 +1,6 @@
 import { alongAfter, type Shape } from "./collector.ts";
 import type { Db } from "./db.ts";
-import {
-  announcementForStill,
-  announcementsOf,
-  blendWithOptymo,
-  stillDelay,
-} from "./accuracy.ts";
+import { withOptymo } from "./accuracy.ts";
 import { loadExternal } from "./external.ts";
 import {
   type Ctx,
@@ -19,8 +14,8 @@ import {
   emptyModel,
   loadArrivals,
   type Model,
-  nextStopIndex,
   predict,
+  stillStopIndex,
   trainModel,
 } from "./predictor.ts";
 import { findTrip, type Timetable } from "./timetable.ts";
@@ -253,14 +248,13 @@ export function backtest(
         ligne: shape.ligne,
       };
       const prev = list[k - 1];
-      const next = Math.min(nextStopIndex(shape, al), target);
+      const next = stillStopIndex(shape, al, target);
       const still = prev?.course === p.course && prev.lat === p.lat &&
         prev.lng === p.lng && next >= 0;
+      const scheduled = findTrip(timetable, shape, al, p.t);
       for (const name of Object.keys(models)) {
         // La référence distance / vitesse reste brute : elle mesure l'apport de l'historique seul.
-        const trip = name !== "baseline"
-          ? findTrip(timetable, shape, al, p.t)
-          : null;
+        const trip = name !== "baseline" ? scheduled : null;
         const factor = name === "ml"
           ? mlFactor(ml, ctx, shape, p.t, `${p.pupitre}|${p.course}`)
           : undefined;
@@ -268,27 +262,23 @@ export function backtest(
         if (!res) continue;
         let eta = res.eta;
         if (name !== "baseline") {
-          if (still) {
-            const code = shape.stops[next].code;
-            const oursNext =
-              predict(models[name], shape, al, p.t, next, trip, factor)!.eta;
-            const own = announcementForStill(
-              etasAt(code, p.fetched, shape.ligne, a.course),
-              othersTo(models[name], code, p),
-              oursNext,
-              p.t,
-            );
-            eta += stillDelay(own, oursNext);
-          }
-          const etas = etasAt(a.stop_code, p.fetched, shape.ligne, a.course);
-          eta = blendWithOptymo(
-            announcementsOf(etas, [
-              res.eta,
-              ...othersTo(models[name], a.stop_code, p),
-            ], p.t)[0],
-            eta,
+          const code = shape.stops[next]?.code;
+          eta = withOptymo(
+            res.eta,
             p.t,
-          );
+            {
+              etas: etasAt(a.stop_code, p.fetched, shape.ligne, a.course),
+              others: othersTo(models[name], a.stop_code, p),
+            },
+            still
+              ? {
+                ours: predict(models[name], shape, al, p.t, next, trip, factor)!
+                  .eta,
+                etas: etasAt(code, p.fetched, shape.ligne, a.course),
+                others: othersTo(models[name], code, p),
+              }
+              : null,
+          ).eta;
         }
         for (const d of dims) {
           add(errors[name][d], keys[d], (a.t - eta) / 60_000);

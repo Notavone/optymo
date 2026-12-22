@@ -3,7 +3,7 @@ import { type BikeForecast, type BikeStation, time, usePoll } from "./api.ts";
 import { bikeLevel } from "./ui.tsx";
 
 const FILL = { unknown: "bg-ardoise", empty: "bg-vide", low: "bg-peu", ok: "bg-bien" };
-const LEVEL_TEXT = { unknown: "Pas encore de relevé", empty: "Station vide", low: "Bientôt vide", ok: "" };
+const LEVEL_TEXT = { unknown: "Pas de relevé récent", empty: "Station vide", low: "Bientôt vide", ok: "" };
 
 /** Une case par borne : pleine s'il y a un vélo. */
 export function Docks({ s, className = "h-3" }: { s: BikeStation; className?: string }) {
