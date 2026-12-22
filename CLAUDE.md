@@ -9,7 +9,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - Do it directly when it takes 1-3 calls with short output.
 - Keep on the main model: design, prediction and ML logic, bug diagnosis, the final say on a diff, and anything where a wrong answer is hard to notice.
 - Each brief names the exact files or commands and what to return: facts only, 30 lines at most. Give only the context the task needs: paths and function names instead of pasted code, no conversation history. Never use a `fork` for these tasks (it copies the whole conversation). Do not redo the subagent's work.
-- Answers to the user: 3-4 lines, unless they ask for detail.
+- Before you start, tell the user in a sentence or two what you plan to do. While you work, give the user a short update alongside your next tool call whenever you start a major new part of the work, change your plan, or launch something slow.
+- Answers to the user: short, in full sentences that someone who did not follow the work can understand. Give the result first, then what they need to know or decide. Go past a few lines rather than leave out something they need.
 
 ## What this is
 
