@@ -217,6 +217,29 @@ export const stillStopIndex = (shape: Shape, along: number, target: number) => {
 };
 
 /**
+ * Heures (ms) de passage d'un bus aux arrêts de `shape` déjà desservis, par code d'arrêt. `passes` (par heure) est remonté
+ * tant qu'il remonte aussi le tracé : au-delà, c'est la course précédente. Un arrêt d'une autre variante est sauté.
+ */
+export function servedTimes(
+  shape: Shape,
+  along: number,
+  course: string,
+  passes: Pick<ArrivalRow, "course" | "stop_code" | "t">[],
+) {
+  const out = new Map<string, number>();
+  let ahead = along + AT_STOP_M;
+  for (const p of passes.toReversed()) {
+    if (p.course !== course) break;
+    const s = shape.stops.find((s) => s.code === p.stop_code);
+    if (!s || out.has(s.code)) continue;
+    if (s.along > ahead) break;
+    out.set(s.code, p.t);
+    ahead = s.along;
+  }
+  return out;
+}
+
+/**
  * Heure d'arrivée prévue (ms) à l'arrêt d'indice `target` de `shape`, pour un bus à `along` m le long du tracé à `t`.
  * Chaque segment prend le créneau de l'heure où le bus y sera, comme à l'apprentissage.
  * null si l'arrêt est déjà dépassé. `learned` = part des segments estimés à partir de l'historique.

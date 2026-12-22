@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { Line, Place } from "./api.ts";
+import { type Line, type Place, time } from "./api.ts";
 import { go, href } from "./route.ts";
 import { type Colors, Icon, inkOn, lineColor } from "./ui.tsx";
 
@@ -10,10 +10,11 @@ const saved: { shape: string; open: boolean | null } = { shape: "", open: null }
 export const isUrban = (l: Line) => l.shape_id.startsWith("UN");
 const terminus = (l: Line) => l.stops.at(-1)?.nom ?? "";
 
-/** Tous les arrêts d'un tracé, dans l'ordre : l'arrêt `code` en grand, le bus à sa place (`pos`, voir `Place`). */
-export default function LineStops({ line, colors, code, pos, link, startOpen = true }: {
-  line: Line; colors: Colors; code?: string; pos?: number; link: (code: string) => string; startOpen?: boolean;
+/** Tous les arrêts d'un tracé, dans l'ordre : l'arrêt `code` en grand, le bus à sa place et ses heures de passage (`place`). */
+export default function LineStops({ line, colors, code, place, link, startOpen = true }: {
+  line: Line; colors: Colors; code?: string; place?: Place; link: (code: string) => string; startOpen?: boolean;
 }) {
+  const pos = place?.pos;
   const [open] = useState(saved.open ?? startOpen);
   const box = useRef<HTMLOListElement>(null);
   const color = lineColor(colors, line.ligne);
@@ -35,6 +36,8 @@ export default function LineStops({ line, colors, code, pos, link, startOpen = t
       <ol ref={box} className="relative max-h-52 overflow-y-auto overscroll-contain pb-2 md:max-h-72">
         {line.stops.map((s, i) => {
           const on = i === here;
+          const at = place?.times?.[i]; // `times` absent : serveur pas encore redémarré
+          const past = pos !== undefined && i < pos;
           return (
             <li key={s.code} className="relative">
               <a href={link(s.code)} aria-current={on || undefined} onClick={() => { saved.shape = line.shape_id; }}
@@ -43,8 +46,16 @@ export default function LineStops({ line, colors, code, pos, link, startOpen = t
                   <span className="absolute w-1" style={{ background: color, top: i === 0 ? "50%" : 0, bottom: i === line.stops.length - 1 ? "50%" : 0 }} />
                   <span className={`relative rounded-full bg-white ${on ? "size-6 border-[5px]" : "size-3.5 border-[3px]"}`} style={{ borderColor: color }} />
                 </span>
-                {s.nom}
-                {i === busRow && <span className="sr-only">{between ? ", prochain arrêt du bus" : ", le bus est ici"}</span>}
+                <span className="min-w-0 flex-1">
+                  {s.nom}
+                  {i === busRow && <span className="sr-only">{between ? ", prochain arrêt du bus" : ", le bus est ici"}</span>}
+                </span>
+                {at && (
+                  <span className={`shrink-0 tabular-nums ${past ? "text-ardoise" : "font-semibold"}`}>
+                    <span className="sr-only">{past ? "passé à " : "prévu à "}</span>
+                    {time(at)}
+                  </span>
+                )}
               </a>
               {i === busRow && (
                 <span className="pointer-events-none absolute left-2 z-10 grid size-8 -translate-y-1/2 place-items-center rounded-full border-2 border-white shadow-flottant"
@@ -95,7 +106,7 @@ export function StopLine({ code, lines, colors, onMap, bus, place, coming, ready
           {options.map((l) => <option key={l.shape_id} value={l.shape_id}>Ligne {l.ligne} vers {terminus(l)}</option>)}
         </select>
       )}
-      <LineStops line={line} colors={colors} code={code} pos={line.shape_id === place?.shape_id ? place.pos : undefined}
+      <LineStops line={line} colors={colors} code={code} place={line.shape_id === place?.shape_id ? place : undefined}
         startOpen={!onMap || matchMedia("(min-width: 768px)").matches}
         link={(c) => onMap ? href("carte", "arret", c, ...(bus ? [bus] : [])) : href("arrets", c)} />
     </div>

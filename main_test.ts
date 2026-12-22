@@ -31,6 +31,7 @@ import {
   predict,
   returnTrip,
   segmentTime,
+  servedTimes,
   slotOf,
   stillStopIndex,
   timeline,
@@ -775,6 +776,35 @@ Deno.test("stopPosition : sur un arrêt, entre deux, et hors des extrémités", 
     [0, 90, 300, 480, 525, 600, 2000].map((a) => stopPosition(shape, a)),
     [0, 0, 0.5, 1, 1, 1.5, 2],
   );
+});
+
+Deno.test("servedTimes : passages de la course en cours seulement, sans les arrêts devant le bus", () => {
+  const shape: Shape = {
+    shape_id: "T",
+    ligne: "1",
+    path: [],
+    ends: ["", ""],
+    stops: ["a", "b", "c", "d"].map((code, i) => ({ code, along: i * 500 })),
+  };
+  const pass = (stop_code: string, t: number, course = "D") => ({
+    course,
+    stop_code,
+    t,
+  });
+  const served = (along: number, ...passes: ReturnType<typeof pass>[]) => [
+    ...servedTimes(shape, along, "D", passes),
+  ];
+  // "x" : arrêt d'une autre variante ; le bus est 20 m avant "c", déjà desservi.
+  assertEquals(
+    served(980, pass("a", 1), pass("b", 2), pass("x", 3), pass("c", 4)),
+    [["c", 4], ["b", 2], ["a", 1]],
+  );
+  // Même course faite juste avant (boucle), puis trajet retour : rien n'en reste, même si "a" manque.
+  assertEquals(served(600, pass("a", 1), pass("d", 2), pass("b", 3)), [[
+    "b",
+    3,
+  ]]);
+  assertEquals(served(600, pass("a", 1, "A"), pass("b", 3)), [["b", 3]]);
 });
 
 // Ligne de 1,1 km entre A et C, dans les deux sens ; le bus fait A->C à 8 h, C->A à 8 h 15 (10 min de pause), A->C à 8 h 25.

@@ -27,8 +27,11 @@ export type BikeDefect = {
 };
 export type Passage = { rank: number; ligne: string; destination: string; raw: string; eta_at: string | null };
 export type Prediction = { pupitre: string; ligne: string; course: string; shape_id: string; eta_at: string; minutes: number; learned: number; from_optymo: boolean; after: string | null };
-/** Place d'un bus sur un tracé : `pos` = rang d'un arrêt, ou rang - 0,5 s'il roule vers cet arrêt. */
-export type Place = { shape_id: string; pos: number };
+/**
+ * Place d'un bus sur un tracé : `pos` = rang d'un arrêt, ou rang - 0,5 s'il roule vers cet arrêt. `times` : son heure à
+ * chaque arrêt du tracé, constatée aux arrêts passés, prévue aux suivants, null si inconnue.
+ */
+export type Place = { shape_id: string; pos: number; times: (string | null)[] };
 export type Next = { place: Place | null } & ({ stop: null } | {
   stop: { code: string; nom: string };
   model: { eta_at: string; from_optymo: boolean } | null;

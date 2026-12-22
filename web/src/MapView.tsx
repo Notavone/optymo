@@ -80,7 +80,7 @@ function BusDetail({ bus, lines, colors }: { bus: Bus; lines: Line[]; colors: Co
           <a className={`${secondary} w-full`} href={href("carte", "arret", data.stop.code, bus.pupitre)}>Tous les bus à cet arrêt</a>
         </>
       )}
-      {line && <LineStops line={line} colors={colors} pos={data!.place!.pos} link={(c) => href("carte", "arret", c, bus.pupitre)} />}
+      {line && <LineStops line={line} colors={colors} place={data!.place!} link={(c) => href("carte", "arret", c, bus.pupitre)} />}
       <p className="text-sm text-ardoise">Véhicule {bus.pupitre}, {bus.estimated ? "position estimée depuis le relevé GPS" : "position"} de {time(bus.horodate)}.</p>
     </div>
   );

@@ -60,6 +60,7 @@ import {
   onOwnShape,
   predict,
   returnTrip,
+  servedTimes,
   stillStopIndex,
   timeline,
   trainModel,
@@ -739,14 +740,36 @@ function estimate(me: Seen, all: Seen[], target: number) {
   };
 }
 
-// Prochain arrêt d'un bus : notre prévision et l'annonce Optymo de ce bus (`estimate`), s'il en a une. `place` : son tracé
-// et sa position parmi les arrêts (`stopPosition`), null si on ne sait pas le situer.
+// Prochain arrêt d'un bus : notre prévision et l'annonce Optymo de ce bus (`estimate`), s'il en a une. `place` : son tracé,
+// sa position parmi les arrêts (`stopPosition`) et son heure à chaque arrêt (`times` : passage détecté, sinon prévision, null
+// si inconnue) ; null si on ne sait pas le situer. Pas d'heure au premier arrêt : on n'y détecte que l'arrivée du bus au
+// terminus, pas son départ. Ailleurs, jamais avant l'arrêt précédent : l'annonce Optymo mêlée à chaque prévision les
+// croisait parfois (31 s au plus).
 app.get("/api/bus/:pupitre/next", (req, res) => {
-  const all = seenBuses();
+  const passes = recentPasses();
+  const all = seenBuses(liveBuses(), passes);
   const me = all.find((x) => x.b.pupitre === req.params.pupitre);
   const target = me ? me.shape.stops.findIndex((s) => s.along >= me.along) : -1;
+  const etas = me?.shape.stops.map((_, i) =>
+    target >= 0 && i >= target ? estimate(me, all, i) : null
+  ) ?? [];
+  const served = me &&
+    servedTimes(
+      me.shape,
+      me.along,
+      me.b.course,
+      passes.get(me.b.pupitre) ?? [],
+    );
+  let last = 0;
   const place = me && me.shape.stops.length
-    ? { shape_id: me.shape.shape_id, pos: stopPosition(me.shape, me.along) }
+    ? {
+      shape_id: me.shape.shape_id,
+      pos: stopPosition(me.shape, me.along),
+      times: me.shape.stops.map(({ code }, i) => {
+        const t = i && (served!.get(code) ?? etas[i]?.eta);
+        return t ? new Date(last = Math.max(last, t)).toISOString() : null;
+      }),
+    }
     : null;
   if (!me || target < 0) {
     res.json({ place, stop: null });
@@ -756,7 +779,7 @@ app.get("/api/bus/:pupitre/next", (req, res) => {
   const stop = db.prepare("SELECT code, nom FROM stops WHERE code = ?").get(
     code,
   ) as { code: string; nom: string } | undefined;
-  const e = estimate(me, all, target);
+  const e = etas[target];
   res.json({
     place,
     stop: stop ?? { code, nom: code },
