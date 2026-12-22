@@ -39,7 +39,7 @@ export default function BusMarker({ bus, lines, colors, state = "", ...props }: 
       if (estimated && track) {
         const target = alongAt(estimated.points, now);
         shape_id = estimated.shape_id;
-        along = old?.shape_id === shape_id ? follow(old.along, target, dt, estimated.points.length > 1) : target;
+        along = old?.shape_id === shape_id ? follow(old.along, alongAt(estimated.points, old.at), target, dt, estimated.points.length > 1) : target;
         place = pointAt(track, along);
       }
       // Écart à résorber : depuis la dernière place affichée, ou le reste du précédent si le bus suit toujours le même tracé.

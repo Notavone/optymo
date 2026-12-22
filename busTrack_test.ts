@@ -58,13 +58,22 @@ Deno.test("fade : un écart se résorbe en 2 s environ, des deux côtés", () =>
   assertAlmostEquals(fade(1e5, 60_000), 0, 1e-6); // retour de mise en veille
 });
 
-Deno.test("follow : rattrape, ne recule pas en roulant, revient à l'arrêt, saute au-delà de 300 m", () => {
-  let shown = 0;
-  for (let i = 0; i < 25; i++) shown = follow(shown, 100, 100, true);
-  assert(shown > 90 && shown < 100);
-  assertEquals(follow(200, 100, 100, true), 200);
-  assert(follow(200, 100, 100, false) < 200);
-  assertEquals(follow(0, 301, 100, true), 301);
-  assertEquals(follow(301, 0, 100, true), 0);
-  assertAlmostEquals(follow(0, 100, 60_000, true), 100, 1e-6); // retour de mise en veille
+Deno.test("follow : accélère ou ralentit sans reculer en roulant, revient à l'arrêt, saute au-delà de 500 m", () => {
+  // Bus estimé à 20 km/h (0,56 m par pas), dont le relevé le place 150 m plus loin que sa place affichée.
+  let shown = 0, target = 150, fastest = 0;
+  for (let i = 0; i < 600; i++) {
+    const old = shown;
+    shown = follow(shown, target, target += 0.56, 100, true);
+    fastest = Math.max(fastest, (shown - old) * 36); // km/h
+  }
+  assert(fastest < 60);
+  assertAlmostEquals(shown, target, 3); // il ne traîne pas derrière son estimation
+  // Estimé 30 m derrière : il ralentit. 150 m : il attend.
+  const slow = follow(130, 100, 100.56, 100, true) - 130;
+  assert(slow > 0 && slow < 0.56);
+  assertEquals(follow(250, 100, 100.56, 100, true), 250);
+  assert(follow(200, 100, 100, 100, false) < 200);
+  assertEquals(follow(0, 501, 501, 100, true), 501);
+  assertEquals(follow(501, 0, 0, 100, true), 0);
+  assertAlmostEquals(follow(0, 100, 400, 60_000, true), 400, 2); // retour de mise en veille
 });

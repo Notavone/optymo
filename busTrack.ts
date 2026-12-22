@@ -31,24 +31,31 @@ export function alongAt(steps: Step[], now: number) {
   return a.along + (b.along - a.along) * (now - a.at) / (b.at - a.at);
 }
 
-const JUMP_M = 300; // au-delà de l'erreur habituelle (p90 : 273 m), l'ancienne place était fausse : on ne raccorde pas
+const JUMP_M = 500; // au-delà, l'ancienne place était fausse : on ne raccorde pas (0,7 % des relevés d'un bus qui roule)
 const EASE_MS = 1000; // 90 % de l'écart rattrapé en 2,3 s
+// Un bus qui roule rattrape l'écart d'ici le relevé suivant (87 % en 30 s). En 2,3 s, il dépassait 150 km/h à 27 % des
+// relevés, sans être mieux placé (erreur médiane 77 m, contre 76).
+const CATCH_UP_MS = 15_000;
 
 /** Ce qui reste d'un écart `dt` ms plus tard : il se résorbe en douceur. */
-export const fade = (gap: number, dt: number) => gap * Math.exp(-dt / EASE_MS);
+export const fade = (gap: number, dt: number, ease = EASE_MS) =>
+  gap * Math.exp(-dt / ease);
 
 /**
- * Où afficher, `dt` ms plus tard, un bus affiché à `shown` et estimé à `target`. L'écart qu'apporte un nouveau relevé est
- * rattrapé en douceur. Un bus qui roule (`moving`) ne recule pas : il attend que son estimation le rejoigne.
+ * Où afficher un bus estimé à `target`, `dt` ms après l'avoir affiché à `shown` alors que le même trajet le place à `was`.
+ * Un bus qui roule (`moving`) rattrape l'écart qu'apporte un nouveau relevé en accélérant ou en ralentissant, sans reculer.
+ * L'écart se mesure à `was` : mesuré à `target`, le bus traînait en permanence derrière son estimation (42 m).
  */
 export function follow(
   shown: number,
+  was: number,
   target: number,
   dt: number,
   moving: boolean,
 ) {
-  const gap = target - shown;
+  const gap = was - shown;
   if (Math.abs(gap) > JUMP_M) return target;
-  if (gap < 0 && moving) return shown;
-  return target - fade(gap, dt);
+  return moving
+    ? Math.max(shown, target - fade(gap, dt, CATCH_UP_MS))
+    : target - fade(gap, dt);
 }
