@@ -413,7 +413,7 @@ app.get("/api/bikes", (_, res) => {
   res.json(db.prepare(`${BIKES_SQL} ORDER BY s.nom`).all());
 });
 
-// Prévision : état actuel, +15/+30/+60 min et profil habituel des 24 prochaines heures.
+// Prévision : état actuel, +15/+30/+60 min, relevés des dernières 24 h et profil habituel des 24 prochaines heures.
 app.get("/api/bikes/:code/forecast", (req, res) => {
   const s = db.prepare(`${BIKES_SQL} WHERE s.code = ?`).get(req.params.code) as
     | BikeRow
@@ -455,6 +455,9 @@ app.get("/api/bikes/:code/forecast", (req, res) => {
         ),
     })),
     ml_active: bikeMlActive,
+    history: db.prepare(
+      "SELECT fetched_at AS at, available FROM bike_status WHERE station_code = ? AND fetched_at >= ? ORDER BY fetched_at",
+    ).all(s.code, minutesAgo(24 * 60)),
     profile: Array.from({ length: 24 }, (_, h) => {
       const t = hour + (h + 1) * 3600_000;
       return {

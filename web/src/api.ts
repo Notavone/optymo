@@ -14,6 +14,7 @@ export type BikeStation = {
 export type BikeForecast = {
   current: { available: number; capacity: number; updated_at: string } | null;
   forecasts: { minutes: number; available: number }[];
+  history: { at: string; available: number }[]; // relevés des dernières 24 h
   profile: { at: string; available: number | null }[];
 };
 export type BikeDefect = {

@@ -1,5 +1,5 @@
-import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { type BikeForecast, type BikeStation, time, usePoll } from "./api.ts";
+import { CartesianGrid, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { type BikeForecast, type BikeStation, dateTime, time, useNow, usePoll } from "./api.ts";
 import { bikeLevel } from "./ui.tsx";
 
 const FILL = { unknown: "bg-ardoise", empty: "bg-vide", low: "bg-peu", ok: "bg-bien" };
@@ -19,11 +19,30 @@ export function Docks({ s, className = "h-3" }: { s: BikeStation; className?: st
 
 const bikes = (n: number) => `${n} vélo${n > 1 ? "s" : ""}`;
 
+const DAY = 24 * 3600_000;
+
+/** Relevés réels puis habitudes, sur un même axe de temps (ms). */
+function chartPoints(d: BikeForecast) {
+  const points: { t: number; real?: number | null; usual?: number | null }[] = [];
+  let last = Infinity;
+  for (const r of d.history) {
+    const t = Date.parse(r.at);
+    if (t - last > 10 * 60_000) points.push({ t: last + 1, real: null }); // trou de collecte : coupe la courbe
+    points.push({ t, real: r.available });
+    last = t;
+  }
+  for (const p of d.profile) points.push({ t: Date.parse(p.at), usual: p.available });
+  return points;
+}
+
 /** État, prévision et habitudes d'une station. Partagé par la carte et la page Vélos. */
 export default function StationDetail({ s }: { s: BikeStation }) {
   const { data, error } = usePoll<BikeForecast>(`/api/bikes/${encodeURIComponent(s.code)}/forecast`, 60_000);
   const level = bikeLevel(s);
-  const profile = (data?.profile ?? []).map((p) => ({ h: `${new Date(p.at).getHours()} h`, v: p.available }));
+  const now = useNow(60_000);
+  const points = data ? chartPoints(data) : [];
+  const ticks = (data?.profile ?? []).flatMap((p) => [Date.parse(p.at) - DAY, Date.parse(p.at)])
+    .filter((t) => new Date(t).getHours() % 6 === 0).sort((a, b) => a - b);
   return (
     <div className="space-y-5">
       <div>
@@ -61,18 +80,27 @@ export default function StationDetail({ s }: { s: BikeStation }) {
       )}
       {data && (
         <section>
-          <h3 className="text-lg">D'habitude, heure par heure</h3>
-          <p className="mb-2 text-sm text-ardoise">Vélos disponibles sur les 24 prochaines heures, d'après l'historique.</p>
-          {profile.some((p) => p.v !== null)
+          <h3 className="text-lg">Hier, aujourd'hui, demain</h3>
+          <p className="mb-2 text-sm text-ardoise">Trait plein : vélos relevés ces dernières 24 h. Pointillés : nombre habituel pour les 24 h à venir.</p>
+          {points.some((p) => p.real != null || p.usual != null)
             ? (
-              <ResponsiveContainer width="100%" height={150}>
-                <AreaChart data={profile} margin={{ top: 6, right: 6, bottom: 0, left: 0 }}>
+              <ResponsiveContainer width="100%" height={180}>
+                <LineChart data={points} margin={{ top: 18, right: 6, bottom: 0, left: 0 }}>
                   <CartesianGrid vertical={false} stroke="var(--color-trait)" />
-                  <XAxis dataKey="h" interval={5} tickLine={false} axisLine={{ stroke: "#b7c1d0" }} tick={{ fontSize: 13, fill: "var(--color-ardoise)" }} />
+                  <XAxis
+                    dataKey="t" type="number" domain={[now - DAY, now + DAY]} allowDataOverflow ticks={ticks}
+                    tickFormatter={(t) => `${new Date(t).getHours()} h`} tickLine={false} axisLine={{ stroke: "#b7c1d0" }}
+                    tick={{ fontSize: 13, fill: "var(--color-ardoise)" }}
+                  />
                   <YAxis width={28} allowDecimals={false} tickLine={false} axisLine={false} tick={{ fontSize: 13, fill: "var(--color-ardoise)" }} />
-                  <Tooltip formatter={(v) => [bikes(Math.round(Number(v))), "D'habitude"]} separator=" : " />
-                  <Area dataKey="v" type="monotone" stroke="var(--color-azur-600)" strokeWidth={2} fill="var(--color-azur-600)" fillOpacity={0.1} isAnimationActive={false} />
-                </AreaChart>
+                  <Tooltip
+                    labelFormatter={(t) => dateTime(new Date(Number(t)).toISOString())}
+                    formatter={(v, name) => [bikes(Math.round(Number(v))), name]} separator=" : "
+                  />
+                  <ReferenceLine x={now} stroke="var(--color-ardoise)" label={{ value: "maintenant", position: "top", fontSize: 13, fill: "var(--color-ardoise)" }} />
+                  <Line dataKey="real" name="Relevé" type="stepAfter" stroke="var(--color-azur-600)" strokeWidth={2} dot={false} isAnimationActive={false} />
+                  <Line dataKey="usual" name="D'habitude" type="monotone" stroke="var(--color-azur-600)" strokeWidth={2} strokeDasharray="4 4" dot={false} isAnimationActive={false} />
+                </LineChart>
               </ResponsiveContainer>
             )
             : <p className="text-ardoise">Pas encore assez d'historique pour cette station.</p>}
