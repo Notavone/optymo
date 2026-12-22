@@ -2,6 +2,8 @@ import type { ReactNode } from "react";
 import { type BikeStation, useNow } from "./api.ts";
 import { type FavoriteKind, toggleFavorite, useFavorites } from "./favorites.ts";
 
+export const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+
 /* Classes partagées. */
 export const card = "rounded-lg bg-white p-4 sm:p-5";
 export const primary =

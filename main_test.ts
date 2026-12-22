@@ -31,6 +31,7 @@ import {
   segmentTime,
   slotOf,
   stillStopIndex,
+  timeline,
   trainModel,
 } from "./predictor.ts";
 import { detectDisruptions } from "./external.ts";
@@ -233,6 +234,33 @@ Deno.test("predict suit l'horaire : départ du terminus à l'heure, pas de reten
     T0 + 7 * 60_000,
     1,
   );
+});
+
+Deno.test("timeline : arrêts suivants, attente au terminus, fin du tracé, coupée à 2 min", () => {
+  // Tracé nord-sud d'environ 2 km, à 18 km/h sans historique : 500 m en 100 s.
+  const shape = {
+    ...line,
+    path: [{ lat: 47.6, lng: 6.85 }, { lat: 47.618, lng: 6.85 }],
+  };
+  const run = (along: number, dep?: number) =>
+    timeline(
+      emptyModel(),
+      shape,
+      along,
+      T0,
+      dep === undefined ? null : {
+        times: new Map([["a", {
+          arr: T0 + dep * 1000,
+          dep: T0 + dep * 1000,
+          first: true,
+        }]]),
+      },
+    ).map((s) => [Math.round(s.along), Math.round((s.at - T0) / 1000)]);
+  assertEquals(run(0), [[0, 0], [500, 100], [600, 120]]);
+  assertEquals(run(0, 30), [[0, 0], [0, 30], [450, 120]]);
+  assertEquals(run(0, 600), [[0, 0], [0, 120]]); // départ dans 10 min
+  assertEquals(run(1200), [[1200, 0], [1800, 120]]); // dernier arrêt passé
+  assertEquals(run(2100), [[2100, 0]]); // au bout du tracé
 });
 
 // Réponse réelle de siv.optymo.fr/getinfo.php?id=st_d18jdcmrumbh8rh03r6g

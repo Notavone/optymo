@@ -1,5 +1,6 @@
 import type { Shape } from "./collector.ts";
 import type { Db } from "./db.ts";
+import { measure } from "./geoUtils.ts";
 import type { Trip } from "./timetable.ts";
 
 // Modèle de temps de parcours par segment (arrêt -> arrêt suivant), appris sur les passages détectés de tous les tracés
@@ -259,4 +260,49 @@ export function predict(
   eta = hold(i + 1, eta);
   for (let j = i + 1; j < target; j++) eta = hold(j + 1, eta + segTime(j, eta));
   return { eta, learned: segments ? learned / segments : 0 };
+}
+
+const AHEAD_MS = 2 * 60_000; // une position a jusqu'à 75 s quand le site la reçoit, et sert encore 15 s
+/**
+ * Trajet prévu d'un bus à `along` m le long du tracé à `t`, pour animer la carte : distance le long du tracé et heure (ms) de
+ * chaque étape. Il passe à chaque arrêt à l'heure de `predict`, après avoir attendu son départ s'il est au terminus, puis
+ * va au bout du tracé à sa vitesse moyenne (un tracé suburbain n'a que des arrêts urbains). Coupé à 2 min : un bus dont on
+ * a perdu le signal ne roule pas sans fin.
+ */
+export function timeline(
+  model: Model,
+  shape: Shape,
+  along: number,
+  t: number,
+  trip?: Trip | null,
+  factor?: SegmentFactor,
+) {
+  const { stops } = shape;
+  const until = t + AHEAD_MS;
+  const eta = (k: number, trip?: Trip | null) =>
+    predict(model, shape, along, t, k, trip, factor)!.eta;
+  const out = [{ along, at: t }];
+  const next = nextStopIndex(shape, along);
+  if (next >= 0) {
+    const wait = eta(next, trip) - eta(next);
+    if (wait > 0) out.push({ along, at: t + wait });
+    for (let k = next; k < stops.length && out.at(-1)!.at < until; k++) {
+      out.push({ along: stops[k].along, at: eta(k, trip) });
+    }
+  }
+  const last = out.at(-1)!;
+  if (last.at < until) {
+    const end = measure(shape.path).lengths.at(-1)!;
+    const speed = model.speed.get(shape.shape_id) ?? DEFAULT_SPEED;
+    if (end > last.along) {
+      out.push({ along: end, at: last.at + (end - last.along) / speed * 1000 });
+    }
+  }
+  const b = out.at(-1)!, a = out.at(-2);
+  if (a && b.at > until) {
+    b.along = a.along +
+      (b.along - a.along) * (until - a.at) / (b.at - a.at);
+    b.at = until;
+  }
+  return out;
 }

@@ -31,6 +31,7 @@ import {
   profileAt,
   trainBikeModel,
 } from "./bikePredictor.ts";
+import { alongAt, onPath } from "./busTrack.ts";
 import {
   alongAfter,
   movingOn,
@@ -50,12 +51,14 @@ import {
   paceIndex,
   paceObs,
 } from "./features.ts";
+import { measure, type Measured, pointAt } from "./geoUtils.ts";
 import {
   loadArrivals,
   type Model,
   nextStopIndex,
   predict,
   stillStopIndex,
+  timeline,
   trainModel,
 } from "./predictor.ts";
 import { currentLines, matchStats } from "./roadMatch.ts";
@@ -68,7 +71,8 @@ const { recordStop, lastPages, feedReads, shapesByLine } = startCollector(
   () =>
     inWorker<number>("alignLines").then((n) =>
       n && console.log(`tracés recalés sur les rues : ${n}`)
-    ).catch((e) => console.error("recalage des tracés :", e.message)),
+    ).catch((e) => console.error("recalage des tracés :", e.message))
+      .finally(() => tracks = loadTracks()),
 );
 const app = express();
 app.use(express.json());
@@ -77,6 +81,21 @@ const minutesAgo = (m: number) =>
   new Date(Date.now() - m * 60_000).toISOString();
 const shapesById = () =>
   new Map([...shapesByLine.values()].flat().map((s) => [s.shape_id, s]));
+
+// Chaque tracé, celui d'Optymo (prévisions) et celui de la carte (`/api/lines`). En mémoire : 76 tracés à relire sinon à
+// chaque appel de /api/bus.
+const loadTracks = () =>
+  new Map<string, { optymo: Measured; shown: Measured }>(
+    (db.prepare("SELECT shape_id, path, display_path FROM lines").all() as {
+      shape_id: string;
+      path: string;
+      display_path: string | null;
+    }[]).map((l) => [l.shape_id, {
+      optymo: measure(JSON.parse(l.path)),
+      shown: measure(JSON.parse(l.display_path ?? l.path)),
+    }]),
+  );
+let tracks = loadTracks();
 
 // Calculs lourds (entraînements, horaires, backtest, précision) dans worker.ts : node:sqlite est synchrone et ils
 // bloquaient ici toute l'API et la collecte.
@@ -382,16 +401,22 @@ app.use("/api", (req, res, next) => {
   next();
 });
 
-// Dernière position de chaque bus actif + la précédente (pour le cap).
+// Dernière position de chaque bus actif + la précédente (pour le cap), et sa position estimée (`estimatedPosition`) si on sait
+// le situer sur un tracé (position de moins de 5 min).
 app.get("/api/bus", (_, res) => {
   const rows = liveBuses(10);
+  const recent = minutesAgo(5);
+  const estimated = new Map(
+    seenBuses(rows.filter((b) => b.horodate > recent))
+      .map((me) => [me.b.pupitre, estimatedPosition(me)]),
+  );
   res.json(rows.flatMap(({ rn, ...b }, i) => {
     if (rn !== 1) return [];
     const p = rows[i + 1];
     const prev = p?.pupitre === b.pupitre
       ? { lat: p.lat, lng: p.lng, horodate: p.horodate }
       : null;
-    return [{ ...b, prev }];
+    return [{ ...b, prev, estimated: estimated.get(b.pupitre) ?? null }];
   }));
 });
 
@@ -572,9 +597,8 @@ type Seen = {
   along: number;
   trip: Trip | null;
 };
-function seenBuses(): Seen[] {
+function seenBuses(buses = liveBuses()): Seen[] {
   const shapes = shapesById();
-  const buses = liveBuses();
   return buses.flatMap((b, i) => {
     if (b.rn !== 1) return [];
     const prev =
@@ -591,6 +615,41 @@ function seenBuses(): Seen[] {
       }]
       : [];
   });
+}
+
+// Même position que la précédente : le bus attend.
+const isStill = ({ b, prev }: Seen) =>
+  prev !== null && prev.lat === b.lat && prev.lng === b.lng;
+
+// Correction ML seulement quand le garde-fou l'a validée (mlStatus).
+const activeFactor = ({ b, shape }: Seen) =>
+  mlActive
+    ? mlFactor(
+      ml,
+      liveCtx(),
+      shape,
+      Date.parse(b.horodate),
+      `${b.pupitre}|${b.course}`,
+    )
+    : undefined;
+
+// Position estimée maintenant sur le tracé de la carte, et trajet des 2 min qui suivent la position GPS (`points`) : le site y
+// avance le bus en continu entre deux appels. Un bus à l'arrêt y reste : sur 8 h de relevés, le faire repartir donnait
+// 150 m d'erreur médiane au relevé suivant, contre 23 m sans bouger.
+function estimatedPosition(me: Seen) {
+  const { b, shape, along, trip } = me;
+  const track = tracks.get(shape.shape_id);
+  if (!track) return null;
+  const t = Date.parse(b.horodate);
+  const points = onPath(
+    isStill(me)
+      ? [{ along, at: t }]
+      : timeline(model, shape, along, t, trip, activeFactor(me)),
+    track.optymo,
+    track.shown,
+  );
+  const { lat, lng } = pointAt(track.shown, alongAt(points, Date.now()));
+  return { lat, lng, shape_id: shape.shape_id, points };
 }
 
 // Nos estimations brutes à l'arrêt `stop` pour les autres bus de la ligne et destination de `me` (null : n'y vont pas).
@@ -625,12 +684,9 @@ const optymoEtas = (stop: string, b: LiveBus) => {
 // Au-delà de 5 min, l'estimation est mêlée à l'annonce Optymo à l'arrêt visé (`blendWithOptymo`).
 // L'annonce d'un bus est celle que lui attribue l'alignement de la page sur tous les bus de sa ligne (`all`).
 function estimate(me: Seen, all: Seen[], target: number) {
-  const { b, prev, shape, along, trip } = me;
+  const { b, shape, along, trip } = me;
   const t = Date.parse(b.horodate);
-  // Correction ML seulement quand le garde-fou l'a validée (mlStatus).
-  const factor = mlActive
-    ? mlFactor(ml, liveCtx(), shape, t, `${b.pupitre}|${b.course}`)
-    : undefined;
+  const factor = activeFactor(me);
   const r = predict(model, shape, along, t, target, trip, factor);
   if (!r) return null;
   const next = stillStopIndex(shape, along, target);
@@ -638,7 +694,7 @@ function estimate(me: Seen, all: Seen[], target: number) {
     const code = shape.stops[i].code;
     return { etas: optymoEtas(code, b), others: othersTo(code, me, all) };
   };
-  const still = prev && prev.lat === b.lat && prev.lng === b.lng && next >= 0;
+  const still = isStill(me) && next >= 0;
   const { eta, own, delay } = withOptymo(
     r.eta,
     t,

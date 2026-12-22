@@ -17,8 +17,9 @@ function bearing(b: Bus) {
 // Le texte vient des flux Optymo et finit en HTML.
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
-/** `state` : "suivi" (mis en avant), "efface" (en retrait) ou "" . */
-export function busIcon(b: Bus, color: string, state: "" | "suivi" | "efface" = "") {
+/** "suivi" (mis en avant), "efface" (en retrait) ou "". */
+export type BusState = "" | "suivi" | "efface";
+export function busIcon(b: Bus, color: string, state: BusState) {
   const deg = bearing(b);
   const arrow = deg === null ? "" : `<i style="transform: rotate(${deg}deg)"></i>`;
   return L.divIcon({

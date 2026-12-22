@@ -63,6 +63,7 @@
 .m-bus i::before {
   content: ""; position: absolute; top: 0; left: 50%; transform: translateX(-50%);
   border: 6px solid transparent; border-bottom: 8px solid var(--c); border-top: 0;
+  filter: drop-shadow(0 0 1px #fff) drop-shadow(0 0 1px #fff); /* la flèche suit le tracé, de la même couleur */
 }
 .m-bus.efface { opacity: 0.3; }
 .m-bus.suivi { box-shadow: 0 0 0 4px var(--color-or), 0 2px 8px rgb(15 47 99 / 0.5); }

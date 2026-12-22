@@ -1,14 +1,14 @@
 import { useState } from "react";
-import { MapContainer, Marker, CircleMarker, TileLayer } from "react-leaflet";
+import { MapContainer, CircleMarker, TileLayer } from "react-leaflet";
 import { minutesTo, useArrivals } from "./arrivals.ts";
 import { type Bus, type Line, norm, type Prediction, type Stop, useNow, usePoll } from "./api.ts";
+import BusMarker from "./BusMarker.tsx";
 import { useFavorites } from "./favorites.ts";
 import LineLayer from "./LineLayer.tsx";
-import { busIcon } from "./mapIcons.ts";
 import { OSM } from "./MapView.tsx";
 import { go, href } from "./route.ts";
 import StopDetail from "./StopDetail.tsx";
-import { card, type Colors, FavoriteButton, Icon, LineBadge, lineColor, SearchField, secondary, Star, TwoPanes } from "./ui.tsx";
+import { card, type Colors, FavoriteButton, Icon, LineBadge, SearchField, secondary, Star, TwoPanes } from "./ui.tsx";
 
 /** Un arrêt favori et ses deux prochains bus. */
 function FavoriteStop({ stop, colors, current }: { stop: Stop; colors: Colors; current: boolean }) {
@@ -43,7 +43,7 @@ function MiniMap({ stop, lines, buses, coming, colors }: { stop: Stop; lines: Li
         <LineLayer lines={lines.filter((l) => lignes.has(l.ligne))} colors={colors} front={null} width={4} />
         <CircleMarker center={[stop.lat, stop.lng]} radius={9} interactive={false}
           pathOptions={{ color: "#15233b", weight: 4, fillColor: "#fff", fillOpacity: 1 }} />
-        {shown.map((b) => <Marker key={b.pupitre} interactive={false} position={[b.lat, b.lng]} icon={busIcon(b, lineColor(colors, b.ligne))} />)}
+        {shown.map((b) => <BusMarker key={b.pupitre} bus={b} lines={lines} colors={colors} interactive={false} />)}
       </MapContainer>
       <a href={href("carte", "arret", stop.code)} className="group absolute inset-0 flex items-end p-3">
         <span className={`${secondary} group-hover:border-azur-600 group-hover:bg-azur-50`}><Icon name="carte" />Voir sur la carte</span>

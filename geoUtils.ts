@@ -77,8 +77,37 @@ function passesOnPath(path: Coords[], p: Coords) {
 const projectOnPath = (path: Coords[], p: Coords) =>
   passesOnPath(path, p).reduce((a, b) => (b.offset < a.offset ? b : a));
 
-export {
-  haversineDistance,
-  passesOnPath,
-  projectOnPath,
+/** Tracé et distance (m) de chacun de ses sommets depuis le départ. */
+export type Measured = { path: Coords[]; lengths: number[] };
+const measure = (path: Coords[]): Measured => {
+  const lengths = [0];
+  for (let i = 1; i < path.length; i++) {
+    const a = path[i - 1], b = path[i];
+    lengths.push(
+      lengths[i - 1] + haversineDistance(a.lat, a.lng, b.lat, b.lng),
+    );
+  }
+  return { path, lengths };
 };
+
+// Point à `along` m du départ, borné aux extrémités, et direction du tracé à cet endroit (degrés, 0 = nord, 90 = est).
+function pointAt({ path, lengths }: Measured, along: number) {
+  const found = lengths.findIndex((s) => s >= along);
+  const i = found < 0 ? path.length - 1 : Math.max(1, found);
+  const lat = Number(path[i - 1].lat), lng = Number(path[i - 1].lng);
+  const dLat = Number(path[i].lat) - lat, dLng = Number(path[i].lng) - lng;
+  const t = Math.max(
+    0,
+    Math.min(
+      1,
+      (along - lengths[i - 1]) / (lengths[i] - lengths[i - 1] || 1),
+    ),
+  );
+  return {
+    lat: lat + t * dLat,
+    lng: lng + t * dLng,
+    deg: Math.atan2(dLng * Math.cos(lat * Math.PI / 180), dLat) * 180 / Math.PI,
+  };
+}
+
+export { haversineDistance, measure, passesOnPath, pointAt, projectOnPath };

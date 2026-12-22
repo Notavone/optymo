@@ -6,6 +6,11 @@ export type Stop = { code: string; nom: string; lat: number; lng: number };
 export type Bus = {
   pupitre: string; ligne: string; course: string; horodate: string;
   lat: number; lng: number; icone: string; prev: { lat: number; lng: number; horodate: string } | null;
+  /**
+   * Position estimée à l'heure de la réponse, sur le tracé affiché, et trajet prévu des 2 min qui suivent la position GPS
+   * (distance en m le long du tracé, heure en ms ; un seul point : à l'arrêt). null : bus non situé ou hors de son tracé.
+   */
+  estimated: { lat: number; lng: number; shape_id: string; points: { along: number; at: number }[] } | null;
 };
 export type BikeStation = {
   code: string; nom: string; lat: number; lng: number;

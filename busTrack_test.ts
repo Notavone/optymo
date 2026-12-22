@@ -1,0 +1,70 @@
+import { assert, assertAlmostEquals, assertEquals } from "@std/assert";
+import { alongAt, fade, follow, onPath } from "./busTrack.ts";
+import { measure, pointAt } from "./geoUtils.ts";
+
+// Aller-retour dans la même rue nord-sud (~1112 m par sens), affiché avec un sommet de plus et 5 m plus à l'est.
+const ici = (lat: number, lng = 6.85) => ({ lat, lng });
+const OPTYMO = measure([ici(47.63), ici(47.64), ici(47.63)]);
+const AFFICHE = measure(
+  [47.63, 47.633, 47.64, 47.63].map((lat) => ici(lat, 6.85007)),
+);
+
+Deno.test("pointAt : point et direction, borné aux extrémités du tracé", () => {
+  const p = pointAt(OPTYMO, 445);
+  assertAlmostEquals(p.lat, 47.634, 1e-4);
+  assertAlmostEquals(p.deg, 0, 1e-6);
+  assertAlmostEquals(Math.abs(pointAt(OPTYMO, 1779).deg), 180, 1e-6);
+  assertAlmostEquals(
+    pointAt(measure([ici(47.63), ici(47.63, 6.86)]), 100).deg,
+    90,
+    1e-6,
+  );
+  assertEquals(pointAt(OPTYMO, -50).lat, 47.63);
+  assertAlmostEquals(pointAt(OPTYMO, 1e6).lat, 47.63, 1e-9);
+});
+
+Deno.test("onPath : garde le bon passage d'une rue parcourue deux fois, sans reculer", () => {
+  const [aller, retour] = onPath(
+    [{ along: 445, at: 0 }, { along: 1779, at: 1 }],
+    OPTYMO,
+    AFFICHE,
+  );
+  assertAlmostEquals(aller.along, 445, 2);
+  assertAlmostEquals(retour.along, 1779, 2);
+  const steps = onPath(
+    [1000, 1100, 1112, 1125, 1300].map((along, at) => ({ along, at })),
+    OPTYMO,
+    AFFICHE,
+  );
+  steps.slice(1).forEach((s, i) => assert(s.along >= steps[i].along));
+});
+
+Deno.test("alongAt : interpole entre deux étapes, attend, et reste borné", () => {
+  const steps = [
+    { along: 100, at: 0 },
+    { along: 100, at: 10 }, // attente au terminus
+    { along: 200, at: 20 },
+  ];
+  assertEquals(
+    [-5, 5, 15, 20, 99].map((t) => alongAt(steps, t)),
+    [100, 100, 150, 200, 200],
+  );
+  assertEquals(alongAt([{ along: 7, at: 0 }], 50), 7);
+});
+
+Deno.test("fade : un écart se résorbe en 2 s environ, des deux côtés", () => {
+  assertEquals(fade(100, 0), 100);
+  assert(fade(100, 2300) < 11 && fade(-100, 2300) > -11);
+  assertAlmostEquals(fade(1e5, 60_000), 0, 1e-6); // retour de mise en veille
+});
+
+Deno.test("follow : rattrape, ne recule pas en roulant, revient à l'arrêt, saute au-delà de 300 m", () => {
+  let shown = 0;
+  for (let i = 0; i < 25; i++) shown = follow(shown, 100, 100, true);
+  assert(shown > 90 && shown < 100);
+  assertEquals(follow(200, 100, 100, true), 200);
+  assert(follow(200, 100, 100, false) < 200);
+  assertEquals(follow(0, 301, 100, true), 301);
+  assertEquals(follow(301, 0, 100, true), 0);
+  assertAlmostEquals(follow(0, 100, 60_000, true), 100, 1e-6); // retour de mise en veille
+});

@@ -3,14 +3,15 @@ import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { CircleMarker, MapContainer, Marker, Pane, TileLayer, Tooltip, useMap, useMapEvents, ZoomControl } from "react-leaflet";
 import { type Arrivals, minutesTo, useArrivals } from "./arrivals.ts";
 import { type BikeStation, type Bus, type Line, type Next, nextUrl, norm, type Stop, time, useNow, usePoll } from "./api.ts";
+import BusMarker from "./BusMarker.tsx";
 import { useFavorites } from "./favorites.ts";
 import LineLayer from "./LineLayer.tsx";
 import LineStops, { isUrban } from "./LineStops.tsx";
-import { bikeIcon, busIcon, joinedBikeIcon, stopsByStation, tooClose } from "./mapIcons.ts";
+import { bikeIcon, joinedBikeIcon, stopsByStation, tooClose } from "./mapIcons.ts";
 import { go, href } from "./route.ts";
 import StationDetail from "./StationDetail.tsx";
 import StopDetail from "./StopDetail.tsx";
-import { type Colors, FavoriteButton, Icon, LineBadge, lineColor, SearchField, secondary, Star, Updated } from "./ui.tsx";
+import { calm, type Colors, FavoriteButton, Icon, LineBadge, SearchField, secondary, Star, Updated } from "./ui.tsx";
 
 export const OSM = {
   attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
@@ -20,8 +21,6 @@ export const OSM = {
 // Cadrage et calques gardés d'une visite de la carte à l'autre : on la retrouve comme on l'a laissée.
 const saved = { center: [47.638, 6.86] as [number, number], zoom: 13, layers: { bus: true, sub: false, bikes: true } };
 type Layer = keyof typeof saved.layers;
-
-const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 /** Mémorise le cadrage, et amène `points` à l'écran quand la sélection (`target`) change, hors de la zone cachée par le panneau. */
 function Camera({ target, points, onZoom }: { target: string; points: [number, number][]; onZoom: (z: number) => void }) {
@@ -82,7 +81,7 @@ function BusDetail({ bus, lines, colors }: { bus: Bus; lines: Line[]; colors: Co
         </>
       )}
       {line && <LineStops line={line} colors={colors} pos={data!.place!.pos} link={(c) => href("carte", "arret", c, bus.pupitre)} />}
-      <p className="text-sm text-ardoise">Véhicule {bus.pupitre}, position de {time(bus.horodate)}.</p>
+      <p className="text-sm text-ardoise">Véhicule {bus.pupitre}, {bus.estimated ? "position estimée depuis le relevé GPS" : "position"} de {time(bus.horodate)}.</p>
     </div>
   );
 }
@@ -195,7 +194,7 @@ export default function MapView({ lines, colors, parts }: { lines: Line[]; color
   const coming = new Set(bus ? [bus.pupitre] : arrivals.rows.flatMap((r) => (r.ours ? [r.ours.pupitre] : [])));
   const lignes = new Set(bus ? [bus.ligne] : arrivals.rows.map((r) => r.ligne));
   const focused = bus !== undefined || (stop !== undefined && arrivals.rows.length > 0);
-  const points = [stop, station, bus].flatMap((x): [number, number][] => (x ? [[x.lat, x.lng]] : []));
+  const points = [stop, station, bus?.estimated ?? bus].flatMap((x): [number, number][] => (x ? [[x.lat, x.lng]] : []));
   // Un bus suivi vers un arrêt : attendre d'avoir les deux points avant de cadrer.
   const waiting = (stopCode && !stop) || (followed && !buses);
 
@@ -253,9 +252,9 @@ export default function MapView({ lines, colors, parts }: { lines: Line[]; color
           );
         })}
         {shownBuses.map((b) => (
-          <Marker key={b.pupitre} pane="bus" position={[b.lat, b.lng]} title={`Ligne ${b.ligne} vers ${b.course}`}
+          <BusMarker key={b.pupitre} bus={b} lines={lines} colors={colors} pane="bus" title={`Ligne ${b.ligne} vers ${b.course}`}
             zIndexOffset={coming.has(b.pupitre) ? 1000 : 0}
-            icon={busIcon(b, lineColor(colors, b.ligne), b === bus ? "suivi" : focused && !coming.has(b.pupitre) ? "efface" : "")}
+            state={b === bus ? "suivi" : focused && !coming.has(b.pupitre) ? "efface" : ""}
             eventHandlers={{ click: () => go("carte", "bus", b.pupitre) }} />
         ))}
       </MapContainer>
