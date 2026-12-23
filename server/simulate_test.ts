@@ -1,8 +1,9 @@
 import { assert, assertEquals, assertThrows } from "@std/assert";
-import { measure } from "../shared/geoUtils.ts";
+import { measure, projectOnPath } from "../shared/geoUtils.ts";
 import type { Shape } from "./collector.ts";
 import { emptyModel } from "./predictor.ts";
 import {
+  detourAt,
   jourNormal,
   type Monde,
   neigeAt,
@@ -98,6 +99,38 @@ Deno.test("simulerJour : une rue fermée fait sauter ses arrêts, pas les autres
   const vus = new Set(passages.map((p) => p.stop));
   assert(!vus.has("s4"));
   assert(vus.has("s2") && vus.has("s7"));
+});
+
+Deno.test("simulerJour : dans une rue nord-sud aussi, un détour éloigne le bus de son tracé", () => {
+  const m = monde(), shape = m.shapes.get("UN1")!;
+  shape.path = [{ lat: 47.64, lng: 6.8 }, {
+    lat: 47.64 + 4000 / 111_195,
+    lng: 6.8,
+  }];
+  m.paths.set("UN1", measure(shape.path));
+  const jour = {
+    ...jourNormal(),
+    deviations: [{ lat: 47.64 + 2000 / 111_195, lng: 6.8, rayon: 200 }],
+  };
+  const { positions } = simulerJour(m, JOUR, SANS, new Map(), jour, rng(1));
+  const ecart = Math.max(
+    ...positions.map((p) => projectOnPath(shape.path, p).offset),
+  );
+  assert(ecart > 150 && ecart < 180, `${ecart}`);
+});
+
+Deno.test("detourAt : juste avant un virage à droite, le détour reste loin des deux rues", () => {
+  const coin = { lat: 47.64, lng: 6.8 + 1000 / 74_900 };
+  const path = measure([
+    { lat: 47.64, lng: 6.8 },
+    coin,
+    { lat: 47.64 - 1000 / 111_195, lng: coin.lng },
+  ]);
+  for (const along of [900, 950, 990, 1010, 1050]) {
+    const p = detourAt(path, along, [path]);
+    const { offset } = projectOnPath(path.path, p);
+    assert(offset > 100, `${along} : ${offset}`);
+  }
 });
 
 Deno.test("ralentissement : pointe scolaire les jours de classe seulement, neige encore au sol après l'averse", () => {

@@ -1,7 +1,9 @@
 // Simulateur de journées de bus, pour essayer le modèle sur des situations jamais relevées (école, neige, manifestation…).
 // Banc d'essai seulement : les effets sont des hypothèses tirées au hasard dans des plages plausibles, pas des mesures. Les
 // bases produites ne servent jamais à l'entraînement en production, et rien ici n'est importé par main.ts ni worker.ts.
-// deno run --allow-read --allow-write=data/sim server/simulate.ts <tirage> [sans-pluie]
+// 1. deno run --allow-read --allow-write=data --allow-net=archive-api.open-meteo.com server/simulate.ts figer
+//    copie une fois la base et les horaires dans data/sim, et y télécharge la météo : un tirage ne dépend que de son numéro.
+// 2. deno run --allow-read --allow-write=data server/simulate.ts <tirage> [sans-pluie]
 import { basename } from "node:path";
 import { backup, DatabaseSync } from "node:sqlite";
 import { measure, pointAt, projectOnPath } from "../shared/geoUtils.ts";
@@ -30,7 +32,8 @@ import {
 } from "./timetable.ts";
 
 const MIN = 60_000, HOUR = 3600_000, TICK = 30_000;
-const DETOUR_DEG = 0.0015; // ~165 m au nord du tracé : hors de portée des arrêts et du seuil de déviation (80 m)
+const DETOUR_M = 165; // de côté : hors de portée des arrêts et du seuil de déviation (80 m)
+const DIR = "data/sim";
 type Rand = () => number;
 const between = (r: Rand, a: number, b: number) => a + (b - a) * r();
 
@@ -166,6 +169,28 @@ function portions(p: Measured, d: Deviation) {
 const metres = (lat: number, lng: number, c: { lat: number; lng: number }) =>
   Math.hypot((lat - c.lat) * 111_195, (lng - c.lng) * 74_900); // plan local, à la latitude de Belfort
 
+/** Point d'un détour : à droite de la rue, sinon (virage, rue parallèle) du côté le plus éloigné des tracés de la ligne. */
+export function detourAt(
+  path: Measured,
+  along: number,
+  traces: Pick<Shape, "path">[],
+) {
+  const p = pointAt(path, along), k = DETOUR_M / 111_195;
+  let mieux = p, loin = -1;
+  for (const angle of [0, 180, 45, 90, 135, 225, 270, 315]) {
+    const cap = (p.deg + angle) * Math.PI / 180;
+    const q = {
+      ...p,
+      lat: p.lat - k * Math.sin(cap),
+      lng: p.lng + k * Math.cos(cap) / Math.cos(p.lat * Math.PI / 180),
+    };
+    const d = Math.min(...traces.map((x) => projectOnPath(x.path, q).offset));
+    if (d > 100) return q; // au-delà du seuil de déviation (80 m), avec une marge
+    if (d > loin) mieux = q, loin = d;
+  }
+  return mieux;
+}
+
 /** Positions et passages des bus urbains d'une journée de service, triés par heure. */
 export function simulerJour(
   monde: Monde,
@@ -181,6 +206,10 @@ export function simulerJour(
   }).epochMilliseconds - 12 * HOUR;
   const services = activeServices(monde.timetable, date);
   const positions: Pos[] = [], passages: Pass[] = [];
+  const traces = Map.groupBy(
+    [...monde.shapes.values()].filter((s) => monde.paths.has(s.shape_id)),
+    (s) => s.ligne,
+  );
   const bloque = (lat: number, lng: number, t: number) =>
     jour.blocages.find((b) =>
       b.from <= t && t < b.to && metres(lat, lng, b) <= b.rayon
@@ -270,13 +299,16 @@ export function simulerJour(
         const x = etapes[k], y = etapes[k + 1];
         const part = Math.max(0, Math.min(1, (vrai - x.t) / (y.t - x.t || 1)));
         const along = x.along + (y.along - x.along) * part;
-        const p = pointAt(path, along), off = y.hors;
+        const off = y.hors,
+          p = off
+            ? detourAt(path, along, traces.get(ligne)!)
+            : pointAt(path, along);
         const pos: Pos = {
           pupitre,
           ligne,
           course: trip.course,
           t: tick,
-          lat: +(p.lat + (off ? DETOUR_DEG : 0)).toFixed(5),
+          lat: +p.lat.toFixed(5),
           lng: +p.lng.toFixed(5),
         };
         const prev = dernier;
@@ -504,6 +536,8 @@ const PLUIE_TEMOIN: Scenario = {
   meteo: averse,
 };
 
+const METEO =
+  "https://archive-api.open-meteo.com/v1/archive?latitude=47.64&longitude=6.86&start_date=2012-12-01&end_date=2026-02-28&hourly=precipitation,snowfall,temperature_2m&timezone=UTC";
 const DEBUT = Temporal.PlainDate.from("2026-12-21"); // premier jour du GTFS
 export const rng = (...graines: (number | string)[]) => {
   let h = 2166136261;
@@ -515,11 +549,22 @@ export const rng = (...graines: (number | string)[]) => {
   return r;
 };
 
+/** Copie figée de la base et des horaires, et météo des hivers passés à Belfort. */
+async function figer() {
+  Deno.mkdirSync(DIR, { recursive: true });
+  const reel = new DatabaseSync("data/optymo.db", { readOnly: true });
+  await backup(reel, `${DIR}/base.db`);
+  reel.close();
+  Deno.copyFileSync("data/gtfs.zip", `${DIR}/gtfs.zip`);
+  const res = await fetch(METEO, { signal: AbortSignal.timeout(60_000) });
+  if (!res.ok) throw new Error(`météo : HTTP ${res.status}`);
+  Deno.writeTextFileSync(`${DIR}/meteo.json`, await res.text());
+}
+
 /** Historique d'un tirage, du 21 décembre au dernier scénario, et une base par scénario. */
 async function tirage(n: number, sansPluie: boolean) {
-  const dir = "data/sim";
-  const reel = new DatabaseSync("data/optymo.db", { readOnly: true });
-  const monde = await mondeReel(reel, Deno.readFileSync("data/gtfs.zip"));
+  const reel = new DatabaseSync(`${DIR}/base.db`, { readOnly: true });
+  const monde = await mondeReel(reel, Deno.readFileSync(`${DIR}/gtfs.zip`));
   const scenarios = sansPluie ? [PLUIE_TEMOIN] : SCENARIOS;
   const r0 = rng(n, "effets");
   const effets: Effets = {
@@ -531,7 +576,7 @@ async function tirage(n: number, sansPluie: boolean) {
     pluie: sansPluie ? 0 : between(r0, 0.03, 0.12),
     neige: between(r0, 0.15, 0.6),
   };
-  const path = `${dir}/historique-${n}${sansPluie ? "-sec" : ""}.db`;
+  const path = `${DIR}/historique-${n}${sansPluie ? "-sec" : ""}.db`;
   const db = ouvrirSim(path);
   for (
     const [t, cols] of [
@@ -553,7 +598,7 @@ async function tirage(n: number, sansPluie: boolean) {
   reel.close();
 
   // Météo d'un hiver passé de Belfort (archives Open-Meteo), aux mêmes dates.
-  const h = JSON.parse(Deno.readTextFileSync(`${dir}/meteo.json`)).hourly as {
+  const h = JSON.parse(Deno.readTextFileSync(`${DIR}/meteo.json`)).hourly as {
     time: string[];
     precipitation: number[];
     snowfall: number[];
@@ -579,6 +624,12 @@ async function tirage(n: number, sansPluie: boolean) {
       h.temperature_2m[i],
     ]);
   });
+  // Veille de chaque scénario au sec dès midi : sinon la neige de cet hiver-là déborderait sur une journée « normale ».
+  for (const s of scenarios) {
+    const minuit = Temporal.PlainDate.from(s.date)
+      .toZonedDateTime("Europe/Paris").epochMilliseconds;
+    for (let k = -12; k < 0; k++) meteo.set(minuit / HOUR + k, SEC);
+  }
   saveMeteo(db, meteo);
 
   let travaux: { d: Deviation; jours: number } | null = null;
@@ -591,8 +642,8 @@ async function tirage(n: number, sansPluie: boolean) {
           jourNormal();
       const temps = s.meteo?.(r) ?? (() => SEC);
       const m: Meteo = new Map(meteo);
-      for (let k = -12; k < 26; k++) m.set(minuit / HOUR + k, temps(k));
-      const file = `${dir}/${s.nom}-${n}.db`;
+      for (let k = 0; k < 26; k++) m.set(minuit / HOUR + k, temps(k));
+      const file = `${DIR}/${s.nom}-${n}.db`;
       ouvrirSim(file).close();
       await backup(db, file);
       const copie = openDb(file);
@@ -652,5 +703,6 @@ async function tirage(n: number, sansPluie: boolean) {
 }
 
 if (import.meta.main) {
-  await tirage(Number(Deno.args[0]), Deno.args[1] === "sans-pluie");
+  if (Deno.args[0] === "figer") await figer();
+  else await tirage(Number(Deno.args[0]), Deno.args[1] === "sans-pluie");
 }

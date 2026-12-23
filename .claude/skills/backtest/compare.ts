@@ -4,7 +4,8 @@
 // le collecteur écrit en continu, et deux backtests à la suite n'auraient pas les mêmes cas.
 // deno run --allow-read --allow-write --allow-run=git .claude/skills/backtest/compare.ts [réf git] [jours]
 // Bases simulées (server/simulate.ts) : --base=a.db,b.db, notées sur leur table `fenetres`, ou sur --fenetres=de/split/a,…
-import { join, resolve } from "node:path";
+import { existsSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import { backup, DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
 
@@ -27,7 +28,9 @@ async function runJob({ dir, db, from, split, to }: Job): Promise<Result> {
   try {
     const shapes = shapesFromDb(conn);
     const stops = conn.prepare("SELECT code, lat, lng FROM stops").all();
-    const timetable = await parseGtfs(Deno.readFileSync(join(root, "data/gtfs.zip")), shapes, stops);
+    const fige = join(dirname(db), "gtfs.zip"); // horaires figés avec les bases simulées
+    const gtfs = Deno.readFileSync(existsSync(fige) ? fige : join(root, "data/gtfs.zip"));
+    const timetable = await parseGtfs(gtfs, shapes, stops);
     const { overall, byBucket } = backtest(conn, shapes, from, split, to, timetable);
     return { overall, byBucket };
   } finally {
