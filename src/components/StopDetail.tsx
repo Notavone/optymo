@@ -1,10 +1,11 @@
+import { useState } from "react";
 import { hasPassed } from "../../shared/busTrack.ts";
 import { type Arrival, type Arrivals, minutesTo } from "../lib/arrivals.ts";
-import { type Line, type Next, nextUrl, time, useNow, usePoll } from "../lib/api.ts";
+import { HttpError, type Line, type Next, nextUrl, postJson, time, useNow, usePoll } from "../lib/api.ts";
 import { useShownAlong } from "./BusMarker.tsx";
 import { StopLine } from "./LineStops.tsx";
 import { href } from "../lib/route.ts";
-import { type Colors, LineBadge, Updated } from "./ui.tsx";
+import { type Colors, LineBadge, secondary, Updated } from "./ui.tsx";
 
 const SPAN = 30; // minutes couvertes par la frise
 
@@ -89,6 +90,34 @@ function Row({ r, now, colors, code, followed }: { r: Arrival; now: number; colo
   );
 }
 
+/** « Il est là » / « Il n'est pas là », pour le bus attendu : le serveur corrige aussitôt sa place (server/reports.ts). */
+function Report({ code, pupitre, min, reload }: { code: string; pupitre: string; min: number; reload: () => void }) {
+  const [sent, setSent] = useState<boolean | null>(null); // dernière réponse enregistrée
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const send = async (present: boolean) => {
+    setBusy(true);
+    setError("");
+    try {
+      await postJson(`/api/stops/${encodeURIComponent(code)}/reports`, { pupitre, present });
+      setSent(present);
+      reload();
+    } catch (e) {
+      const status = e instanceof HttpError ? e.status : 0;
+      setError(status === 409 ? "Ce bus n'est plus attendu ici pour l'instant." : status === 429 ? "Trop de signalements. Réessayez dans 15 min." : "Signalement non envoyé. Réessayez.");
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="flex flex-wrap items-center gap-2 px-3 pb-2.5">
+      {sent !== true && <button type="button" className={secondary} disabled={busy} onClick={() => send(true)}>Il est là</button>}
+      {sent === null && min <= 1 && <button type="button" className={secondary} disabled={busy} onClick={() => send(false)}>Il n'est pas là</button>}
+      <span role="status" className="text-sm text-ardoise">{error || (sent !== null && "Merci, c'est pris en compte.")}</span>
+    </div>
+  );
+}
+
 /** Prochains passages à un arrêt : la frise puis la liste. Partagé par la carte et la page Arrêts. */
 export default function StopDetail({ code, arrivals, lines, colors, bus, onMap = false }: {
   code: string; arrivals: Arrivals; lines: Line[]; colors: Colors; bus?: string; onMap?: boolean;
@@ -105,6 +134,10 @@ export default function StopDetail({ code, arrivals, lines, colors, bus, onMap =
     return along === undefined || !line || !hasPassed(line.stops, code, along);
   });
   const next = usePoll<Next>(bus ? nextUrl(bus) : null, 15_000);
+  // Seul le bus attendu se signale : le premier suivi de sa ligne et destination, dans 5 min au plus (mêmes règles au serveur).
+  const reportable = (r: Arrival) =>
+    !onMap && r.ours && !r.ours.after && minutesTo(r.eta!, now) <= 5 &&
+    rows.find((x) => x.ours && !x.ours.after && x.ligne === r.ligne && x.ours.course === r.ours!.course) === r;
   const searching = loading && rows.length === 0;
   return (
     <div className="space-y-4">
@@ -130,6 +163,7 @@ export default function StopDetail({ code, arrivals, lines, colors, bus, onMap =
             {rows.map((r) => (
               <li key={r.key} className="py-0.5">
                 <Row r={r} now={now} colors={colors} code={code} followed={bus !== undefined && r.ours?.pupitre === bus} />
+                {reportable(r) && <Report code={code} pupitre={r.ours!.pupitre} min={minutesTo(r.eta!, now)} reload={arrivals.reload} />}
               </li>
             ))}
           </ul>

@@ -83,6 +83,16 @@ Le site est sur `https://<OPTYMO_HOST>` ; aucun port n'est ouvert sur le serveur
 
 Ne pas rallumer l'ancien serveur ensuite : les deux bases divergeraient et Optymo serait interrogé en double.
 
+## Signaleurs de confiance
+
+Sur la page d'un arrêt, chacun peut signaler que le bus attendu est là ou non. Le signalement d'un compte de confiance est tenu pour sûr ; les autres sont pondérés, puis vérifiés au relevé GPS suivant. Pour donner ce statut à un compte (0 le retire), remplacer `PSEUDO` :
+
+```sh
+docker exec optymo deno eval 'import { DatabaseSync } from "node:sqlite"; console.log(new DatabaseSync("/app/data/optymo.db").prepare("UPDATE users SET trusted = 1 WHERE username = ?").run("PSEUDO"))'
+```
+
+`changes: 1` confirme que le compte existe. Sans Docker, lancer seulement la partie `deno eval '…'`, depuis le dossier du projet et avec `data/optymo.db`.
+
 ## Installer sur un iPhone
 
 iOS exige HTTPS pour une application installée. Sous Windows, avec Git installé, créer un certificat pour l'adresse IP du PC :

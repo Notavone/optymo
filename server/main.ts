@@ -49,6 +49,12 @@ import {
   stillStopIndex,
   timeline,
 } from "./predictor.ts";
+import {
+  addReport,
+  alongWith,
+  checkReports,
+  recentReports,
+} from "./reports.ts";
 import { currentLines, matchStats } from "./roadMatch.ts";
 import { blockTrip, findTrip, type Timetable, type Trip } from "./timetable.ts";
 
@@ -372,6 +378,11 @@ setInterval(() => {
   } catch (e) {
     console.error("suivi ML / perturbations :", (e as Error).message);
   }
+  try {
+    checkReports(db, shapesById(), Date.now());
+  } catch (e) {
+    console.error("signalements :", (e as Error).message);
+  }
 }, 2 * 60_000);
 
 // Périodes proposées par l'onglet Données : chaque autre valeur lancerait son propre backtest.
@@ -587,6 +598,11 @@ const recentPasses = () =>
     loadArrivals(db, minutesAgo(60), new Date().toISOString()),
     (a) => a.pupitre,
   );
+// Dernier passage du bus sur sa course en cours : plus ancien, il peut dater d'un trajet précédent, dans l'autre sens.
+const lastPass = (b: LiveBus, passes: ReturnType<typeof recentPasses>) =>
+  passes.get(b.pupitre)?.findLast((p) =>
+    p.course === b.course && p.t > Date.now() - 20 * 60_000
+  );
 const runOf = (b: LiveBus, passes: ReturnType<typeof recentPasses>) =>
   blockTrip(
     timetable,
@@ -597,6 +613,7 @@ const runOf = (b: LiveBus, passes: ReturnType<typeof recentPasses>) =>
 
 // Bus actifs placés sur leur tracé, avec leur course théorique : `trip` d'après leur position (`findTrip`), `run` d'après
 // leurs passages (`blockTrip`, null si rien ne la dit), qui donne la variante et la course suivante.
+// Un signalement plus récent que le dernier relevé GPS (reports.ts) corrige `along` et devient l'heure du relevé (`horodate`).
 type Seen = {
   b: LiveBus;
   prev: LiveBus | null;
@@ -607,33 +624,39 @@ type Seen = {
 };
 function seenBuses(buses = liveBuses(), passes = recentPasses()): Seen[] {
   const shapes = shapesById();
+  const reports = recentReports(db, minutesAgo(5));
   return buses.flatMap((b, i) => {
     if (b.rn !== 1) return [];
     const prev =
       buses[i + 1]?.pupitre === b.pupitre && buses[i + 1].course === b.course
         ? buses[i + 1]
         : null;
-    const last = passes.get(b.pupitre)?.findLast((p) =>
-      p.course === b.course && p.t > Date.now() - 20 * 60_000
-    );
+    const last = lastPass(b, passes);
     const found = locate(b, prev, shapes, last);
     const run = found && runOf(b, passes);
     const loc = found &&
       onOwnShape(timetable, found, run, shapes, b, last?.stop_code);
-    return loc
-      ? [{
-        b,
-        prev,
-        ...loc,
-        run,
-        trip: findTrip(timetable, loc.shape, loc.along, Date.parse(b.horodate)),
-      }]
-      : [];
+    if (!loc) return [];
+    const t = Date.parse(b.horodate);
+    const trip = findTrip(timetable, loc.shape, loc.along, t);
+    const me = { b, prev, ...loc, run, trip };
+    const report = reports.findLast((r) =>
+      r.pupitre === b.pupitre && r.course === b.course && r.at > b.horodate
+    );
+    const along = report ? alongWith(model, me, t, isStill(me), report) : null;
+    if (!report || along === null) return [me];
+    // Vu à l'arrêt : le bus n'est plus là où il attendait (`isStill`).
+    return [{
+      ...me,
+      along,
+      b: { ...b, horodate: report.at },
+      prev: report.present ? null : prev,
+    }];
   });
 }
 
 // Même position que la précédente : le bus attend.
-const isStill = ({ b, prev }: Seen) =>
+const isStill = ({ b, prev }: Pick<Seen, "b" | "prev">) =>
   prev !== null && prev.lat === b.lat && prev.lng === b.lng;
 
 // Correction ML seulement quand le garde-fou l'a validée (mlStatus).
@@ -815,11 +838,11 @@ app.get("/api/stops/:code/predictions", (req, res) => {
   const shapes = shapesById();
   for (const b of buses) {
     if (b.rn !== 1) continue;
-    const me = all.find((x) => x.b === b) ?? null;
+    const me = all.find((x) => x.b.pupitre === b.pupitre) ?? null;
     const r = returnTrip(
       model,
       shapes,
-      { course: b.course, t: Date.parse(b.horodate) },
+      { course: b.course, t: Date.parse((me?.b ?? b).horodate) },
       me ? me.run : runOf(b, passes),
       me,
     );
@@ -845,6 +868,63 @@ app.get("/api/stops/:code/predictions", (req, res) => {
     ml_active: mlActive,
     predictions: out.sort((a, b) => a.eta_at.localeCompare(b.eta_at)),
   });
+});
+
+// Un usager à l'arrêt voit le bus attendu, ou ne le voit pas (reports.ts). Seulement le premier bus de sa ligne et
+// destination, prévu bientôt : 5 min s'il est là (il peut être en avance), 1 min s'il manque, plus 1 min de marge pour
+// l'âge de la page affichée.
+app.post("/api/stops/:code/reports", (req, res) => {
+  const code = req.params.code;
+  const { pupitre, present } = req.body ?? {};
+  if (typeof pupitre !== "string" || typeof present !== "boolean") {
+    return void res.status(400).json({ error: "pupitre et present attendus" });
+  }
+  if (tooManyTries(`signalement|${req.ip}`)) {
+    return void res.status(429).json({ error: "trop de signalements" });
+  }
+  const passes = recentPasses(), now = Date.now();
+  const all = seenBuses(liveBuses(), passes);
+  const me = all.find((x) => x.b.pupitre === pupitre);
+  const target = me
+    ? me.shape.stops.findIndex((s) => s.code === code && s.along >= me.along)
+    : -1;
+  const eta = me && estimate(me, all, target)?.eta;
+  const raw = me &&
+    predict(
+      model,
+      me.shape,
+      me.along,
+      Date.parse(me.b.horodate),
+      target,
+      me.trip,
+    )?.eta;
+  if (
+    !me || !eta || !raw || eta - now > (present ? 6 : 2) * 60_000 ||
+    othersTo(code, me, all).some((o) => o !== null && o < raw - 60_000)
+  ) {
+    return void res.status(409).json({ error: "bus non attendu à cet arrêt" });
+  }
+  // Tracé des derniers passages du bus : sur une autre variante, le passage signalé couperait les segments appris et
+  // ferait doublon avec celui du GPS (`arrivals_once`).
+  const { ligne, course } = me.b;
+  const last = lastPass(me.b, passes);
+  const seen = shapesById().get(last?.shape_id ?? "");
+  const rank = (c?: string) => seen?.stops.findIndex((s) => s.code === c) ?? -1;
+  const shape = seen && rank(code) > rank(last?.stop_code) ? seen : me.shape;
+  addReport(
+    db,
+    {
+      stop_code: code,
+      pupitre,
+      ligne,
+      course,
+      shape_id: shape.shape_id,
+      present,
+    },
+    userOf(db, tokenOf(req))?.id ?? null,
+    now,
+  );
+  res.json({ ok: true });
 });
 
 // Backtest : entraîne sur les premiers 70 % de la période, évalue sur les 30 % suivants.

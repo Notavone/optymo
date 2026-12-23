@@ -74,7 +74,8 @@ export function openDb(path = "data/optymo.db") {
     CREATE INDEX IF NOT EXISTS disruptions_ref ON disruptions (source, ref, last_seen);
     -- Comptes (accounts.ts) : password = sel:empreinte scrypt ; token_hash = SHA-256 du jeton du cookie.
     CREATE TABLE IF NOT EXISTS users (
-      id INTEGER PRIMARY KEY, username TEXT NOT NULL UNIQUE COLLATE NOCASE, password TEXT NOT NULL, created_at TEXT NOT NULL
+      id INTEGER PRIMARY KEY, username TEXT NOT NULL UNIQUE COLLATE NOCASE, password TEXT NOT NULL, created_at TEXT NOT NULL,
+      trusted INTEGER NOT NULL DEFAULT 0 -- signaleur de confiance (reports.ts), à poser à la main
     );
     CREATE TABLE IF NOT EXISTS sessions (
       token_hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL, expires_at TEXT NOT NULL
@@ -82,13 +83,27 @@ export function openDb(path = "data/optymo.db") {
     CREATE TABLE IF NOT EXISTS favorites (
       user_id INTEGER NOT NULL, kind TEXT NOT NULL, code TEXT NOT NULL, UNIQUE (user_id, kind, code)
     );
+    -- Signalements d'usagers à un arrêt (reports.ts) : present = 1 « il est là », 0 « il n'est pas là » ; weight = confiance à
+    -- l'envoi (0 à 1) ; verdict du GPS = 1 confirmé, 0 démenti, null inconnu ; user_id null sans compte.
+    CREATE TABLE IF NOT EXISTS reports (
+      id INTEGER PRIMARY KEY, at TEXT NOT NULL, stop_code TEXT NOT NULL, pupitre TEXT NOT NULL, ligne TEXT NOT NULL,
+      course TEXT NOT NULL, shape_id TEXT NOT NULL, present INTEGER NOT NULL, user_id INTEGER, weight REAL NOT NULL,
+      verdict INTEGER
+    );
+    CREATE INDEX IF NOT EXISTS reports_at ON reports (at);
+    CREATE INDEX IF NOT EXISTS reports_user ON reports (user_id);
   `);
+  const columns = (table: string) =>
+    new Set(
+      (db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[])
+        .map((c) => c.name),
+    );
+  // Bases créées avant les signalements.
+  if (!columns("users").has("trusted")) {
+    db.exec("ALTER TABLE users ADD COLUMN trusted INTEGER NOT NULL DEFAULT 0");
+  }
   // Bases créées avant le recalage des tracés.
-  const cols = new Set(
-    (db.prepare("PRAGMA table_info(lines)").all() as { name: string }[]).map((
-      c,
-    ) => c.name),
-  );
+  const cols = columns("lines");
   for (const c of ["display_path", "match_key", "match_error", "match_at"]) {
     if (!cols.has(c)) db.exec(`ALTER TABLE lines ADD COLUMN ${c} TEXT`);
   }

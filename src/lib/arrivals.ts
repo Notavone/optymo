@@ -48,6 +48,7 @@ export function useArrivals(code: string | null) {
     oursDown: ours.error !== null,
     at: ours.at ?? optymo.at,
     fetchedAt: optymo.data?.fetched_at ?? null,
+    reload: ours.reload,
   };
 }
 export type Arrivals = ReturnType<typeof useArrivals>;
