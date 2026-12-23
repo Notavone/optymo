@@ -493,7 +493,8 @@ const rides = (j: Journey) => j.buses + (j.bike ? 1 : 0);
  * bus ou vélo de plus doit épargner une minute de trajet ou 5 min de marche : monter pour un arrêt, ou dépasser l'arrivée
  * pour revenir, n'aide pas. Marcher une minute de plus se justifie dès 10 min gagnées. Avec les mêmes lignes, à une minute
  * d'arrivée (« arriver à » : de départ), trois de l'autre bout et deux de marche près : la même course prise un arrêt plus
- * loin n'est pas une autre proposition.
+ * loin n'est pas une autre proposition. Pédaler plus longtemps ne compte pas si cela épargne autant de marche : rendre le vélo
+ * tôt pour finir à pied n'aide pas.
  */
 function beaten(a: Journey, b: Journey, arriveBy: boolean) {
   const same = a.lines === b.lines, more = rides(a) - rides(b);
@@ -508,7 +509,8 @@ function beaten(a: Journey, b: Journey, arriveBy: boolean) {
     : b.end - b.start <= a.end - a.start;
   return inTime && b.buses <= a.buses && !b.lines.includes("own") &&
     (!b.bike || a.bike > 0) && b.walk <= a.walk + effort &&
-    b.bike <= a.bike + effort && (!b.tight || a.tight);
+    b.bike <= a.bike + effort + Math.max(0, a.walk - b.walk) &&
+    (!b.tight || a.tight);
 }
 
 /** Trajets proposés, le plus tôt arrivé d'abord (« arriver à » : le plus tard parti). */

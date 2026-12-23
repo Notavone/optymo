@@ -427,3 +427,23 @@ Deno.test("au hasard : la première arrivée est celle d'une recherche exhaustiv
   }
   assert(trouves > 60);
 });
+
+Deno.test("vélo : le rendre loin de l'arrivée n'est pas proposé si une station plus proche fait arriver plus tôt", () => {
+  // Station 1 : 6 min de vélo puis 15 de marche. Station 2, au-delà de l'arrivée : 10 min de vélo puis 2 de marche.
+  const js = findJourneys(probleme([], {
+    net: {
+      foot: [],
+      docks: [[], [], []],
+      ride: [
+        [Infinity, 6 * MIN, 10 * MIN],
+        [Infinity, Infinity, Infinity],
+        [Infinity, Infinity, Infinity],
+      ],
+    },
+    from: { stops: [], stations: [[0, 3 * MIN]] },
+    to: { stops: [], stations: [[1, 15 * MIN], [2, 2 * MIN]] },
+    bus: false,
+    velo: true,
+  }));
+  assertEquals(js.map((j) => j.key), ["velo@0-2|"]);
+});
