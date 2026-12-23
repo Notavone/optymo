@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { getJson, HttpError, postJson } from "./api.ts";
+import { deviceEndpoint, syncDevice } from "./notifications.ts";
 
 export type FavoriteKind = "stops" | "bikes";
 type Favorites = Record<FavoriteKind, string[]>;
@@ -92,12 +93,13 @@ export const signIn = (action: "login" | "register", name: string, password: str
     const a = await postJson<Account>(`/api/auth/${action}`, { username: name, password, favorites: current });
     username = a.username;
     save(a.favorites);
+    syncDevice();
   });
 
-/** Déconnexion ; les favoris restent dans le compte et quittent ce navigateur. */
+/** Déconnexion ; les favoris restent dans le compte et quittent ce navigateur, qui n'en reçoit plus les alertes. */
 export const signOut = () =>
   enqueue(async () => {
-    await postJson("/api/auth/logout", {});
+    await postJson("/api/auth/logout", { endpoint: await deviceEndpoint() });
     username = null;
     save({ stops: [], bikes: [] });
   });

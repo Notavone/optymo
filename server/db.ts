@@ -92,6 +92,23 @@ export function openDb(path = "data/optymo.db") {
     );
     CREATE INDEX IF NOT EXISTS reports_at ON reports (at);
     CREATE INDEX IF NOT EXISTS reports_user ON reports (user_id);
+    -- Notifications (notifications.ts). AUTOINCREMENT : l'id d'un appareil supprimé ne doit jamais désigner le suivant.
+    -- vapid_key : clé publique du serveur auquel l'appareil est abonné ; user_id null sans compte.
+    CREATE TABLE IF NOT EXISTS push_devices (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, endpoint TEXT NOT NULL UNIQUE, p256dh TEXT NOT NULL, auth TEXT NOT NULL,
+      vapid_key TEXT NOT NULL, user_id INTEGER, created_at TEXT NOT NULL, last_success TEXT
+    );
+    CREATE INDEX IF NOT EXISTS push_devices_user ON push_devices (user_id);
+    -- File d'envoi. user_id : compte visé, null pour un appareil seul ; next_try_at null : terminée, envoyée si sent_at est
+    -- rempli, abandonnée sinon.
+    CREATE TABLE IF NOT EXISTS notifications (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, device_id INTEGER NOT NULL, user_id INTEGER, key TEXT NOT NULL,
+      title TEXT NOT NULL, body TEXT NOT NULL, url TEXT NOT NULL, tag TEXT NOT NULL, urgency TEXT NOT NULL,
+      created_at TEXT NOT NULL, expires_at TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0,
+      next_try_at TEXT, sent_at TEXT,
+      UNIQUE (device_id, key)
+    );
+    CREATE INDEX IF NOT EXISTS notifications_due ON notifications (next_try_at) WHERE next_try_at IS NOT NULL;
   `);
   const columns = (table: string) =>
     new Set(
