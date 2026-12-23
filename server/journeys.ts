@@ -1,4 +1,11 @@
-import { type GtfsTrip, serviceDays, type Timetable } from "./timetable.ts";
+import type { Shape } from "./collector.ts";
+import {
+  type GtfsTrip,
+  serviceDays,
+  type Timetable,
+  type Trip,
+  TRIP_MATCH_MS,
+} from "./timetable.ts";
 
 // Recherche de trajets : à pied, en bus, à vélo Optymo (de station à station) ou les trois. Méthode RAPTOR : un tour par bus
 // pris. Fonctions pures ; les rues, les prévisions et l'affichage sont l'affaire de tripWorker.ts.
@@ -14,7 +21,7 @@ const TIGHT_LIVE_MS = 3 * MIN;
 const TIGHT_PLANNED_MS = 5 * MIN;
 
 const WINDOW_MS = 60 * MIN; // départs proposés pendant une heure...
-const ENOUGH = 6; // ... ou plus tard, tant qu'il y a moins de trajets en bus que cela
+const ENOUGH = 6; // ... ou plus tard, tant qu'il y a moins de trajets en bus que cela (après 6 h, tant qu'il n'y en a aucun)
 const MAX_WAIT_MS = 6 * 60 * MIN;
 const LONG_MS = 60 * MIN; // entre deux bus : proposé seulement s'il n'y a rien d'autre (la nuit entière, sinon)
 const STEP_MS = 4 * MIN; // au plus une recherche toutes les 4 min de départ : les lignes du centre passent sans arrêt
@@ -72,6 +79,33 @@ export type Live = {
   pupitre: string;
   etas: [string, number][];
 };
+
+const TERMINUS_M = 100; // un bus qui attend son départ est souvent un peu après son premier arrêt
+/**
+ * Prévisions (`eta`, au rang d'un arrêt du tracé) à garder pour la course en cours d'un bus situé à `along`.
+ * Encore au terminus : son heure de départ seule, donc toute la course à l'horaire. Sinon le bus, 1 m après l'arrêt, y serait
+ * dit passé, et `estimate` le fait parfois partir tout de suite.
+ * `sure` : course connue par ses passages. D'après sa seule position, un bus garé au bout d'une boucle semble la recommencer :
+ * rien au-delà du retard admis pour rattacher un bus à une course.
+ */
+export function etasAhead(
+  trip: Trip,
+  sure: boolean,
+  { shape: { stops }, along }: { shape: Shape; along: number },
+  now: number,
+  eta: (rank: number) => number | undefined,
+): Live["etas"] {
+  const start = trip.midnight + trip.gtfs.dep * 1000;
+  if (start > now && along - stops[0].along <= TERMINUS_M) {
+    return [[stops[0].code, start]];
+  }
+  const out = stops.flatMap((s, k): Live["etas"] => {
+    const t = s.along < along ? undefined : eta(k);
+    return t === undefined ? [] : [[s.code, t]];
+  });
+  const due = out.length ? trip.times.get(out[0][0]) : undefined;
+  return !sure && due && out[0][1] - due.dep > TRIP_MATCH_MS ? [] : out;
+}
 
 /**
  * Course aux heures de nos prévisions. Un arrêt sans code (13 % des arrêts, et le hors-ville) prend le retard de ses voisins
@@ -391,8 +425,9 @@ function schedule(steps: Step[], p: Problem): Journey | null {
     ? p.at - sum(steps)
     : p.at;
   // La station du premier vélo peut se vider entre-temps : partir tout de suite reste alors possible.
-  if (p.arriveBy && latest < (p.earliest ?? -Infinity)) return null;
-  const starts = p.arriveBy ? [latest] : [Math.max(latest, p.at), p.at];
+  const starts = p.arriveBy
+    ? [Math.max(latest, p.earliest ?? -Infinity)]
+    : [Math.max(latest, p.at), p.at];
   return starts.reduce<Journey | null>(
     (done, start) => done ?? timed(steps, start, p),
     null,
@@ -447,25 +482,29 @@ function timed(steps: Step[], start: number, p: Problem): Journey | null {
   return p.arriveBy && t > p.at ? null : j;
 }
 
-/** Classement (ms) : arriver tôt, ou partir tard ; puis marcher peu, changer peu, sans correspondance serrée. */
+/** Classement (ms) : arriver tôt, ou partir tard ; puis durer peu, marcher peu, changer peu, sans correspondance serrée. */
 const scoreOf = (j: Journey, p: Problem) =>
-  (p.arriveBy ? -j.start : j.end) + 0.5 * j.walk + 5 * MIN * j.buses +
-  (j.tight ? 3 * MIN : 0);
+  (p.arriveBy ? -j.start : j.end) + 0.2 * (j.end - j.start) + 0.5 * j.walk +
+  5 * MIN * j.buses + (j.tight ? 3 * MIN : 0);
 
 const rides = (j: Journey) => j.buses + (j.bike ? 1 : 0);
 /**
  * `b` rend `a` inutile : ni plus tard, ni plus long, ni plus fatigant, sans demander un vélo que `a` n'utilise pas. Chaque
  * bus ou vélo de plus doit épargner une minute de trajet ou 5 min de marche : monter pour un arrêt, ou dépasser l'arrivée
- * pour revenir, n'aide pas. Avec les mêmes lignes, à une minute de trajet et deux de marche près : la même course prise un
- * arrêt plus loin n'est pas une autre proposition.
+ * pour revenir, n'aide pas. Marcher une minute de plus se justifie dès 10 min gagnées. Avec les mêmes lignes, à une minute
+ * d'arrivée (« arriver à » : de départ), trois de l'autre bout et deux de marche près : la même course prise un arrêt plus
+ * loin n'est pas une autre proposition.
  */
-function beaten(a: Journey, b: Journey) {
+function beaten(a: Journey, b: Journey, arriveBy: boolean) {
   const same = a.lines === b.lines, more = rides(a) - rides(b);
-  const slack = same || more > 0 ? MIN : 0;
-  const effort = 5 * MIN * more + (same ? 2 * MIN : 0);
+  const slack = same || more > 0 ? MIN : 0, other = same ? 3 * MIN : slack;
+  const gained = a.end - a.start - (b.end - b.start);
+  const effort = 5 * MIN * more + (same ? 2 * MIN : 0) +
+    Math.max(0, gained) / 10;
   // Sans bus, `b` peut partir quand on veut : seule sa durée compte.
   const inTime = b.buses
-    ? b.start >= a.start - slack && b.end <= a.end + slack
+    ? b.start >= a.start - (arriveBy ? slack : other) &&
+      b.end <= a.end + (arriveBy ? other : slack)
     : b.end - b.start <= a.end - a.start;
   return inTime && b.buses <= a.buses && !b.lines.includes("own") &&
     (!b.bike || a.bike > 0) && b.walk <= a.walk + effort &&
@@ -493,8 +532,8 @@ export function findJourneys(p: Problem): Journey[] {
       .map((j) => ({ j, score: scoreOf(j, p) }))
       .sort((a, b) => a.score - b.score || a.j.key.localeCompare(b.j.key));
     for (const { j } of byScore) {
-      if (onFoot && j.buses && beaten(j, onFoot)) continue;
-      if (!kept.some((k) => beaten(j, k))) kept.push(j);
+      if (onFoot && j.buses && beaten(j, onFoot, p.arriveBy)) continue;
+      if (!kept.some((k) => beaten(j, k, p.arriveBy))) kept.push(j);
     }
     return kept;
   };
@@ -522,7 +561,8 @@ export function findJourneys(p: Problem): Journey[] {
   let t = t0, lines = new Set<string>();
   while (
     t <= t0 + WINDOW_MS ||
-    (t <= t0 + MAX_WAIT_MS && reached().length < ENOUGH)
+    (t < Infinity &&
+      reached().length < (t <= t0 + MAX_WAIT_MS ? ENOUGH : 1))
   ) {
     const js = explore(t);
     if (t === t0) {

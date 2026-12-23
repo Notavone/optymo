@@ -962,6 +962,17 @@ Deno.test("cutPath : la partie du tracé entre deux arrêts, la bonne s'il repas
     [47, 6],
     [47.005, 6],
   ]);
+  // Boucle de 750 m avant de revenir au terminus, desservie par l'arrêt du coin : la partie en fait le tour.
+  const boucle = measure([
+    p(47, 6),
+    p(47, 6.02),
+    p(47.002, 6.02),
+    p(47.002, 6.022),
+    p(47, 6.022),
+    p(47, 6.02),
+  ]);
+  const tour = [p(47, 6), p(47, 6.022), p(47, 6.02)];
+  assert(cutPath(boucle, tour).some((x) => x.lng === 6.022));
   const ailleurs = [p(48, 6), p(48, 6.01)];
   assertEquals(cutPath(m, ailleurs), ailleurs);
 });

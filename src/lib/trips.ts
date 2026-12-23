@@ -1,13 +1,24 @@
 import { useEffect, useState } from "react";
-import type { Trip, TripAnswer, TripLeg, TripMode } from "../../shared/trips.ts";
+import { MAX_TRANSFERS, type Trip, TRIP_MODES, type TripAnswer, type TripLeg, type TripMode } from "../../shared/trips.ts";
 import { HttpError, postJson } from "./api.ts";
 import { locate, locateError } from "./geolocate.ts";
 import { type Place, placeKey, placeOf } from "./places.ts";
+import { href } from "./route.ts";
 
 /** `at` : heure choisie, au format d'un champ datetime-local. */
 export type TripOptions = { when: "now" | "leave" | "arrive"; at: string; modes: TripMode[]; maxTransfers: number };
 // Gardées d'une recherche à l'autre, comme le cadrage de la carte.
 let saved: TripOptions = { when: "now", at: "", modes: ["bus", "velo", "pied"], maxTransfers: 2 };
+// Le dernier trajet ouvert, avec ses rues. On en a besoin en chemin, quand il n'est plus proposé ou que le réseau manque.
+let opened: { key: string; trip: Trip; paths: TripAnswer["paths"]; at: number } | null = null;
+
+/** Les options dans l'adresse de la page, pour qu'un lien ou un rechargement refasse la même recherche. */
+const optionsKey = ({ when, at, modes, maxTransfers }: TripOptions) => [when, when === "now" ? "" : at, modes.join("-"), maxTransfers].join("_");
+function optionsOf(key: string | undefined): TripOptions | null {
+  const [, when, at, modes, n] = key?.match(/^(now|leave|arrive)_([\dT:-]*)_([a-z-]*)_(\d)$/) ?? [];
+  if (!when || Number(n) > MAX_TRANSFERS || (when !== "now" && isNaN(Date.parse(at)))) return null;
+  return { when: when as TripOptions["when"], at, modes: TRIP_MODES.filter((m) => modes.split("-").includes(m)), maxTransfers: Number(n) };
+}
 
 const MIN = 60_000;
 export const minutes = (s: number) => Math.max(1, Math.round(s / 60));
@@ -48,29 +59,41 @@ const reason = (e: unknown) =>
 /** Trajets entre les deux lieux de l'adresse de la page (`parts`, après « trajet »), et celui qui est choisi. null : pas de recherche. */
 export function useTrips(parts: string[] | null) {
   const from = parts ? placeOf(parts[0] ?? "ici") : null, to = parts ? placeOf(parts[1]) : null;
-  const [options, setOptions] = useState(saved);
+  const options = optionsOf(parts?.[2]) ?? saved, id = parts?.[3] ?? null;
   const [rev, setRev] = useState(0);
-  const [state, setState] = useState<{ key: string; answer: TripAnswer | null; error: string | null; at: number }>({ key: "", answer: null, error: null, at: 0 });
+  const [busy, setBusy] = useState(false);
+  const [state, setState] = useState<{ key: string; answer: TripAnswer | null; at: number | null; error: string | null }>({ key: "", answer: null, at: null, error: null });
   const same = from !== null && placeKey(from) === placeKey(to);
-  const ask = from && to && !same && options.modes.length > 0 && (options.when === "now" || options.at !== "");
+  const ask = from && to && !same && options.modes.length > 0;
   const key = ask ? JSON.stringify([from, to, options]) : "";
+  useEffect(() => { if (parts) saved = options; });
   useEffect(() => {
     if (!key) return;
     let closed = false;
-    const set = (answer: TripAnswer | null, error: string | null) => { if (!closed) setState({ key, answer, error, at: Date.now() }); };
+    setBusy(true);
     (async () => {
       const [a, b] = [await pointOf(from!), await pointOf(to!)];
       const { when, at, modes, maxTransfers } = options;
       return postJson<TripAnswer>("/api/trips", {
         from: a, to: b, modes, maxTransfers, arriveBy: when === "arrive", at: (when === "now" ? new Date() : new Date(at)).toISOString(),
       });
-    })().then((answer) => set(answer, null), (e) => set(null, reason(e)));
+    })().then(
+      (answer) => { if (!closed) setState({ key, answer, at: Date.now(), error: null }); },
+      // La même recherche garde ses trajets : mieux vaut les relire que rien.
+      (e) => { if (!closed) setState((s) => ({ ...(s.key === key ? s : { answer: null, at: null }), key, error: reason(e) })); },
+    ).finally(() => { if (!closed) setBusy(false); });
     return () => { closed = true; };
   }, [key, rev]);
 
-  const change = (o: Partial<TripOptions>) => setOptions((old) => (saved = { ...old, ...o }));
+  const page = (a: Place | null, b: Place | null, o = options, ...rest: string[]) => href("carte", "trajet", placeKey(a), placeKey(b), optionsKey(o), ...rest);
+  // Sans nouvelle page dans l'historique : le bouton Retour ne repasse pas par chaque réglage.
+  const change = (o: Partial<TripOptions>) => location.replace(page(from, to, { ...options, ...o }));
   const fresh = key !== "" && state.key === key;
   const answer = fresh ? state.answer : null;
+  const found = answer?.trips.find((t) => t.id === id);
+  const openKey = JSON.stringify([from, to, id]);
+  if (found) opened = { key: openKey, trip: found, paths: answer!.paths, at: state.at! };
+  const shown = opened?.key === openKey ? opened : null;
   /** Départs suivants (1) ou précédents (-1) : juste après ceux de la liste, ou une heure de l'autre côté. */
   const shift = (way: 1 | -1) => {
     const arrive = options.when === "arrive";
@@ -82,13 +105,15 @@ export function useTrips(parts: string[] | null) {
     change({ when: arrive ? "arrive" : "leave", at: localTime(Math.max(at, Date.now())) });
   };
   return {
-    from, to, same, options, change, shift, answer,
+    from, to, same, options, change, shift, answer, id, page,
     error: fresh ? state.error : null,
-    loading: key !== "" && !fresh,
+    loading: key !== "" && (busy || !fresh),
     at: fresh ? state.at : null,
-    reload: () => { setState((s) => ({ ...s, key: "" })); setRev((r) => r + 1); },
-    id: parts?.[2] ?? null,
-    trip: answer?.trips.find((t) => t.id === parts?.[2]) ?? null,
+    reload: () => setRev((r) => r + 1),
+    trip: shown?.trip ?? null,
+    paths: shown?.paths ?? [],
+    /** Heure du calcul, si le trajet ouvert n'est plus dans les dernières réponses. */
+    old: shown && !found ? shown.at : null,
   };
 }
 export type Trips = ReturnType<typeof useTrips>;

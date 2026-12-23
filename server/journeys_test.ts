@@ -1,5 +1,6 @@
 import { assert, assertEquals } from "@std/assert";
 import {
+  etasAhead,
   findJourneys,
   type Journey,
   nextRun,
@@ -8,7 +9,8 @@ import {
   runsBetween,
   withLive,
 } from "./journeys.ts";
-import type { GtfsTrip, Timetable } from "./timetable.ts";
+import type { Shape } from "./collector.ts";
+import type { GtfsTrip, Timetable, Trip } from "./timetable.ts";
 
 const MIN = 60_000;
 const T0 = Date.parse("2026-12-21T08:00:00+01:00");
@@ -102,6 +104,16 @@ Deno.test("plus d'une heure entre deux bus : seulement s'il n'y a rien d'autre",
   assertEquals(lignes(findJourneys(probleme([...attente, direct]))), ["3>"]);
 });
 
+Deno.test("tard le soir : le premier bus est proposé même s'il part dans plus de 6 h", () => {
+  const nuit = 8 * 60;
+  const runs = [
+    course("a", "3", [[0, nuit + 20], [9, nuit + 40]]),
+    course("b", "1", [[0, nuit + 5], [1, nuit + 10]]),
+    course("c", "2", [[1, nuit + 20], [9, nuit + 39.5]]),
+  ];
+  assertEquals(lignes(findJourneys(probleme(runs))), ["3>"]);
+});
+
 Deno.test("correspondance à pied : le temps de marche compte, la marche totale aussi", () => {
   const foot: [number, number][][] = Array.from({ length: 10 }, () => []);
   foot[1] = [[2, 4 * MIN]];
@@ -120,6 +132,14 @@ Deno.test("arriver à : le dernier trajet qui arrive à temps, jamais après", (
   );
   const js = findJourneys(probleme(runs, { at: at(39), arriveBy: true }));
   assertEquals(js.map(minutes), [[21, 38], [11, 28], [1, 18]]);
+});
+
+Deno.test("arriver à : partir tout de suite reste proposé, de justesse", () => {
+  const p = { at: at(20), arriveBy: true, earliest: T0 };
+  const js = (depart: number) =>
+    findJourneys(probleme([course("a", "1", [[0, depart], [9, 15]])], p));
+  assertEquals(js(3.5).map((j) => [...minutes(j), j.tight]), [[0, 18, true]]);
+  assertEquals(js(2.5), []); // moins d'une minute à l'arrêt
 });
 
 Deno.test("arriver à : même correspondance qu'en partant, dans l'ordre", () => {
@@ -208,6 +228,24 @@ Deno.test("plusieurs lignes : chacune est proposée, même moins bonne", () => {
   assertEquals(new Set(lignes(js)), new Set(["1>", "2>"])); // la 3 part avant et arrive après
 });
 
+Deno.test("même bus d'arrivée : on part par le dernier qui le permet ; un long détour pour marcher un peu moins est écarté", () => {
+  const suite = course("c", "2", [[1, 40], [9, 50]]);
+  const js = findJourneys(probleme([
+    course("a", "1", [[0, 5], [1, 10]]),
+    course("b", "1", [[0, 15], [1, 20]]),
+    suite,
+  ]));
+  assertEquals(js.map(minutes), [[11, 53]]);
+  const loin: Partial<Problem> = {
+    to: { stops: [[9, 13 * MIN], [8, 7 * MIN]], stations: [] },
+  };
+  const detour = [
+    course("a", "1", [[0, 5], [9, 20]]),
+    course("b", "2", [[9, 70], [8, 80]]),
+  ];
+  assertEquals(lignes(findJourneys(probleme(detour, loin))), ["1>"]);
+});
+
 Deno.test("nextRun : le prochain bus du même arrêt au même arrêt", () => {
   const runs = [
     course("a", "1", [[0, 10], [5, 15]]),
@@ -235,6 +273,24 @@ Deno.test("withLive : retard des voisins aux arrêts sans code, arrêts passés 
   assertEquals(retards(live([["d", at(18)]], 14)), [NaN, NaN, NaN, 3, 3]);
   assertEquals(retards(live([["b", at(6)], ["d", at(18)]])), [NaN, 1, 2, 3, 3]);
   assertEquals(live([["z", at(18)]]), run);
+});
+
+Deno.test("etasAhead : au terminus l'heure de départ, en route les arrêts devant, rien pour une course déjà finie", () => {
+  const stops = [0, 500, 900].map((along, i) => ({ code: "abc"[i], along }));
+  const bus = (along: number) => ({ shape: { stops } as Shape, along });
+  const trip = {
+    midnight: T0,
+    gtfs: { dep: 10 * 60 },
+    times: new Map([["b", { arr: at(12), dep: at(12), first: false }]]),
+  } as unknown as Trip;
+  const essai = (along: number, now: number, retard: number, sure = true) =>
+    etasAhead(trip, sure, bus(along), at(now), (k) => at(10 + 2 * k + retard))
+      .map(([code, t]) => [code, (t - T0) / MIN]);
+  assertEquals(essai(2, 5, -5), [["a", 10]]); // attend, 2 m après l'arrêt
+  assertEquals(essai(300, 9, -1), [["b", 11], ["c", 13]]); // parti en avance
+  assertEquals(essai(2, 11, 1), [["b", 13], ["c", 15]]);
+  assertEquals(essai(2, 40, 29), [["b", 41], ["c", 43]]);
+  assertEquals(essai(2, 40, 29, false), []);
 });
 
 Deno.test("un bus en retard fait rater la correspondance prévue à l'horaire", () => {

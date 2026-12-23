@@ -1,7 +1,7 @@
-import { type ReactNode, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { MAX_TRANSFERS, type Trip, type TripMode } from "../../shared/trips.ts";
 import { type BikeStation, type Stop, time } from "../lib/api.ts";
-import { findPlaces, FOUND_HERE, type Found, type Place, placeKey, useAddresses } from "../lib/places.ts";
+import { findPlaces, FOUND_HERE, type Found, type Place, useAddresses } from "../lib/places.ts";
 import { href } from "../lib/route.ts";
 import { dayOf, duration, localTime, minutes, type TripOptions, type Trips, warnings } from "../lib/trips.ts";
 import PlaceList from "./PlaceList.tsx";
@@ -26,20 +26,23 @@ function PlaceField({ label, icon, place, stops, bikes, to, onEditing }: {
   const addresses = useAddresses(q ?? "");
   const first: Found | undefined = q?.trim() ? local[0] ?? addresses.found?.[0] : undefined;
   const edit = (v: string | null) => { setQ(v); onEditing(v !== null); };
+  const close = () => { edit(null); input.current?.blur(); }; // au clavier, c'est le lien choisi qui a le focus
+  useEffect(() => () => onEditing(false), [onEditing]); // page quittée champ ouvert : `onBlur` n'a pas lieu
   return (
-    <div onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) edit(null); }}>
+    // Changer de fenêtre fait perdre le focus sans changer d'élément actif : on garde alors la frappe.
+    <div onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget) && e.target !== document.activeElement) edit(null); }}>
       <label className="flex min-h-11 items-center gap-2 rounded-md bg-brume px-3">
         <span className="text-ardoise">{icon}</span>
         <span className="sr-only">{label}</span>
-        <input ref={input} type="text" autoComplete="off" value={q ?? place?.nom ?? ""} onFocus={() => edit("")} onChange={(e) => edit(e.target.value)}
+        <input ref={input} type="text" autoComplete="off" value={q ?? place?.nom ?? ""} onFocus={() => { if (q === null) edit(""); }} onChange={(e) => edit(e.target.value)}
           placeholder={q === null || !place ? label : place.nom}
           onKeyDown={(e) => {
             if (e.key === "Enter" && first) location.hash = to(first.place);
-            if (e.key === "Escape" || (e.key === "Enter" && first)) input.current?.blur();
+            if (e.key === "Escape" || (e.key === "Enter" && first)) close();
           }}
           className="h-11 min-w-0 flex-1 bg-transparent text-ellipsis outline-none placeholder:text-ardoise" />
       </label>
-      {q !== null && <PlaceList local={local} addresses={addresses} to={(x) => to(x.place)} onPick={() => input.current?.blur()} />}
+      {q !== null && <PlaceList local={local} addresses={addresses} to={(x) => to(x.place)} onPick={close} />}
     </div>
   );
 }
@@ -57,7 +60,7 @@ function Options({ options, change }: Pick<Trips, "options" | "change">) {
       </div>
       {options.when !== "now" && (
         <input type="datetime-local" aria-label={options.when === "leave" ? "Partir à" : "Arriver à"} value={options.at} min={localTime(Date.now())}
-          onChange={(e) => change({ at: e.target.value })} className="h-11 w-full rounded-md border border-trait bg-white px-3" />
+          onChange={(e) => { if (e.target.value) change({ at: e.target.value }); }} className="h-11 w-full rounded-md border border-trait bg-white px-3" />
       )}
       <div role="group" aria-label="Se déplacer avec" className="grid grid-cols-2 gap-2">
         {MODES.map(({ mode, label, icon }) => {
@@ -82,7 +85,7 @@ function Options({ options, change }: Pick<Trips, "options" | "change">) {
 }
 
 const summary = ({ when, at, modes, maxTransfers }: TripOptions) => [
-  when === "now" || !at ? "Maintenant" : `${when === "leave" ? "Partir" : "Arriver"} ${[dayOf(at), time(at)].filter(Boolean).join(" ")}`,
+  when === "now" ? "Maintenant" : `${when === "leave" ? "Partir" : "Arriver"} ${[dayOf(at), time(at)].filter(Boolean).join(" ")}`,
   MODES.filter((m) => modes.includes(m.mode)).map((m) => m.label).join(", ") || "Aucun mode",
   ...(modes.includes("bus") ? [transfers(maxTransfers)] : []),
 ].join(" · ");
@@ -117,10 +120,9 @@ const small = "flex min-h-11 flex-1 items-center justify-center gap-1.5 rounded-
 
 /** Barre de recherche dépliée en itinéraire : les lieux, les options, puis les trajets. Repliée une fois un trajet choisi. */
 export default function TripSearch({ trips, stops, bikes, colors }: { trips: Trips; stops: Stop[]; bikes: BikeStation[]; colors: Colors }) {
-  const { from, to, options, answer, error, loading } = trips;
+  const { from, to, options, answer, error, loading, page } = trips;
   const [editing, setEditing] = useState(false); // un champ ouvert : ses propositions prennent la place des trajets
   const [open, setOpen] = useState(false); // options, sur téléphone
-  const page = (a: Place | null, b: Place | null, ...id: string[]) => href("carte", "trajet", placeKey(a), placeKey(b), ...id);
   if (trips.trip) {
     return (
       <a href={page(from, to)} title="Revenir aux trajets proposés"
@@ -161,17 +163,17 @@ export default function TripSearch({ trips, stops, bikes, colors }: { trips: Tri
           {loading && <p role="status" className="text-ardoise">Calcul des trajets…</p>}
           {error && <p role="alert" className="text-vide">{error}</p>}
           {answer && !answer.timetable && options.modes.includes("bus") && <p className="mb-2 text-vide">Aucun horaire de bus publié pour ce jour.</p>}
-          {answer && trips.id && <p className="mb-2 text-ardoise">Ce trajet n'est plus proposé. Voici les autres.</p>}
+          {answer && trips.id && !loading && <p className="mb-2 text-ardoise">Ce trajet n'est plus proposé. Voici les autres.</p>}
           {answer && !answer.trips.length && <p className="text-ardoise">Aucun trajet trouvé. Essayez une autre heure, un autre mode ou plus de correspondances.</p>}
           {answer && (
             <ul className="space-y-2">
-              {answer.trips.map((t) => <li key={t.id}><Result trip={t} to={page(from, to, t.id)} colors={colors} /></li>)}
+              {answer.trips.map((t) => <li key={t.id}><Result trip={t} to={page(from, to, options, t.id)} colors={colors} /></li>)}
             </ul>
           )}
           {(answer || error) && (
             <div className="mt-2 flex flex-wrap items-center">
               {answer && <button type="button" className={small} disabled={options.when === "now"} onClick={() => trips.shift(-1)}>Plus tôt</button>}
-              <button type="button" className={small} onClick={trips.reload}><Icon name="actualiser" />Actualiser</button>
+              <button type="button" className={small} disabled={loading} onClick={trips.reload}><Icon name="actualiser" />Actualiser</button>
               {answer && <button type="button" className={small} onClick={() => trips.shift(1)}>Plus tard</button>}
               <Updated at={answer && trips.at} className="w-full text-center" />
             </div>

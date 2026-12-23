@@ -8,7 +8,7 @@ const GTFS_URL =
   "https://www.data.gouv.fr/api/1/datasets/r/797c424e-7d28-4e65-84f6-6677e47d8a6e";
 export const GTFS_FILE = "data/gtfs.zip";
 const STOP_MATCH_M = 50; // arrêt GTFS -> notre arrêt (code `ar=`) le plus proche
-const TRIP_MATCH_MS = 15 * 60_000; // écart maximal entre la position du bus et l'horaire de sa course
+export const TRIP_MATCH_MS = 15 * 60_000; // écart maximal entre la position du bus et l'horaire de sa course
 const BLOCK_MATCH_MS = 8 * 60_000; // écart moyen maximal entre les passages d'un bus et son service voiture
 const LATE_MATCH_MS = 25 * 60_000; // le même pour un bus très en retard, qui n'est jamais en avance de plus de EARLY_MS
 const EARLY_MS = 3 * 60_000;

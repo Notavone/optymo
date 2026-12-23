@@ -56,7 +56,7 @@ import {
   recentReports,
 } from "./reports.ts";
 import { currentLines, matchStats } from "./roadMatch.ts";
-import { type Live, tripWindow } from "./journeys.ts";
+import { etasAhead, type Live, tripWindow } from "./journeys.ts";
 import type { BikeTable } from "./tripWorker.ts";
 import {
   inZone,
@@ -160,6 +160,8 @@ let timetable: Timetable | null = null;
 const refreshTimetable = () =>
   inWorker<Timetable | null>("refreshTimetable").then((t) => {
     timetable = t ?? timetable;
+    // Premier démarrage pendant une panne de data.gouv.fr : ni horaires ni trajets, sans attendre demain.
+    if (!timetable) setTimeout(refreshTimetable, 10 * 60_000);
     prepareTrips();
   })
     .catch((e) => console.error("GTFS :", e.message));
@@ -918,17 +920,20 @@ function liveTrips(): Live[] {
   };
   // Course sûre (`run`) d'abord : deux bus proches peuvent avoir la même d'après leur position.
   for (const me of all.toSorted((a, b) => Number(!a.run) - Number(!b.run))) {
-    const { shape_id, stops } = me.shape;
-    const trip = [me.run, me.trip].find((x) => x?.gtfs.shape_id === shape_id);
+    const trip = [me.run, me.trip].find((x) =>
+      x?.gtfs.shape_id === me.shape.shape_id
+    );
     if (!trip) continue;
-    const start = trip.midnight + trip.gtfs.dep * 1000;
     add(
       trip,
       me.b.pupitre,
-      stops.flatMap(({ code, along }, k): [string, number][] => {
-        const eta = along < me.along ? null : estimate(me, all, k)?.eta;
-        return eta ? [[code, k ? eta : Math.max(eta, start)]] : [];
-      }),
+      etasAhead(
+        trip,
+        trip === me.run,
+        me,
+        now,
+        (k) => estimate(me, all, k)?.eta,
+      ),
     );
   }
   for (const b of buses) {
@@ -942,6 +947,9 @@ function liveTrips(): Live[] {
       me,
     );
     if (!r) continue;
+    // Déjà en route, mais hors de son tracé : `returnTrip` le remettrait au départ. L'horaire est bien plus juste.
+    const last = me ? undefined : lastPass(b, passes);
+    if (last && last.stop_code !== r.shape.stops[0].code) continue;
     add(
       r.trip,
       b.pupitre,

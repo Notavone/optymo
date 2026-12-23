@@ -161,7 +161,7 @@ export default function MapView({ lines, colors, parts }: { lines: Line[]; color
   const [searching, setSearching] = useState(false);
   const recenter = useRef(() => {});
   const trips = useTrips(kind === "trajet" ? parts.slice(1) : null);
-  const { trip, answer } = trips;
+  const { trip, paths } = trips;
   const toggle = (k: Layer) => setLayers((l) => (saved.layers = { ...l, [k]: !l[k] }));
 
   // Lignes urbaines : tracés "UN…" chez Optymo. Le reste est suburbain ("SN…", ou la 84, sans tracé).
@@ -183,7 +183,7 @@ export default function MapView({ lines, colors, parts }: { lines: Line[]; color
   const coming = new Set(trip ? rides.flatMap((l) => l.pupitre ?? []) : bus ? [bus.pupitre] : arrivals.rows.flatMap((r) => (r.ours ? [r.ours.pupitre] : [])));
   const lignes = new Set(bus ? [bus.ligne] : arrivals.rows.map((r) => r.ligne));
   const focused = trip !== null || bus !== undefined || (stop !== undefined && arrivals.rows.length > 0);
-  const points = trip ? trip.legs.flatMap((l) => answer!.paths[l.path])
+  const points = trip ? trip.legs.flatMap((l) => paths[l.path])
     : [stop, station, bus?.estimated ?? bus].flatMap((x): [number, number][] => (x ? [[x.lat, x.lng]] : []));
   // Un bus suivi vers un arrêt : attendre d'avoir les deux points avant de cadrer.
   const waiting = (stopCode && !stop) || (kind === "arret" && followed && !buses);
@@ -210,8 +210,10 @@ export default function MapView({ lines, colors, parts }: { lines: Line[]; color
         <ZoomControl position="topright" zoomInTitle="Zoomer" zoomOutTitle="Dézoomer" />
         <Camera target={waiting ? "" : parts.join("/")} points={waiting ? [] : points} follow={kind === "bus" ? id : undefined} recenter={recenter} onZoom={setZoom} />
         <LineLayer lines={shownLines} colors={colors} front={focused ? lignes : null} width={focused ? 4.5 : 3.5} />
-        {trip && <TripLayer trip={trip} paths={answer!.paths} colors={colors} />}
         {/* De bas en haut, quel que soit l'ordre de chargement : tracés (calque 400), bus, arrêts et leurs vélos. */}
+        <Pane name="trajet" style={{ zIndex: 420 }} />
+        {/* Après son calque : un trajet déjà ouvert se dessine dès l'affichage. Clé : ses tracés s'empilent dans l'ordre de création. */}
+        {trip && <TripLayer key={trip.id} trip={trip} paths={paths} colors={colors} />}
         <Pane name="bus" style={{ zIndex: 430 }} />
         <Pane name="velos-joints" style={{ zIndex: 440 }} />
         <Pane name="arrets" style={{ zIndex: 450 }}>
@@ -293,7 +295,17 @@ export default function MapView({ lines, colors, parts }: { lines: Line[]; color
       )}
       {trip && (
         <Panel key={trip.id} title={`${time(trip.start)} – ${time(trip.end)}`}
-          footer={<button type="button" className={`${secondary} w-full`} onClick={trips.reload}><Icon name="actualiser" />Actualiser ce trajet</button>}>
+          footer={(
+            <button type="button" className={`${secondary} w-full`} disabled={trips.loading} onClick={trips.reload}>
+              <Icon name="actualiser" />{trips.loading ? "Actualisation…" : "Actualiser ce trajet"}
+            </button>
+          )}>
+          {trips.error && <p role="alert" className="mb-3 text-vide">{trips.error}</p>}
+          {trips.old !== null && !trips.loading && (
+            <p role="status" className="mb-3 rounded-md bg-brume px-3 py-2 text-sm">
+              Heures calculées à {time(new Date(trips.old).toISOString())}. Ce trajet a commencé ou n'est plus proposé, elles ne changeront plus.
+            </p>
+          )}
           <TripDetail trip={trip} colors={colors} />
         </Panel>
       )}

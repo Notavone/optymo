@@ -102,7 +102,9 @@ function metersTo(
     return m <= max ? m : null;
   });
 }
-const ms = (mode: Mode, meters: number) => meters / SPEED[mode] * 1000;
+// Arrondie : des fractions de ms, additionnées dans un autre ordre, faisaient arriver un trajet trop tard d'un cheveu.
+const ms = (mode: Mode, meters: number) =>
+  Math.round(meters / SPEED[mode] * 1000);
 /** [rang, durée] des lieux à moins de `max` m à pied. */
 const around = (
   s: Streets | null,
@@ -394,8 +396,13 @@ export function trips(
         },
     };
   };
+  // La date en fait partie : le même bus passe tous les jours, et l'adresse d'un trajet s'envoie.
+  const dayOf = (j: Journey) => {
+    const bus = j.steps.find((x) => x.kind === "bus");
+    return bus?.kind === "bus" ? bus.run.midnight : iso(j.start).slice(0, 10);
+  };
   const tripOf = (j: Journey): Trip => ({
-    id: idOf(j.key),
+    id: idOf(`${dayOf(j)}|${j.key}`),
     start: iso(j.start),
     end: iso(j.end),
     walk: Math.round(j.walk / 1000),

@@ -110,19 +110,21 @@ function pointAt({ path, lengths }: Measured, along: number) {
   };
 }
 
-// Partie d'un tracé qui passe par `points` dans l'ordre, du premier au dernier. S'il repasse au même endroit, la partie dont
-// la longueur s'approche le plus de celle qui relie ces points. Sans passage dans ce sens, la ligne droite d'un point à l'autre.
+// Partie d'un tracé qui passe par `points` dans l'ordre, du premier au dernier. S'il repasse au même endroit, on suit les
+// points un à un depuis chaque passage du premier, et on garde la partie dont la longueur s'approche le plus de celle qui les
+// relie. Si le tracé ne les suit pas, la ligne droite d'un point à l'autre.
 function cutPath(m: Measured, points: Coords[]): Coords[] {
   const direct = measure(points).lengths.at(-1)!;
   let best: [number, number] | null = null, gap = Infinity;
-  const [from, to] = [points[0], points.at(-1)!].map((p) =>
-    passesOnPath(m.path, p)
-  );
-  for (const a of from) {
-    for (const b of to) {
-      const d = Math.abs(b.along - a.along - direct);
-      if (b.along > a.along && d < gap) [best, gap] = [[a.along, b.along], d];
+  const [from, ...rest] = points.map((p) => passesOnPath(m.path, p));
+  for (const { along: a } of from) {
+    let b: number | undefined = a;
+    for (const passes of rest) {
+      b = passes.find((x) => b !== undefined && x.along > b)?.along;
     }
+    if (b === undefined) continue;
+    const d = Math.abs(b - a - direct);
+    if (d < gap) [best, gap] = [[a, b], d];
   }
   if (!best) return points;
   const [a, b] = best;
