@@ -63,6 +63,9 @@ const { recordStop, lastPages, feedReads, shapesByLine } = startCollector(
       .finally(() => tracks = loadTracks()),
 );
 const app = express();
+// Derrière Traefik (docker-compose.yml) : vraie IP des visiteurs et HTTPS, lus dans ses en-têtes. En accès direct, un
+// visiteur pourrait les inventer.
+if (Deno.env.get("OPTYMO_HOST")) app.set("trust proxy", 1);
 app.use(express.json());
 
 const minutesAgo = (m: number) =>

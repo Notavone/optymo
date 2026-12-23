@@ -122,8 +122,8 @@ export function removeFavorite(
     .run(userId, kind, code);
 }
 
-// shortcut: essais comptés par IP et en mémoire ; derrière un proxy tous les visiteurs ont la même, régler alors
-// `trust proxy` dans Express.
+// shortcut: essais comptés par IP et en mémoire, avec un seul proxy devant (`trust proxy` dans main.ts) ; en ajouter un
+// autre (Cloudflare...) demande d'augmenter ce nombre.
 const MAX_TRIES = 20, WINDOW_MS = 15 * 60_000;
 const tries = new Map<string, { n: number; until: number }>();
 /** Compte un essai de connexion ou d'inscription ; vrai au-delà de 20 par IP en 15 min. */

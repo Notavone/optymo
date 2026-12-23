@@ -57,7 +57,13 @@ data/               base, modèles, horaires et certificats (créé au lancement
 
 ## Installer sur un serveur (Docker, Portainer)
 
-`docker-compose.yml` construit l'image (site et serveur) et relance le conteneur après un plantage ou un redémarrage de la machine. Les données restent hors de l'image, dans `/opt/optymo/data` ; la variable `OPTYMO_DATA` donne un autre chemin, absolu.
+`docker-compose.yml` construit l'image (site et serveur) et relance le conteneur après un plantage ou un redémarrage de la machine. Les données restent hors de l'image, dans `/opt/optymo/data`. Le site passe par un Traefik déjà en place : réseau Docker `traefik-public`, entrée `websecure`, certificats `letsencrypt`.
+
+| Variable de la stack | Rôle |
+| --- | --- |
+| `OPTYMO_HOST` | nom de domaine du site, sans `https://` (obligatoire) |
+| `OPTYMO_PORT` | port du serveur dans le conteneur (8000 par défaut) |
+| `OPTYMO_DATA` | chemin absolu des données (`/opt/optymo/data` par défaut) |
 
 1. Sur le serveur, créer le dossier :
 
@@ -71,9 +77,9 @@ data/               base, modèles, horaires et certificats (créé au lancement
    scp -r data <utilisateur>@<ip du serveur>:/opt/optymo/
    ```
 
-3. Dans Portainer : *Stacks > Add stack > Repository*, avec l'URL du dépôt, la référence `refs/heads/main` et le fichier `docker-compose.yml`. Le dépôt est privé : activer *Authentication* avec un jeton GitHub limité à ce dépôt, en lecture (*Contents: read*).
+3. Dans Portainer : *Stacks > Add stack > Repository*, avec l'URL du dépôt, la référence `refs/heads/main` et le fichier `docker-compose.yml`. Le dépôt est privé : activer *Authentication* avec un jeton GitHub limité à ce dépôt, en lecture (*Contents: read*). Ajouter `OPTYMO_HOST` dans *Environment variables*.
 
-Le site est sur `http://<ip du serveur>:8000`. Pour mettre à jour : *Pull and redeploy* dans la stack. Sans Portainer : `docker compose up -d --build` depuis un clone du dépôt.
+Le site est sur `https://<OPTYMO_HOST>` ; aucun port n'est ouvert sur le serveur lui-même. Pour mettre à jour : *Pull and redeploy* dans la stack. Sans Portainer : `OPTYMO_HOST=<domaine> docker compose up -d --build` depuis un clone du dépôt.
 
 Ne pas rallumer l'ancien serveur ensuite : les deux bases divergeraient et Optymo serait interrogé en double.
 
