@@ -1,18 +1,21 @@
 import L from "leaflet";
-import { type ReactNode, type RefObject, useEffect, useMemo, useRef, useState } from "react";
+import { type RefObject, useEffect, useMemo, useRef, useState } from "react";
 import { CircleMarker, MapContainer, Marker, Pane, TileLayer, Tooltip, useMap, useMapEvents, ZoomControl } from "react-leaflet";
 import { type Arrivals, minutesTo, useArrivals } from "../lib/arrivals.ts";
-import { type BikeStation, type Bus, type Line, type Next, nextUrl, norm, type Stop, time, useNow, usePoll } from "../lib/api.ts";
+import { type BikeStation, type Bus, type Line, type Next, nextUrl, type Stop, time, useNow, usePoll } from "../lib/api.ts";
 import BusMarker, { shownAt, useShownAlong } from "../components/BusMarker.tsx";
 import FindBus from "../components/FindBus.tsx";
+import Finder from "../components/Finder.tsx";
 import { useFavorites } from "../lib/favorites.ts";
 import LineLayer from "../components/LineLayer.tsx";
 import LineStops, { isUrban } from "../components/LineStops.tsx";
+import MapShortcuts from "../components/MapShortcuts.tsx";
 import { bikeIcon, joinedBikeIcon, stopsByStation, tooClose } from "../lib/mapIcons.ts";
+import Panel from "../components/Panel.tsx";
 import { go, href } from "../lib/route.ts";
 import StationDetail from "../components/StationDetail.tsx";
 import StopDetail from "../components/StopDetail.tsx";
-import { calm, type Colors, FavoriteButton, Icon, LineBadge, SearchField, secondary, Star, Updated } from "../components/ui.tsx";
+import { calm, type Colors, FavoriteButton, Icon, LineBadge, secondary, Updated } from "../components/ui.tsx";
 
 export const OSM = {
   attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
@@ -127,25 +130,6 @@ function BusDetail({ bus, lines, colors }: { bus: Bus; lines: Line[]; colors: Co
   );
 }
 
-/** Panneau de la sélection : à gauche sur grand écran, feuille en bas sur téléphone. */
-function Panel({ title, badge, action, footer, children }: {
-  title: string; badge?: ReactNode; action?: ReactNode; footer?: ReactNode; children: ReactNode;
-}) {
-  return (
-    <section aria-label={title}
-      className="absolute inset-x-0 bottom-0 z-20 flex max-h-[55%] flex-col rounded-t-xl bg-white shadow-flottant md:inset-x-auto md:top-20 md:bottom-auto md:left-4 md:max-h-[calc(100%-6rem)] md:w-96 md:rounded-lg">
-      <header className="flex items-center gap-2 border-b border-trait py-2 pr-2 pl-4">
-        {badge}
-        <h2 className="min-w-0 flex-1 text-2xl leading-tight">{title}</h2>
-        {action}
-        <a href={href("carte")} aria-label="Fermer" title="Fermer" className="grid size-11 place-items-center rounded-md hover:bg-azur-50"><Icon name="close" /></a>
-      </header>
-      <div className="min-h-0 flex-1 overflow-y-auto p-4">{children}</div>
-      {footer && <footer className="border-t border-trait p-3">{footer}</footer>}
-    </section>
-  );
-}
-
 /** Lien entre un arrêt et la station vélo d'à côté. */
 function Neighbour({ icon, to, name, m, info }: { icon: "velos" | "arrets"; to: string; name: string; m: number; info?: string }) {
   return (
@@ -160,63 +144,6 @@ function Neighbour({ icon, to, name, m, info }: { icon: "velos" | "arrets"; to: 
   );
 }
 
-/** Recherche d'un arrêt ou d'une station et, si rien n'est choisi (`shortcuts`), « Je suis dans un bus » et les favoris. */
-function Finder({ stops, bikes, shortcuts, error }: { stops: Stop[]; bikes: BikeStation[]; shortcuts: boolean; error: boolean }) {
-  const [q, setQ] = useState("");
-  const fav = useFavorites();
-  const n = norm(q.trim());
-  const found = !n ? [] : [
-    ...stops.map((s) => ({ kind: "arret", code: s.code, nom: s.nom, info: "Arrêt de bus" })),
-    ...bikes.map((s) => ({ kind: "velo", code: s.code, nom: s.nom, info: s.available === null ? "Station vélo" : `Station vélo, ${s.available} disponibles` })),
-  ].filter((x) => norm(x.nom).includes(n))
-    .sort((a, b) => Number(norm(b.nom).startsWith(n)) - Number(norm(a.nom).startsWith(n)))
-    .slice(0, 8);
-  const chip = "flex min-h-11 shrink-0 items-center gap-1.5 rounded-md bg-white px-3 font-semibold shadow-flottant hover:bg-azur-50";
-  const favStops = fav.stops.flatMap((c) => stops.find((s) => s.code === c) ?? []);
-  const favBikes = fav.bikes.flatMap((c) => bikes.find((s) => s.code === c) ?? []);
-  return (
-    // Le vide à côté des raccourcis laisse passer les clics, vers la carte et le bouton de recentrage.
-    <div className="pointer-events-none absolute inset-x-3 top-3 z-30 *:pointer-events-auto md:right-auto md:left-4 md:top-4 md:w-96">
-      <div className="rounded-md shadow-flottant">
-        <SearchField value={q} onChange={setQ} label="Rechercher un arrêt ou une station vélo" placeholder="Arrêt ou station vélo"
-          onEnter={() => { if (found[0]) { go("carte", found[0].kind, found[0].code); setQ(""); } }} />
-      </div>
-      {n && (
-        <ul className="mt-1 overflow-hidden rounded-md bg-white shadow-flottant">
-          {found.length === 0 && <li className="p-3 text-ardoise">Aucun arrêt ni station à ce nom.</li>}
-          {found.map((x) => (
-            <li key={x.kind + x.code}>
-              <a href={href("carte", x.kind, x.code)} onClick={() => setQ("")}
-                className="flex min-h-11 items-center gap-3 px-3 py-1.5 -outline-offset-2 hover:bg-azur-50">
-                <Icon name={x.kind === "arret" ? "arrets" : "velos"} className="size-5 text-ardoise" />
-                <span><span className="block leading-tight font-semibold">{x.nom}</span><span className="text-sm text-ardoise">{x.info}</span></span>
-              </a>
-            </li>
-          ))}
-        </ul>
-      )}
-      {!n && shortcuts && <a className={`${chip} mt-2 w-fit`} href={href("carte", "ici")}><Icon name="bus" className="size-5 text-ardoise" />Je suis dans un bus</a>}
-      {!n && shortcuts && favStops.length + favBikes.length > 0 && (
-        <nav aria-label="Favoris" className="mt-2 flex gap-2 overflow-x-auto pb-4 [scrollbar-width:none] md:flex-wrap">
-          {favStops.map((s) => <a key={s.code} className={chip} href={href("carte", "arret", s.code)}><Star on className="size-4" />{s.nom}</a>)}
-          {favBikes.map((s) => (
-            <a key={s.code} className={chip} href={href("carte", "velo", s.code)}>
-              <Star on className="size-4" />{s.nom}
-              <span className="flex items-center gap-1 text-sm text-ardoise"><Icon name="velos" className="size-4" />{s.available ?? "?"}</span>
-            </a>
-          ))}
-        </nav>
-      )}
-      {/* À la suite, sans passer sous le bouton de recentrage ; sur grand écran, à droite de la recherche, hors du panneau. */}
-      {error && (
-        <p role="alert" className="mt-2 mr-14 w-fit rounded-md bg-white px-4 py-2 text-vide shadow-flottant md:absolute md:top-0 md:left-full md:mt-0 md:mr-0 md:ml-4 md:w-64">
-          Position des bus indisponible. Nouvel essai dans 15 s.
-        </p>
-      )}
-    </div>
-  );
-}
-
 export default function MapView({ lines, colors, parts }: { lines: Line[]; colors: Colors; parts: string[] }) {
   const [kind, id, followed] = parts;
   const stopCode = kind === "arret" ? id ?? null : null;
@@ -227,6 +154,7 @@ export default function MapView({ lines, colors, parts }: { lines: Line[]; color
   const fav = useFavorites();
   const [layers, setLayers] = useState(saved.layers);
   const [zoom, setZoom] = useState(saved.zoom);
+  const [searching, setSearching] = useState(false);
   const recenter = useRef(() => {});
   const toggle = (k: Layer) => setLayers((l) => (saved.layers = { ...l, [k]: !l[k] }));
 
@@ -314,7 +242,17 @@ export default function MapView({ lines, colors, parts }: { lines: Line[]; color
         className="absolute top-16 right-3 z-20 grid size-11 place-items-center rounded-md bg-white shadow-flottant hover:bg-azur-50 md:top-[5.5rem] md:right-2.5">
         <Icon name="recentrer" />
       </button>
-      <Finder stops={stops ?? []} bikes={bikes ?? []} shortcuts={!kind} error={error !== null} />
+      {/* Le vide à côté des raccourcis laisse passer les clics, vers la carte et le bouton de recentrage. */}
+      <div className="pointer-events-none absolute inset-x-3 top-3 z-30 *:pointer-events-auto md:right-auto md:left-4 md:top-4 md:w-96">
+        <Finder stops={stops ?? []} bikes={bikes ?? []} onSearching={setSearching} />
+        {!searching && !kind && <MapShortcuts stops={stops ?? []} bikes={bikes ?? []} />}
+        {/* À la suite, sans passer sous le bouton de recentrage ; sur grand écran, à droite de la recherche, hors du panneau. */}
+        {error !== null && (
+          <p role="alert" className="mt-2 mr-14 w-fit rounded-md bg-white px-4 py-2 text-vide shadow-flottant md:absolute md:top-0 md:left-full md:mt-0 md:mr-0 md:ml-4 md:w-64">
+            Position des bus indisponible. Nouvel essai dans 15 s.
+          </p>
+        )}
+      </div>
 
       {stop && (
         <Panel key={stop.code} title={stop.nom} action={<FavoriteButton kind="stops" code={stop.code} name={stop.nom} />}

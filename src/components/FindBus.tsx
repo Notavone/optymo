@@ -1,14 +1,11 @@
 import { useEffect, useState } from "react";
 import { busesAround } from "../../shared/busTrack.ts";
 import { type Bus, getJson } from "../lib/api.ts";
+import { locate } from "../lib/geolocate.ts";
 import { href } from "../lib/route.ts";
 import { type Colors, LineBadge, secondary } from "./ui.tsx";
 
 const MAX_ACCURACY_M = 500; // moins précise (ordinateur sans GPS), la position ne dit plus quel bus est proche
-
-const locate = () =>
-  new Promise<GeolocationPosition>((ok, fail) =>
-    navigator.geolocation.getCurrentPosition(ok, fail, { enableHighAccuracy: true, timeout: 15_000 }));
 
 /** Remplace la page : avec le bouton Retour, on reviendrait ici, qui rouvrirait aussitôt le bus. */
 const open = (bus: Bus) => location.replace(href("carte", "bus", bus.pupitre));
