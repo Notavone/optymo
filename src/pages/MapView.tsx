@@ -161,7 +161,7 @@ function Neighbour({ icon, to, name, m, info }: { icon: "velos" | "arrets"; to: 
 }
 
 /** Recherche d'un arrêt ou d'une station et, si rien n'est choisi (`shortcuts`), « Je suis dans un bus » et les favoris. */
-function Finder({ stops, bikes, shortcuts }: { stops: Stop[]; bikes: BikeStation[]; shortcuts: boolean }) {
+function Finder({ stops, bikes, shortcuts, error }: { stops: Stop[]; bikes: BikeStation[]; shortcuts: boolean; error: boolean }) {
   const [q, setQ] = useState("");
   const fav = useFavorites();
   const n = norm(q.trim());
@@ -206,6 +206,12 @@ function Finder({ stops, bikes, shortcuts }: { stops: Stop[]; bikes: BikeStation
             </a>
           ))}
         </nav>
+      )}
+      {/* À la suite, sans passer sous le bouton de recentrage ; sur grand écran, à droite de la recherche, hors du panneau. */}
+      {error && (
+        <p role="alert" className="mt-2 mr-14 w-fit rounded-md bg-white px-4 py-2 text-vide shadow-flottant md:absolute md:top-0 md:left-full md:mt-0 md:mr-0 md:ml-4 md:w-64">
+          Position des bus indisponible. Nouvel essai dans 15 s.
+        </p>
       )}
     </div>
   );
@@ -308,7 +314,7 @@ export default function MapView({ lines, colors, parts }: { lines: Line[]; color
         className="absolute top-16 right-3 z-20 grid size-11 place-items-center rounded-md bg-white shadow-flottant hover:bg-azur-50 md:top-[5.5rem] md:right-2.5">
         <Icon name="recentrer" />
       </button>
-      <Finder stops={stops ?? []} bikes={bikes ?? []} shortcuts={!kind} />
+      <Finder stops={stops ?? []} bikes={bikes ?? []} shortcuts={!kind} error={error !== null} />
 
       {stop && (
         <Panel key={stop.code} title={stop.nom} action={<FavoriteButton kind="stops" code={stop.code} name={stop.nom} />}
@@ -349,7 +355,6 @@ export default function MapView({ lines, colors, parts }: { lines: Line[]; color
         {layerButton("bikes", "Vélos", undefined)}
         <Updated at={busesAt} className="w-0 min-w-full px-3 pb-1.5" />
       </div>
-      {error && <p className="absolute inset-x-3 top-20 z-10 mx-auto w-fit rounded-md bg-white px-4 py-2 text-vide shadow-flottant" role="alert">Position des bus indisponible. Nouvel essai dans 15 s.</p>}
     </div>
   );
 }
