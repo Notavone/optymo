@@ -48,7 +48,7 @@ export async function refreshTimetable() {
   const courses = db.prepare(
     "SELECT ligne, course, shape_id, COUNT(*) AS n FROM arrivals WHERE arrived_at > ? GROUP BY ligne, course, shape_id",
   ).all(minutesAgo(28 * 1440)) as CourseCount[];
-  timetable = await loadTimetable(shapesFromDb(db), stops, courses) ?? timetable;
+  timetable = await loadTimetable(() => shapesFromDb(db), stops, courses) ?? timetable;
   return timetable;
 }
 

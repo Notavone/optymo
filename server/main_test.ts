@@ -19,6 +19,7 @@ import {
   positionTime,
   prunePassages,
   type Shape,
+  untilNight,
   waitingAt,
 } from "./collector.ts";
 import { horodateToIso, parseBikeStation, parsePassages } from "./optymo.ts";
@@ -948,6 +949,79 @@ Deno.test("parseGtfs garde les arrêts que nous ne connaissons pas, avec arrivé
     [["a", h(25), h(25)], [null, h(27), h(28)], ["c", h(30), h(30)]],
   );
   assertEquals([...t3.times.keys()], ["a", "c"]);
+});
+
+Deno.test("parseGtfs relie par le dessin un tracé qui change de numéro, au dernier publié", async () => {
+  const points = (id: string, ...lats: string[]) =>
+    lats.map((lat, i) => `${id},${lat},6.85000049,${i + 1}`).join("\n");
+  const nord = (shape_id: string, end: number): Shape => ({
+    ...BOUCLE,
+    shape_id,
+    path: [{ lat: 47.65, lng: 6.85 }, { lat: end, lng: 6.85 }],
+  });
+  const tt = await parseGtfs(
+    zipOf({
+      "stops.txt": "stop_id,stop_lat,stop_lon\nA,47.63,6.85\nC,47.64,6.85",
+      "trips.txt":
+        "route_id,service_id,trip_id,trip_headsign,block_id,shape_id\n1,S,t1,Cité,V1,UN61\n1,S,t2,Alpha,V1,UN62\n2,S,t3,Cité,V2,UN61b\n1,S,t4,Nord,V3,UN8",
+      "shapes.txt": [
+        "shape_id,shape_pt_lat,shape_pt_lon,shape_pt_sequence",
+        points("UN61", "47.63000049", "47.63999951"), // l'aller, sous un numéro que nous n'avons pas
+        points("UN62", "47.64000000", "47.63500000"), // demi-tour avant la fin : une autre variante
+        points("UN61b", "47.63000000", "47.64000000"), // même dessin, autre ligne
+        points("UN8", "47.65000000", "47.66000000"), // le GTFS garde le dessin d'avant les travaux
+      ].join("\n"),
+      "stop_times.txt":
+        `trip_id,arrival_time,departure_time,stop_id,stop_sequence
+t1,08:00:00,08:00:00,A,1
+t1,08:05:00,08:05:00,C,2
+t2,08:15:00,08:15:00,C,1
+t3,08:00:00,08:00:00,A,1
+t4,08:00:00,08:00:00,A,1`,
+      "calendar_dates.txt": "service_id,date,exception_type\nS,20261221,1",
+    }),
+    // Optymo a publié l'aller sous deux numéros ; les bus en direct suivent le dernier. Et il a modifié UN8, dont UN7 garde
+    // l'ancien dessin.
+    new Map([
+      ...TRACES,
+      ["UN9", { ...ALLER, shape_id: "UN9" }],
+      ["UN7", nord("UN7", 47.66)],
+      ["UN8", nord("UN8", 47.67)],
+    ]),
+    [{ code: "a", lat: 47.63, lng: 6.85 }, {
+      code: "c",
+      lat: 47.64,
+      lng: 6.85,
+    }],
+    // La destination affichée ne s'est encore vue que sous l'ancien numéro.
+    [
+      { ligne: "1", course: "Cité", shape_id: "UN5", n: 5 },
+      { ligne: "1", course: "Cité Mairie", shape_id: "UN1", n: 2 },
+    ],
+  );
+  assertEquals(
+    tt.blocks.flat().map((x) => [x.id, x.shape_id, x.course]),
+    [["t1", "UN9", "Cité Mairie"], ["t2", "", "Alpha"], ["t3", "", "Cité"], [
+      "t4",
+      "UN8",
+      "Nord",
+    ]],
+  );
+  // L'ancien numéro garde ses courses, pour les passages déjà enregistrés.
+  for (const id of ["UN1", "UN9"]) {
+    assertEquals(
+      findTrip(tt, { ...ALLER, shape_id: id }, 0, a8h(1))?.gtfs.id,
+      "t1",
+    );
+  }
+});
+
+Deno.test("untilNight : prochaines 4 h à Paris, même le jour d'un changement d'heure", () => {
+  const h = (iso: string) => untilNight(Date.parse(iso)) / 3600_000;
+  assertEquals(h("2026-12-24T01:00:00Z"), 2); // 2 h
+  assertEquals(h("2026-12-24T03:00:00Z"), 24); // 4 h pile : demain
+  assertEquals(h("2026-12-23T21:30:00Z"), 5.5); // 22 h 30
+  assertEquals(h("2027-03-27T21:00:00Z"), 5); // 22 h, la nuit est plus courte d'une heure
 });
 
 Deno.test("cutPath : la partie du tracé entre deux arrêts, la bonne s'il repasse au même endroit", () => {

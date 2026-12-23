@@ -78,7 +78,7 @@ const { recordStop, lastPages, feedReads, shapesByLine } = startCollector(
     ).catch((e) => console.error("recalage des tracés :", e.message))
       .finally(() => {
         tracks = loadTracks();
-        prepareTrips();
+        refreshTimetable(); // chaque nuit, et relié aux tracés du jour
       }),
 );
 const app = express();
@@ -155,7 +155,7 @@ const retrain = () =>
     ({ model, ml, bikeModel, bikeMl, at: modelAt } = r);
   }).catch((e) => console.error("entraînement :", e.message));
 setInterval(retrain, 3600_000);
-// Horaires théoriques (GTFS), rechargés chaque jour ; sans eux le modèle ignore seulement les attentes à l'horaire.
+// Horaires théoriques (GTFS), rechargés après chaque lecture des tracés ; sans eux le modèle ignore seulement les attentes à l'horaire.
 let timetable: Timetable | null = null;
 const refreshTimetable = () =>
   inWorker<Timetable | null>("refreshTimetable").then((t) => {
@@ -172,7 +172,6 @@ const prepareTrips = () =>
     .catch((e) => console.error("trajets :", e.message));
 // Entraînement après les horaires : sans eux, le ML n'aurait pas la variable de retard pendant toute une heure.
 refreshTimetable().then(retrain);
-setInterval(refreshTimetable, 24 * 3600_000);
 
 // Correction ML (features.ts) : servie en direct seulement si elle bat le modèle de médianes à la fois sur les 3 fenêtres
 // du backtest (`validateMl`, chaque heure) et sur les arrivées réelles de la dernière heure (`trackLive`).

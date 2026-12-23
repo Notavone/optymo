@@ -46,7 +46,13 @@ import {
   route,
   type Streets,
 } from "./streets.ts";
-import { GTFS_FILE, serviceDays, type Timetable, unzip } from "./timetable.ts";
+import {
+  GTFS_FILE,
+  gtfsPaths,
+  serviceDays,
+  type Timetable,
+  unzip,
+} from "./timetable.ts";
 
 // Supposées, pas mesurées : un marcheur moyen, un vélo électrique en ville avec ses arrêts aux feux.
 const SPEED = { foot: 4.5 / 3.6, bike: 15 / 3.6 }; // m/s
@@ -116,23 +122,6 @@ const around = (
     m === null ? [] : [[i, ms("foot", m)]]
   );
 
-/** Tracés du GTFS des courses dont nous n'avons pas le tracé (services scolaires, prochaine période). */
-async function gtfsPaths(wanted: Set<string>) {
-  const text = (await unzip(await Deno.readFile(GTFS_FILE))).get("shapes.txt");
-  const out = new Map<string, TripPoint[]>();
-  const [head, ...rows] = (text ?? "").trim().split(/\r?\n/);
-  const [id, lat, lng] = ["shape_id", "shape_pt_lat", "shape_pt_lon"].map((k) =>
-    head.split(",").indexOf(k)
-  );
-  for (const row of rows) { // déjà dans l'ordre
-    const v = row.split(",");
-    if (!wanted.has(v[id])) continue;
-    (out.get(v[id]) ?? out.set(v[id], []).get(v[id])!)
-      .push({ lat: Number(v[lat]), lng: Number(v[lng]) });
-  }
-  return out;
-}
-
 /** Rues sur le disque, relues si l'un des deux fichiers a changé. Sans les chemins, les rues seules. */
 async function loadStreets(): Promise<Streets | null> {
   const files = [roadsOnDisk, pathsOnDisk];
@@ -183,7 +172,11 @@ async function build() {
     trips.filter((x) => !paths.has(x.shape_id)).map((x) => x.trace),
   );
   try {
-    for (const [id, path] of await gtfsPaths(unknown)) {
+    // Services scolaires, prochaine période : Optymo ne publie que les tracés du jour.
+    const text = (await unzip(await Deno.readFile(GTFS_FILE))).get(
+      "shapes.txt",
+    );
+    for (const [id, path] of gtfsPaths(text ?? "", (id) => unknown.has(id))) {
       paths.set(id, measure(path));
     }
   } catch (e) { // la carte relie alors les arrêts par des lignes droites

@@ -126,8 +126,8 @@ export function usePoll<T>(url: string | null, everyMs = 0, keep = false) {
     const load = () => {
       const n = ++latest;
       started = Date.now();
-      // Délai un peu plus court que la période : sinon la requête suivante masquerait l'échec.
-      getJson<T>(url, everyMs ? everyMs - 2000 : undefined).then((data) => { if (n === latest) setState({ url, data, at: Date.now(), error: null }); })
+      // Délai un peu plus court que la période : sinon la requête suivante masquerait l'échec. Période d'une heure : délai ordinaire.
+      getJson<T>(url, everyMs && everyMs < 3600_000 ? everyMs - 2000 : undefined).then((data) => { if (n === latest) setState({ url, data, at: Date.now(), error: null }); })
         .catch((e) => {
           if (n !== latest) return;
           started = 0;

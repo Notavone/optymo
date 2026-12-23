@@ -29,7 +29,7 @@ const AT_START_M = 100; // un bus attend son départ jusqu'à 100 m après le pr
 export const MAX_GAP_MS = 3 * 60_000; // au-delà, on n'interpole pas (PC éteint, trou de données)
 const STOPS_ROUND_MS = 2 * 60_000;
 const POSITIONS_MS = 30_000;
-const LINES_REFRESH_MS = 24 * 3600_000;
+const DAILY_MS = 24 * 3600_000;
 const BIKES_ROUND_MS = 2 * 60_000;
 const POSITION_AGE_MS = 30_000; // âge moyen d'une position à la collecte : ~15 s de retard du flux + une demi-période de collecte
 const STILL_MS = 45_000; // plus d'une période de collecte : un bus arrêté à un feu ne compte pas comme en attente
@@ -178,7 +178,7 @@ export function makeShape(
   };
 }
 
-/** Tous les tracés connus en base, par shape_id. */
+/** Tous les tracés connus en base, par shape_id, du plus ancien au dernier publié (`parseGtfs` en dépend). */
 export function shapesFromDb(db: Db) {
   const stops = db.prepare("SELECT code, nom, lat, lng FROM stops").all() as {
     code: string;
@@ -186,7 +186,9 @@ export function shapesFromDb(db: Db) {
     lat: number;
     lng: number;
   }[];
-  const rows = db.prepare("SELECT shape_id, ligne, path FROM lines").all() as {
+  const rows = db.prepare(
+    "SELECT shape_id, ligne, path FROM lines ORDER BY updated_at, rowid",
+  ).all() as {
     shape_id: string;
     ligne: string;
     path: string;
@@ -210,6 +212,17 @@ export const UPSERT_LINE = `
     match_error = CASE WHEN path = excluded.path THEN match_error END,
     match_at = CASE WHEN path = excluded.path THEN match_at END,
     ligne = excluded.ligne, color = excluded.color, path = excluded.path, updated_at = excluded.updated_at`;
+
+/** Attente (ms) jusqu'aux prochaines 4 h à Paris, avant le premier bus. */
+export function untilNight(t: number) {
+  const now = Temporal.Instant.fromEpochMilliseconds(t).toZonedDateTimeISO(
+    "Europe/Paris",
+  );
+  const today = now.withPlainTime("04:00").epochMilliseconds;
+  return today > t
+    ? today - t
+    : now.add({ days: 1 }).withPlainTime("04:00").epochMilliseconds - t;
+}
 
 const stopCode = (src: string) => new URL(src).searchParams.get("ar")!;
 
@@ -267,8 +280,12 @@ export function startCollector(db: Db, onLines: () => void = () => {}) {
     );
   }
 
-  // Tracés déjà en base : disponibles même si Optymo ne répond pas au démarrage.
-  const stored = db.prepare("SELECT shape_id, ligne, path FROM lines")
+  // Tracés déjà en base : disponibles même si Optymo ne répond pas au démarrage. Seulement la dernière publication de
+  // chaque ligne : sous deux numéros, une même course compterait double (`detectDisruptions`).
+  const stored = db.prepare(
+    `SELECT shape_id, ligne, path FROM lines AS l
+     WHERE updated_at = (SELECT MAX(updated_at) FROM lines WHERE ligne = l.ligne)`,
+  )
     .all() as { shape_id: string; ligne: string; path: string }[];
   for (const ligne of new Set(stored.map((r) => r.ligne))) {
     loadShapes(
@@ -280,6 +297,7 @@ export function startCollector(db: Db, onLines: () => void = () => {}) {
     );
   }
 
+  /** Vrai si la ligne a des tracés aujourd'hui, null si la lecture a échoué. */
   async function refreshLine(ligne: string) {
     try {
       const shapes = await fetchLine(ligne);
@@ -298,14 +316,19 @@ export function startCollector(db: Db, onLines: () => void = () => {}) {
       return true;
     } catch (e) {
       console.error(`ligne ${ligne}:`, (e as Error).message);
-      return false;
+      return null;
     }
   }
 
+  // Optymo ne publie que les tracés du jour : relus avant le premier bus, puis une heure plus tard si une ligne a échoué ou si
+  // aucune n'a de tracé (une seule sans tracé est normale : elle ne roule pas ce jour-là).
   async function refreshLines() {
     const known = new Set(["1", "2", "3", "4", "5", ...shapesByLine.keys()]);
-    for (const l of known) await refreshLine(l);
+    const read: (boolean | null)[] = [];
+    for (const l of known) read.push(await refreshLine(l));
     onLines();
+    const again = read.includes(null) || !read.includes(true);
+    setTimeout(refreshLines, again ? 3600_000 : untilNight(Date.now()));
   }
 
   const feedReads: Record<"urb" | "sub", FeedReads> = {
@@ -329,6 +352,7 @@ export function startCollector(db: Db, onLines: () => void = () => {}) {
         }
       }
       let added = 0, arrived = 0;
+      const unknown = new Set<string>(); // lignes sans tracé
       for (const b of buses) {
         try {
           const cur = {
@@ -371,9 +395,7 @@ export function startCollector(db: Db, onLines: () => void = () => {}) {
           );
           if (res.changes === 0) continue;
           added++;
-          if (!shapesByLine.has(b.ligne)) {
-            refreshLine(b.ligne).then((ok) => ok && onLines()); // nouvelle ligne : prise en compte au prochain tour
-          }
+          if (!shapesByLine.has(b.ligne)) unknown.add(b.ligne);
           if (!prev) continue;
           const found = detectArrivals(
             shapesByLine.get(b.ligne) ?? [],
@@ -397,6 +419,9 @@ export function startCollector(db: Db, onLines: () => void = () => {}) {
           console.error(`bus ${b.pupitre}:`, (e as Error).message);
         }
       }
+      // Prises en compte au prochain tour. Un seul `onLines` pour toutes : il relit les horaires.
+      Promise.all([...unknown].map(refreshLine))
+        .then((ok) => ok.includes(true) && onLines());
       console.log(
         `${fetchedAt} positions: ${buses.length} bus, ${added} nouvelles, ${arrived} passages détectés`,
       );
@@ -513,14 +538,13 @@ export function startCollector(db: Db, onLines: () => void = () => {}) {
   };
   every("météo", refreshWeather, 3600_000);
   every("infos trafic", refreshTrafficInfos, 10 * 60_000);
-  every("calendrier", refreshCalendar, LINES_REFRESH_MS);
+  every("calendrier", refreshCalendar, DAILY_MS);
 
   refreshBikeStations().then(bikesTick);
-  setInterval(refreshBikeStations, LINES_REFRESH_MS);
+  setInterval(refreshBikeStations, DAILY_MS);
 
   (async () => {
     await refreshLines();
-    setInterval(refreshLines, LINES_REFRESH_MS);
     await pollPositions();
     setInterval(pollPositions, POSITIONS_MS);
     stopsTick();

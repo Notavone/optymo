@@ -10,7 +10,8 @@ import { type Colors, Icon } from "./components/ui.tsx";
 
 export default function App() {
   const { tab, parts } = useRoute();
-  const { data } = usePoll<Line[]>("/api/lines");
+  // Relus chaque heure : Optymo change parfois leurs numéros dans la nuit, et une page restée ouverte ne placerait plus les bus.
+  const { data } = usePoll<Line[]>("/api/lines", 3600_000);
   const lines = data ?? [];
   // Couleur par numéro de ligne, partagée par toutes les vues.
   const colors: Colors = useMemo(() => Object.fromEntries((data ?? []).map((l) => [l.ligne, `#${l.color}`])), [data]);

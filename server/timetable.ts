@@ -1,4 +1,5 @@
 import type { Shape } from "./collector.ts";
+import type { Coords } from "../shared/types.ts";
 import { haversineDistance } from "../shared/geoUtils.ts";
 
 // Horaires théoriques Optymo (GTFS publié sur transport.data.gouv.fr). Le modèle de temps de parcours ignore l'horaire :
@@ -28,7 +29,7 @@ export type GtfsTrip = {
   seq: Int32Array;
   service: string;
   times: Map<string, StopTime>; // code d'arrêt -> horaire
-  shape_id: string; // le nôtre, "" s'il nous est inconnu
+  shape_id: string; // le nôtre, au numéro publié en dernier, "" s'il nous est inconnu
   course: string; // destination comme Optymo l'affiche (`courseName`)
   dep: number; // départ et fin de la course, même si nous ne connaissons pas ces arrêts
   end: number;
@@ -36,7 +37,7 @@ export type GtfsTrip = {
 };
 export type Timetable = {
   stops: GtfsStop[];
-  trips: Map<string, GtfsTrip[]>; // notre shape_id -> courses
+  trips: Map<string, GtfsTrip[]>; // notre shape_id, même ancien -> courses
   blocks: GtfsTrip[][]; // services voiture : toutes les courses d'un bus dans la journée, dans l'ordre
   calendar: Record<string, string>[];
   dates: Record<string, string>[];
@@ -164,7 +165,35 @@ export function courseName(
   }).sort((a, b) => seen(b) - seen(a))[0]?.course ?? headsign;
 }
 
-/** Relie les courses GTFS à nos tracés (même numéro, préfixe UN/UP de période) et à nos arrêts (au plus près). */
+/** Points des tracés du GTFS voulus (`shapes.txt`, déjà dans l'ordre). Sans `csv`, trop lent sur 257 000 lignes. */
+export function gtfsPaths(text: string, wanted: (id: string) => boolean) {
+  const out = new Map<string, { lat: number; lng: number }[]>();
+  const [head, ...rows] = text.trim().split(/\r?\n/);
+  const [id, lat, lng] = ["shape_id", "shape_pt_lat", "shape_pt_lon"].map((k) =>
+    head.split(",").indexOf(k)
+  );
+  for (const row of rows) {
+    const v = row.split(",");
+    if (!wanted(v[id])) continue;
+    (out.get(v[id]) ?? out.set(v[id], []).get(v[id])!)
+      .push({ lat: Number(v[lat]), lng: Number(v[lng]) });
+  }
+  return out;
+}
+
+const SAME_DEG = 1e-5; // environ 1 m : Optymo arrondit à 6 décimales les points que le GTFS donne avec 8
+const sameWay = (a: Coords[], b: Coords[]) =>
+  a.length === b.length &&
+  a.every((p, i) =>
+    Math.abs(Number(p.lat) - Number(b[i].lat)) < SAME_DEG &&
+    Math.abs(Number(p.lng) - Number(b[i].lng)) < SAME_DEG
+  );
+
+/**
+ * Relie les courses GTFS à nos arrêts (au plus près) et à nos tracés. Optymo ne publie que les tracés du jour et en change le
+ * numéro selon le service, pas le dessin (24 et 31 décembre 2026 : 569 courses) : c'est donc le dessin qui relie, ou le
+ * numéro (préfixe UN/UP de période). `shapes` : du plus ancien au dernier publié, celui des bus en direct.
+ */
 export async function parseGtfs(
   zip: Uint8Array,
   shapes: Map<string, Shape>,
@@ -190,15 +219,32 @@ export async function parseGtfs(
       code: best,
     });
   }
+  const drawn = gtfsPaths(f.get("shapes.txt") ?? "", () => true);
+  const ours = new Map<string, Shape[]>(); // tracé du GTFS -> les nôtres, sous chacun de leurs numéros
+  const oursOf = (trace: string, ligne: string) => {
+    const named = shapes.get(trace) ?? shapes.get(`UN${trace.slice(2)}`);
+    const path = drawn.get(trace);
+    // Le même numéro compte aussi : Optymo a pu modifier le tracé avant que le GTFS ne suive.
+    return [...shapes.values()].filter((s) =>
+      s === named || (path && s.ligne === ligne && sameWay(s.path, path))
+    );
+  };
   const byId = new Map<string, GtfsTrip>();
   const byBlock = new Map<string, GtfsTrip[]>();
   const seqs = new Map<string, { n: number; at: number[] }[]>();
   const names = new Map<string, string>(); // "tracé|en-tête" -> destination affichée
   for (const t of csv(f.get("trips.txt") ?? "")) {
-    const id = shapes.has(t.shape_id) ? t.shape_id : `UN${t.shape_id.slice(2)}`;
-    const shape = shapes.get(id), nk = `${id}|${t.trip_headsign}`;
+    const same = ours.get(t.shape_id) ??
+      ours.set(t.shape_id, oursOf(t.shape_id, t.route_id)).get(t.shape_id)!;
+    const shape = same.at(-1), nk = `${t.shape_id}|${t.trip_headsign}`;
     if (shape && !names.has(nk)) {
-      names.set(nk, courseName(shape, t.trip_headsign, courses));
+      // Les passages déjà vus sous un autre numéro du même tracé comptent aussi.
+      const seen = courses.map((c) =>
+        same.some((s) => s.shape_id === c.shape_id)
+          ? { ...c, shape_id: shape.shape_id }
+          : c
+      );
+      names.set(nk, courseName(shape, t.trip_headsign, seen));
     }
     const trip: GtfsTrip = {
       id: t.trip_id,
@@ -207,7 +253,7 @@ export async function parseGtfs(
       seq: new Int32Array(),
       service: t.service_id,
       times: new Map(),
-      shape_id: shape ? id : "",
+      shape_id: shape?.shape_id ?? "",
       course: names.get(nk) ?? t.trip_headsign,
       dep: Infinity,
       end: 0,
@@ -240,9 +286,10 @@ export async function parseGtfs(
   }
   const trips = new Map<string, GtfsTrip[]>();
   for (const trip of byId.values()) {
-    if (!trip.shape_id) continue;
-    (trips.get(trip.shape_id) ??
-      trips.set(trip.shape_id, []).get(trip.shape_id)!).push(trip);
+    for (const { shape_id } of ours.get(trip.trace)!) {
+      (trips.get(shape_id) ?? trips.set(shape_id, []).get(shape_id)!)
+        .push(trip);
+    }
   }
   const blocks = [...byBlock.values()];
   for (const block of blocks) {
@@ -261,9 +308,12 @@ export async function parseGtfs(
   } as Timetable;
 }
 
-/** Télécharge le GTFS (gardé dans data/ pour redémarrer sans réseau) et le relie à nos tracés ; null s'il n'y en a aucun. */
+/**
+ * Télécharge le GTFS (gardé dans data/ pour redémarrer sans réseau) et le relie à nos tracés ; null s'il n'y en a aucun.
+ * `shapes` est appelé après le téléchargement : ils ont pu changer pendant ce temps.
+ */
 export async function loadTimetable(
-  shapes: Map<string, Shape>,
+  shapes: () => Map<string, Shape>,
   ourStops: { code: string; lat: number; lng: number }[],
   courses: CourseCount[],
 ) {
@@ -271,7 +321,7 @@ export async function loadTimetable(
     const res = await fetch(GTFS_URL, { signal: AbortSignal.timeout(60_000) });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const zip = new Uint8Array(await res.arrayBuffer());
-    const timetable = await parseGtfs(zip, shapes, ourStops, courses); // lu avant d'écrire : une page d'erreur n'écrase pas le bon fichier
+    const timetable = await parseGtfs(zip, shapes(), ourStops, courses); // lu avant d'écrire : une page d'erreur n'écrase pas le bon fichier
     Deno.writeFileSync(GTFS_FILE, zip);
     return timetable;
   } catch (e) {
@@ -280,7 +330,7 @@ export async function loadTimetable(
   try {
     return await parseGtfs(
       Deno.readFileSync(GTFS_FILE),
-      shapes,
+      shapes(),
       ourStops,
       courses,
     );
