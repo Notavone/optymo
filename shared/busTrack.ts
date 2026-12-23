@@ -1,4 +1,9 @@
-import { type Measured, passesOnPath, pointAt } from "./geoUtils.ts";
+import {
+  haversineDistance,
+  type Measured,
+  passesOnPath,
+  pointAt,
+} from "./geoUtils.ts";
 
 // Position estimée d'un bus entre deux relevés, le long du tracé affiché. Commun au serveur (server/main.ts) et au site
 // (src/components/BusMarker.tsx), donc sans Deno.
@@ -73,6 +78,28 @@ export function stopPosition(
   if (near >= 0) return near;
   const next = stops.findIndex((s) => s.along > along);
   return next < 0 ? stops.length - 1 : Math.max(0, next - 0.5);
+}
+
+const AROUND_M = 500; // erreur p90 de la place d'un bus : 207 m en ville, 513 m pour un suburbain hors tracé
+const SURE_M = 200;
+const SURE_ACCURACY_M = 100;
+type LatLng = { lat: number; lng: number };
+/**
+ * Bus autour d'un passager, du plus proche au plus loin (`m` : distance). `sure` : le premier est presque sûrement le sien : il est
+ * seul, tout près et situé sur son tracé, et la position du passager est précise (`accuracy`, en m).
+ */
+export function busesAround<B extends LatLng & { estimated: LatLng | null }>(
+  me: LatLng,
+  accuracy: number,
+  buses: B[],
+) {
+  const found = buses.map((bus) => {
+    const at = bus.estimated ?? bus;
+    return { bus, m: haversineDistance(me.lat, me.lng, at.lat, at.lng) };
+  }).filter((x) => x.m <= AROUND_M).sort((a, b) => a.m - b.m);
+  const sure = found.length === 1 && found[0].bus.estimated !== null &&
+    found[0].m <= SURE_M && accuracy <= SURE_ACCURACY_M;
+  return { found, sure };
 }
 
 /** Vrai si un bus à `along` a passé l'arrêt `code` pour de bon : un tracé peut le desservir deux fois. */

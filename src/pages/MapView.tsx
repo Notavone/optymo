@@ -1,9 +1,10 @@
 import L from "leaflet";
-import { type ReactNode, useEffect, useMemo, useState } from "react";
+import { type ReactNode, type RefObject, useEffect, useMemo, useRef, useState } from "react";
 import { CircleMarker, MapContainer, Marker, Pane, TileLayer, Tooltip, useMap, useMapEvents, ZoomControl } from "react-leaflet";
 import { type Arrivals, minutesTo, useArrivals } from "../lib/arrivals.ts";
 import { type BikeStation, type Bus, type Line, type Next, nextUrl, norm, type Stop, time, useNow, usePoll } from "../lib/api.ts";
-import BusMarker, { useShownAlong } from "../components/BusMarker.tsx";
+import BusMarker, { shownAt, useShownAlong } from "../components/BusMarker.tsx";
+import FindBus from "../components/FindBus.tsx";
 import { useFavorites } from "../lib/favorites.ts";
 import LineLayer from "../components/LineLayer.tsx";
 import LineStops, { isUrban } from "../components/LineStops.tsx";
@@ -18,32 +19,69 @@ export const OSM = {
   url: "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",
 };
 
+// Le réseau urbain entier.
+const HOME = { center: [47.638, 6.86] as [number, number], zoom: 13 };
 // Cadrage et calques gardés d'une visite de la carte à l'autre : on la retrouve comme on l'a laissée.
-const saved = { center: [47.638, 6.86] as [number, number], zoom: 13, layers: { bus: true, sub: false, bikes: true } };
+const saved = { ...HOME, layers: { bus: true, sub: false, bikes: true } };
 type Layer = keyof typeof saved.layers;
 
-/** Mémorise le cadrage, et amène `points` à l'écran quand la sélection (`target`) change, hors de la zone cachée par le panneau. */
-function Camera({ target, points, onZoom }: { target: string; points: [number, number][]; onZoom: (z: number) => void }) {
+/** Marges de la zone que le panneau ne cache pas : il est à gauche sur grand écran, en bas sur téléphone. */
+function margins(map: L.Map) {
+  const wide = matchMedia("(min-width: 768px)").matches;
+  return {
+    topLeft: L.point(wide ? 440 : 40, wide ? 60 : 130),
+    bottomRight: L.point(60, wide ? 60 : map.getSize().y * 0.55 + 20),
+  };
+}
+
+/**
+ * Mémorise le cadrage, et amène `points` à l'écran quand la sélection (`target`) change, hors de la zone cachée par le panneau.
+ * Garde ensuite le bus `follow` au centre de cette zone, jusqu'à ce que l'utilisateur déplace la carte (zoomer ne compte pas).
+ * `recenter` reçoit de quoi revenir à la sélection et reprendre le suivi, ou revoir tout le réseau si rien n'est choisi.
+ */
+function Camera({ target, points, follow, recenter, onZoom }: {
+  target: string; points: [number, number][]; follow: string | undefined; recenter: RefObject<() => void>; onZoom: (z: number) => void;
+}) {
   const map = useMap();
+  const following = useRef(false);
+  const zooming = useRef(false);
   useMapEvents({
+    dragstart: () => { following.current = false; },
+    keydown: (e) => { if (e.originalEvent.key.startsWith("Arrow")) following.current = false; },
+    zoomstart: () => { zooming.current = true; },
     moveend: () => { const c = map.getCenter(); saved.center = [c.lat, c.lng]; saved.zoom = map.getZoom(); },
-    zoomend: () => onZoom(map.getZoom()),
+    zoomend: () => { zooming.current = false; onZoom(map.getZoom()); },
   });
   const ready = points.length > 0;
-  useEffect(() => {
-    if (!ready) return;
-    const size = map.getSize();
-    const wide = matchMedia("(min-width: 768px)").matches;
-    // Volet à gauche sur grand écran, en bas sur téléphone.
-    const topLeft = L.point(wide ? 440 : 40, wide ? 60 : 130);
-    const bottomRight = L.point(60, wide ? 60 : size.y * 0.55 + 20);
-    const visible = L.bounds(topLeft, size.subtract(bottomRight));
-    if (map.getZoom() >= 14 && points.every((p) => visible.contains(map.latLngToContainerPoint(p)))) return;
-    map.fitBounds(L.latLngBounds(points), {
+  const frame = () => {
+    const { topLeft, bottomRight } = margins(map);
+    if (!ready) map.setView(HOME.center, HOME.zoom, { animate: !calm() });
+    else map.fitBounds(L.latLngBounds(points), {
       paddingTopLeft: topLeft, paddingBottomRight: bottomRight, animate: !calm(),
       maxZoom: points.length > 1 ? 16 : Math.max(15, map.getZoom()),
     });
+  };
+  useEffect(() => { recenter.current = () => { following.current = true; frame(); }; });
+  useEffect(() => {
+    if (!ready) return;
+    const { topLeft, bottomRight } = margins(map);
+    const visible = L.bounds(topLeft, map.getSize().subtract(bottomRight));
+    if (map.getZoom() >= 14 && points.every((p) => visible.contains(map.latLngToContainerPoint(p)))) return;
+    frame();
   }, [map, target, ready]); // pas `points` : la carte ne doit pas bouger à chaque relevé de position
+  useEffect(() => {
+    if (!follow) return;
+    following.current = true;
+    const id = setInterval(() => {
+      const at = shownAt(follow);
+      if (!following.current || zooming.current || !at) return;
+      const { topLeft, bottomRight } = margins(map);
+      const center = L.bounds(topLeft, map.getSize().subtract(bottomRight)).getCenter();
+      // Glissement régulier d'une seconde, jusqu'au suivant : la carte avance avec le bus, sans à-coups.
+      map.panBy(map.latLngToContainerPoint(at).subtract(center), { animate: calm() ? false : undefined, duration: 1, easeLinearity: 1 });
+    }, 1000);
+    return () => clearInterval(id);
+  }, [map, follow]);
   return null;
 }
 
@@ -122,8 +160,8 @@ function Neighbour({ icon, to, name, m, info }: { icon: "velos" | "arrets"; to: 
   );
 }
 
-/** Recherche d'un arrêt ou d'une station, et raccourcis vers les favoris. */
-function Finder({ stops, bikes, showFavorites }: { stops: Stop[]; bikes: BikeStation[]; showFavorites: boolean }) {
+/** Recherche d'un arrêt ou d'une station et, si rien n'est choisi (`shortcuts`), « Je suis dans un bus » et les favoris. */
+function Finder({ stops, bikes, shortcuts }: { stops: Stop[]; bikes: BikeStation[]; shortcuts: boolean }) {
   const [q, setQ] = useState("");
   const fav = useFavorites();
   const n = norm(q.trim());
@@ -137,7 +175,8 @@ function Finder({ stops, bikes, showFavorites }: { stops: Stop[]; bikes: BikeSta
   const favStops = fav.stops.flatMap((c) => stops.find((s) => s.code === c) ?? []);
   const favBikes = fav.bikes.flatMap((c) => bikes.find((s) => s.code === c) ?? []);
   return (
-    <div className="absolute inset-x-3 top-3 z-30 md:right-auto md:left-4 md:top-4 md:w-96">
+    // Le vide à côté des raccourcis laisse passer les clics, vers la carte et le bouton de recentrage.
+    <div className="pointer-events-none absolute inset-x-3 top-3 z-30 *:pointer-events-auto md:right-auto md:left-4 md:top-4 md:w-96">
       <div className="rounded-md shadow-flottant">
         <SearchField value={q} onChange={setQ} label="Rechercher un arrêt ou une station vélo" placeholder="Arrêt ou station vélo"
           onEnter={() => { if (found[0]) { go("carte", found[0].kind, found[0].code); setQ(""); } }} />
@@ -156,7 +195,8 @@ function Finder({ stops, bikes, showFavorites }: { stops: Stop[]; bikes: BikeSta
           ))}
         </ul>
       )}
-      {!n && showFavorites && favStops.length + favBikes.length > 0 && (
+      {!n && shortcuts && <a className={`${chip} mt-2 w-fit`} href={href("carte", "ici")}><Icon name="bus" className="size-5 text-ardoise" />Je suis dans un bus</a>}
+      {!n && shortcuts && favStops.length + favBikes.length > 0 && (
         <nav aria-label="Favoris" className="mt-2 flex gap-2 overflow-x-auto pb-4 [scrollbar-width:none] md:flex-wrap">
           {favStops.map((s) => <a key={s.code} className={chip} href={href("carte", "arret", s.code)}><Star on className="size-4" />{s.nom}</a>)}
           {favBikes.map((s) => (
@@ -181,6 +221,7 @@ export default function MapView({ lines, colors, parts }: { lines: Line[]; color
   const fav = useFavorites();
   const [layers, setLayers] = useState(saved.layers);
   const [zoom, setZoom] = useState(saved.zoom);
+  const recenter = useRef(() => {});
   const toggle = (k: Layer) => setLayers((l) => (saved.layers = { ...l, [k]: !l[k] }));
 
   // Lignes urbaines : tracés "UN…" chez Optymo. Le reste est suburbain ("SN…", ou la 84, sans tracé).
@@ -221,7 +262,7 @@ export default function MapView({ lines, colors, parts }: { lines: Line[]; color
       <MapContainer center={saved.center} zoom={saved.zoom} className="isolate h-full" zoomControl={false}>
         <TileLayer {...OSM} />
         <ZoomControl position="topright" zoomInTitle="Zoomer" zoomOutTitle="Dézoomer" />
-        <Camera target={waiting ? "" : parts.join("/")} points={waiting ? [] : points} onZoom={setZoom} />
+        <Camera target={waiting ? "" : parts.join("/")} points={waiting ? [] : points} follow={kind === "bus" ? id : undefined} recenter={recenter} onZoom={setZoom} />
         <LineLayer lines={shownLines} colors={colors} front={focused ? lignes : null} width={focused ? 4.5 : 3.5} />
         {/* De bas en haut, quel que soit l'ordre de chargement : tracés (calque 400), bus, arrêts et leurs vélos. */}
         <Pane name="bus" style={{ zIndex: 430 }} />
@@ -262,7 +303,12 @@ export default function MapView({ lines, colors, parts }: { lines: Line[]; color
         ))}
       </MapContainer>
 
-      <Finder stops={stops ?? []} bikes={bikes ?? []} showFavorites={!kind} />
+      {/* Sous les boutons de zoom ; sur téléphone, où ils sont masqués, sous la recherche. */}
+      <button type="button" aria-label="Recentrer la carte" title="Recentrer la carte" onClick={() => recenter.current()}
+        className="absolute top-16 right-3 z-20 grid size-11 place-items-center rounded-md bg-white shadow-flottant hover:bg-azur-50 md:top-[5.5rem] md:right-2.5">
+        <Icon name="recentrer" />
+      </button>
+      <Finder stops={stops ?? []} bikes={bikes ?? []} shortcuts={!kind} />
 
       {stop && (
         <Panel key={stop.code} title={stop.nom} action={<FavoriteButton kind="stops" code={stop.code} name={stop.nom} />}
@@ -286,6 +332,7 @@ export default function MapView({ lines, colors, parts }: { lines: Line[]; color
           <StationDetail s={station} />
         </Panel>
       )}
+      {kind === "ici" && <Panel title="Je suis dans un bus"><FindBus colors={colors} /></Panel>}
       {kind === "bus" && bus && (
         <Panel key={bus.pupitre} title={bus.course} badge={<LineBadge ligne={bus.ligne} colors={colors} />}><BusDetail bus={bus} lines={lines} colors={colors} /></Panel>
       )}

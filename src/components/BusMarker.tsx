@@ -17,6 +17,8 @@ type Shown = { lat: number; lng: number; at: number; shape_id: string | null; al
 
 // Place affichée de chaque bus dessiné et situé sur un tracé, par `pupitre`.
 const onMap = new Map<string, Shown>();
+/** Où un bus est dessiné en ce moment ; undefined s'il ne l'est pas. */
+export const shownAt = (pupitre: string): { lat: number; lng: number } | undefined => onMap.get(pupitre);
 /** Où un bus est dessiné (m le long du tracé `shape_id`), relu chaque seconde ; undefined s'il ne l'est pas sur ce tracé. */
 export function useShownAlong() {
   useNow(1000);

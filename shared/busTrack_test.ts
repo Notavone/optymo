@@ -1,5 +1,12 @@
 import { assert, assertAlmostEquals, assertEquals } from "@std/assert";
-import { alongAt, fade, follow, hasPassed, onPath } from "./busTrack.ts";
+import {
+  alongAt,
+  busesAround,
+  fade,
+  follow,
+  hasPassed,
+  onPath,
+} from "./busTrack.ts";
 import { measure, pointAt } from "./geoUtils.ts";
 
 // Aller-retour dans la même rue nord-sud (~1112 m par sens), affiché avec un sommet de plus et 5 m plus à l'est.
@@ -89,4 +96,26 @@ Deno.test("hasPassed : arrêt derrière, devant, desservi deux fois, inconnu", (
   assert(!passed("b", 901)); // il y repassera
   assert(passed("b", 1301));
   assert(!passed("z", 2000));
+});
+
+Deno.test("busesAround : sûr pour un seul bus proche et situé, sinon à confirmer", () => {
+  const moi = ici(47.63);
+  // 0,001° de latitude = 111 m. La position GPS brute, plus ancienne, est ailleurs.
+  const bus = (lat: number) => ({ ...ici(47.7), estimated: ici(lat) });
+  const proche = bus(47.631), loin = bus(47.65);
+  const seul = busesAround(moi, 20, [loin, proche]);
+  assertEquals(seul.found.map((x) => x.bus), [proche]);
+  assertAlmostEquals(seul.found[0].m, 111, 1);
+  assert(seul.sure);
+
+  const second = bus(47.633);
+  const deux = busesAround(moi, 20, [second, proche]);
+  assertEquals(deux.found.map((x) => x.bus), [proche, second]);
+  assert(!deux.sure);
+
+  assert(!busesAround(moi, 300, [proche]).sure); // appareil imprécis
+  assert(!busesAround(moi, 20, [second]).sure); // seul, mais à 333 m
+  const horsTrace = busesAround(moi, 20, [{ ...moi, estimated: null }]);
+  assertEquals([horsTrace.found.length, horsTrace.sure], [1, false]);
+  assertEquals(busesAround(moi, 20, [loin]), { found: [], sure: false });
 });
