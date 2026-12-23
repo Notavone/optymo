@@ -339,8 +339,10 @@ Deno.test("runsBetween : courses des jours concernés, même celles d'après min
     })),
     active: new Map(),
   };
-  const ids = (from: string, until: string) =>
-    runsBetween(tt, Date.parse(from), Date.parse(until)).map((r) => [
+  const ids = (from: string, until: string, wheelchair = false) =>
+    runsBetween(tt, Date.parse(from), Date.parse(until), wheelchair).map((
+      r,
+    ) => [
       r.trip.id,
       new Date(r.dep[0]).toISOString().slice(5, 16),
     ]);
@@ -348,6 +350,56 @@ Deno.test("runsBetween : courses des jours concernés, même celles d'après min
     ["nuit", "12-22T00:00"],
     ["matin", "12-22T07:00"],
   ]);
+  // En fauteuil : sans les courses dites non accessibles ; celles sans information restent.
+  tt.blocks[0][1].accessible = false;
+  assertEquals(
+    ids("2026-12-22T00:30:00+01:00", "2026-12-22T09:00:00+01:00", true),
+    [["matin", "12-22T07:00"]],
+  );
+});
+
+/** La même course, dite accessible en fauteuil, non accessible, ou inconnue. */
+const fauteuil = (run: Run, accessible: boolean | null): Run => ({
+  ...run,
+  trip: { ...run.trip, accessible },
+});
+const acces = (autres: Record<number, boolean | null> = {}) =>
+  Array.from({ length: 10 }, (_, s) => s in autres ? autres[s] : true);
+
+Deno.test("fauteuil : ni montée, ni descente, ni correspondance à un arrêt non accessible, mais le bus peut y passer", () => {
+  const direct = fauteuil(course("a", "1", [[0, 10], [5, 15], [9, 20]]), true);
+  const suite = [
+    fauteuil(course("a", "1", [[0, 5], [1, 10]]), true),
+    fauteuil(course("b", "2", [[1, 20], [9, 25]]), true),
+  ];
+  for (const sens of [{}, { at: at(60), arriveBy: true }]) {
+    const essai = (runs: Run[], autres: Record<number, boolean>) =>
+      lignes(findJourneys(
+        probleme(runs, { ...sens, wheelchair: acces(autres) }),
+      ));
+    assertEquals(essai([direct], { 5: false }), ["1>"]);
+    assertEquals(essai([direct], { 0: false }), []);
+    assertEquals(essai([direct], { 9: false }), []);
+    assertEquals(essai(suite, {}), ["1>2>"]);
+    assertEquals(essai(suite, { 1: false }), []);
+  }
+});
+
+Deno.test("fauteuil : un accès inconnu est gardé et signalé, après un trajet sûr comparable", () => {
+  const essai = (sur: number, wheelchair?: Problem["wheelchair"]) =>
+    findJourneys(probleme([
+      fauteuil(course("a", "1", [[0, 10], [9, 20]]), null),
+      fauteuil(course("b", "2", [[0, 10], [9, sur]]), true),
+    ], { wheelchair })).map((j) => [j.lines, j.unsure]);
+  assertEquals(essai(25, acces()), [["2>", false], ["1>", true]]);
+  assertEquals(essai(35, acces()), [["1>", true], ["2>", false]]);
+  assertEquals(essai(25), [["1>", false]]); // sans l'option : la 2, plus lente, est inutile
+  // Même course sûre, mais montée à un arrêt inconnu.
+  const [j] = findJourneys(probleme(
+    [fauteuil(course("b", "2", [[0, 10], [9, 25]]), true)],
+    { wheelchair: acces({ 0: null }) },
+  ));
+  assertEquals(j.unsure, true);
 });
 
 /** Générateur reproductible (mulberry32). */
@@ -366,12 +418,14 @@ function exhaustif(p: Problem) {
   let best = Infinity;
   const visit = (stop: number, t: number, buses: number) => {
     if (buses === p.maxBuses) return;
+    if (p.wheelchair?.[stop] === false) return;
     for (const r of p.runs) {
       for (let i = 0; i < r.stops.length; i++) {
         if (r.stops[i] !== stop || t + MIN > r.dep[i]) continue;
         for (let k = i + 1; k < r.stops.length; k++) {
           const s = r.stops[k], here = r.arr[k];
           if (here >= best) break;
+          if (p.wheelchair?.[s] === false) continue;
           if (goal.has(s)) best = Math.min(best, here + goal.get(s)!);
           visit(s, here, buses + 1);
           for (const [to, ms] of p.net.foot[s]) visit(to, here + ms, buses + 1);
@@ -383,16 +437,24 @@ function exhaustif(p: Problem) {
   return best;
 }
 
-Deno.test("au hasard : la première arrivée est celle d'une recherche exhaustive, dans les deux sens", () => {
-  let trouves = 0;
-  for (let seed = 1; seed <= 150; seed++) {
+for (const enFauteuil of [false, true]) {
+  Deno.test(
+    `au hasard${
+      enFauteuil ? ", en fauteuil" : ""
+    } : la première arrivée est celle d'une recherche exhaustive, dans les deux sens`,
+    () => comparer(enFauteuil),
+  );
+}
+function comparer(enFauteuil: boolean) {
+  let trouves = 0, detours = 0;
+  for (let seed = 1; seed <= (enFauteuil ? 1500 : 150); seed++) {
     const r = hasard(seed), n = (max: number) => Math.floor(r() * max);
     const foot: [number, number][][] = Array.from({ length: 10 }, () => []);
     for (let k = 0; k < 4; k++) {
       const a = n(10), b = n(10), ms = (1 + n(6)) * MIN;
       if (a !== b) foot[a].push([b, ms]), foot[b].push([a, ms]);
     }
-    const runs = Array.from({ length: 9 }, (_, i) => {
+    const runs = Array.from({ length: enFauteuil ? 16 : 9 }, (_, i) => {
       let m = n(50);
       const stops = [...Array(10).keys()].sort(() => r() - 0.5).slice(0, 4);
       return course(
@@ -406,6 +468,13 @@ Deno.test("au hasard : la première arrivée est celle d'une recherche exhaustiv
       from: { stops: [[0, n(5) * MIN], [1, n(5) * MIN]], stations: [] },
       to: { stops: [[8, n(5) * MIN], [9, n(5) * MIN]], stations: [] },
     });
+    if (enFauteuil) {
+      const tire = () => [true, true, true, true, null, false][n(6)];
+      p.wheelchair = Array.from({ length: 10 }, tire);
+      p.runs = runs.map((run) => fauteuil(run, tire()));
+      // Les courses non accessibles sont retirées avant la recherche (`runsBetween`).
+      p.runs = p.runs.filter((run) => run.trip.accessible !== false);
+    }
     const but = exhaustif(p);
     const js = findJourneys(p);
     // Une minute de plus au pire : la même ligne avec moins de marche passe devant (`beaten`).
@@ -414,6 +483,19 @@ Deno.test("au hasard : la première arrivée est celle d'une recherche exhaustiv
       but === Infinity ? !js.length : ecart >= 0 && ecart <= MIN,
       `tirage ${seed} : ${ecart / MIN} min`,
     );
+    if (enFauteuil) { // le premier trajet entièrement sûr est proposé aussi
+      const sur = exhaustif({
+        ...p,
+        runs: p.runs.filter((run) => run.trip.accessible),
+        wheelchair: p.wheelchair!.map((a) => a === true),
+      });
+      const fin = Math.min(...js.filter((j) => !j.unsure).map((j) => j.end));
+      assert(
+        sur === Infinity ? fin === sur : fin >= sur && fin - sur <= MIN,
+        `tirage ${seed}, trajet sûr`,
+      );
+      if (sur < Infinity && sur > but) detours++;
+    }
     if (but === Infinity) continue;
     trouves++;
     // Dans l'autre sens : il faut un trajet qui arrive à cette heure-là, et aucun à la minute d'avant.
@@ -425,8 +507,11 @@ Deno.test("au hasard : la première arrivée est celle d'une recherche exhaustiv
       `tirage ${seed}, avant`,
     );
   }
-  assert(trouves > 60);
-});
+  assert(
+    trouves > 60 && (!enFauteuil || detours > 10),
+    `${trouves}, ${detours}`,
+  );
+}
 
 Deno.test("vélo : le rendre loin de l'arrivée n'est pas proposé si une station plus proche fait arriver plus tôt", () => {
   // Station 1 : 6 min de vélo puis 15 de marche. Station 2, au-delà de l'arrivée : 10 min de vélo puis 2 de marche.

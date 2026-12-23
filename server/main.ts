@@ -66,7 +66,13 @@ import {
   type TripPoint,
   type TripQuery,
 } from "../shared/trips.ts";
-import { blockTrip, findTrip, type Timetable, type Trip } from "./timetable.ts";
+import {
+  blockTrip,
+  findTrip,
+  stopAccess,
+  type Timetable,
+  type Trip,
+} from "./timetable.ts";
 
 const db = openDb();
 // Tracés de la carte recalés sur les rues à chaque lecture des tracés Optymo (chaque jour, et pour une nouvelle ligne).
@@ -549,9 +555,15 @@ app.get("/api/lines", (_, res) => {
   );
 });
 
+// `accessible` : en fauteuil, d'après l'horaire officiel ; null si inconnu, absent tant que l'horaire n'est pas chargé.
 app.get("/api/stops", (_, res) => {
+  const access = timetable && stopAccess(timetable);
+  const stops = db.prepare("SELECT code, nom, lat, lng FROM stops ORDER BY nom")
+    .all() as { code: string }[];
   res.json(
-    db.prepare("SELECT code, nom, lat, lng FROM stops ORDER BY nom").all(),
+    access
+      ? stops.map((s) => ({ ...s, accessible: access.get(s.code) ?? null }))
+      : stops,
   );
 });
 
@@ -999,13 +1011,15 @@ const MAX_SEARCHES = 20; // en attente dans le worker : au-delà, mieux vaut ref
 const DISRUPTED_MS = 3 * 3600_000; // une perturbation en cours concerne encore les départs des 3 h qui viennent
 let searches = 0;
 app.post("/api/trips", async (req, res) => {
-  const { from, to, at, arriveBy, modes, maxTransfers } = req.body ?? {};
+  const { from, to, at, arriveBy, modes, maxTransfers, wheelchair = false } =
+    req.body ?? {};
   if (!isPoint(from) || !isPoint(to)) {
     return void res.status(400).json({ error: "point hors de la zone" });
   }
   if (
     typeof at !== "string" || !ISO_RE.test(at) || isNaN(Date.parse(at)) ||
-    typeof arriveBy !== "boolean" || !Array.isArray(modes) || !modes.length ||
+    typeof arriveBy !== "boolean" || typeof wheelchair !== "boolean" ||
+    !Array.isArray(modes) || !modes.length ||
     !modes.every((m) => TRIP_MODES.includes(m)) ||
     !Number.isInteger(maxTransfers) || maxTransfers < 0 ||
     maxTransfers > MAX_TRANSFERS
@@ -1016,7 +1030,15 @@ app.post("/api/trips", async (req, res) => {
   searches++;
   try {
     const now = Date.now(), t = Date.parse(at);
-    const q: TripQuery = { from, to, at, arriveBy, modes, maxTransfers };
+    const q: TripQuery = {
+      from,
+      to,
+      at,
+      arriveBy,
+      modes,
+      maxTransfers,
+      wheelchair,
+    };
     const answer = await inTripWorker<TripAnswer | null>(
       "trips",
       q,

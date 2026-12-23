@@ -70,6 +70,17 @@ Deno.test("sens unique : respecté à vélo dans les deux sens et à rebours, ig
   assertEquals(meters(s, "bike", EAST, [0, 50]), 550);
 });
 
+Deno.test("fauteuil : ni escaliers ni voie dite non accessible, le reste comme à pied", () => {
+  for (const [tag, value] of [["highway", "steps"], ["wheelchair", "no"]]) {
+    const s = block({ [tag]: value });
+    assertEquals(meters(s, "foot", [0, 0], [300, 0]), 300);
+    assertEquals(meters(s, "wheel", [0, 0], [300, 0]), 500);
+  }
+  for (const wheelchair of ["yes", "limited"]) {
+    assertEquals(meters(block({ wheelchair }), "wheel", WEST, EAST), DIRECT);
+  }
+});
+
 Deno.test("sens unique : contresens cyclables, sens inversé et ronds-points", () => {
   const cases: [Record<string, string>, number, number][] = [ // vers l'est, vers l'ouest
     [{ "oneway:bicycle": "no" }, DIRECT, DIRECT],

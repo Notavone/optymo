@@ -45,6 +45,7 @@ import {
   findTrip,
   nextTrip,
   parseGtfs,
+  stopAccess,
   type Timetable,
 } from "./timetable.ts";
 
@@ -949,6 +950,40 @@ Deno.test("parseGtfs garde les arrêts que nous ne connaissons pas, avec arrivé
     [["a", h(25), h(25)], [null, h(27), h(28)], ["c", h(30), h(30)]],
   );
   assertEquals([...t3.times.keys()], ["a", "c"]);
+});
+
+Deno.test("accès en fauteuil : hérité de la station, inconnu si les quais d'un arrêt se contredisent", async () => {
+  const quais = [
+    // code, station, valeur : A accessible, B non, C contredit, D par sa station, E inconnu.
+    "SA,47.60,1,,0",
+    "SD,47.63,1,,1",
+    "a1,47.60,0,SA,1",
+    "a2,47.6001,0,SA,1",
+    "b1,47.61,0,,2",
+    "c1,47.62,0,,1",
+    "c2,47.6201,0,,2",
+    "d1,47.63,0,SD,0",
+    "e1,47.64,,SA,",
+  ];
+  const tt = await parseGtfs(
+    zipOf({
+      "stops.txt":
+        "stop_id,stop_lat,location_type,parent_station,wheelchair_boarding,stop_lon\n" +
+        quais.map((q) => `${q},6.85`).join("\n"),
+      "trips.txt":
+        "service_id,trip_id,trip_headsign,block_id,shape_id,wheelchair_accessible\nS,t0,Cité,V,UN1,0\nS,t1,Cité,V,UN1,1\nS,t2,Cité,V,UN1,2",
+    }),
+    TRACES,
+    [..."abcdef"].map((code, i) => ({ code, lat: 47.6 + i / 100, lng: 6.85 })),
+  );
+  assertEquals([...stopAccess(tt)], [
+    ["a", true],
+    ["b", false],
+    ["c", null],
+    ["d", true],
+    ["e", null],
+  ]);
+  assertEquals(tt.blocks.flat().map((x) => x.accessible), [null, true, false]);
 });
 
 Deno.test("parseGtfs relie par le dessin un tracé qui change de numéro, au dernier publié", async () => {

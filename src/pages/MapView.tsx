@@ -279,7 +279,7 @@ export default function MapView({ lines, colors, parts }: { lines: Line[]; color
               name={`Station vélo ${stationOfStop.nom}`}
               info={stationOfStop.available === null ? undefined : `${stationOfStop.available} vélo${stationOfStop.available > 1 ? "s" : ""}`} />
           )}
-          <StopDetail code={stop.code} arrivals={arrivals} lines={lines} colors={colors} bus={followed} onMap />
+          <StopDetail code={stop.code} accessible={stop.accessible} arrivals={arrivals} lines={lines} colors={colors} bus={followed} onMap />
         </Panel>
       )}
       {station && (

@@ -4,6 +4,9 @@
 export const TRIP_MODES = ["bus", "velo", "monvelo", "pied"] as const;
 export type TripMode = typeof TRIP_MODES[number];
 export const MAX_TRANSFERS = 4;
+/** Modes réellement cherchés : en fauteuil, aucun vélo. */
+export const modesFor = (modes: TripMode[], wheelchair: boolean) =>
+  wheelchair ? modes.filter((m) => m === "bus" || m === "pied") : modes;
 
 export type TripPoint = { lat: number; lng: number };
 /** Territoire de Belfort et ses abords : la zone où nous avons les rues (server/roadMatch.ts). */
@@ -16,10 +19,19 @@ export type TripQuery = {
   arriveBy: boolean;
   modes: TripMode[];
   maxTransfers: number;
+  wheelchair: boolean; // accessible en fauteuil
 };
 
+/** En fauteuil seulement : ce dont l'accès n'est pas connu (course, arrêt de montée, de descente, chemin). */
+export type Unsure = "bus" | "on" | "off" | "path";
+
 /** Tronçon par les rues. `path` : rang dans `TripAnswer.paths`. `approx` : rues inconnues, distance estimée et ligne droite. */
-type Street = { meters: number; path: number; approx: boolean };
+type Street = {
+  meters: number;
+  path: number;
+  approx: boolean;
+  unsure?: Unsure[];
+};
 /** Vélos ou places prévus à l'heure du passage, null si inconnus. `usual` : d'habitude à cette heure, trop loin pour une prévision. */
 export type Expected = { count: number | null; usual: boolean };
 type Station = { nom: string; code: string };
@@ -34,7 +46,9 @@ export type BusLeg = Times & {
   path: number;
   margin: number; // attente (s) à l'arrêt avant le départ
   tight: boolean; // cette attente ne couvre pas un petit retard
-  next: { ligne: string; course: string; at: string } | null; // bus suivant vers le même arrêt, si on rate celui-ci
+  // bus suivant vers le même arrêt, si on rate celui-ci
+  next: { ligne: string; course: string; at: string; unsure?: boolean } | null;
+  unsure?: Unsure[];
 };
 export type TripLeg =
   | Times & Street & { kind: "walk" | "own"; to: string | null } // to : nom de l'arrêt ou de la station, null à l'arrivée

@@ -64,7 +64,7 @@ function StopPage({ stop, lines, colors }: { stop: Stop; lines: Line[]; colors: 
           <h2 className="pt-1 text-3xl leading-tight">{stop.nom}</h2>
           <FavoriteButton kind="stops" code={stop.code} name={stop.nom} />
         </header>
-        <StopDetail code={stop.code} arrivals={arrivals} lines={lines} colors={colors} />
+        <StopDetail code={stop.code} accessible={stop.accessible} arrivals={arrivals} lines={lines} colors={colors} />
       </div>
       <MiniMap stop={stop} lines={lines} buses={buses ?? []} coming={coming} colors={colors} />
       <p className="max-w-prose text-sm text-ardoise">
