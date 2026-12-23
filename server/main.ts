@@ -56,6 +56,15 @@ import {
   recentReports,
 } from "./reports.ts";
 import { currentLines, matchStats } from "./roadMatch.ts";
+import { type Live, tripWindow } from "./journeys.ts";
+import type { BikeTable } from "./tripWorker.ts";
+import {
+  MAX_TRANSFERS,
+  TRIP_MODES,
+  type TripAnswer,
+  type TripPoint,
+  type TripQuery,
+} from "../shared/trips.ts";
 import { blockTrip, findTrip, type Timetable, type Trip } from "./timetable.ts";
 
 const db = openDb();
@@ -66,7 +75,10 @@ const { recordStop, lastPages, feedReads, shapesByLine } = startCollector(
     inWorker<number>("alignLines").then((n) =>
       n && console.log(`tracés recalés sur les rues : ${n}`)
     ).catch((e) => console.error("recalage des tracés :", e.message))
-      .finally(() => tracks = loadTracks()),
+      .finally(() => {
+        tracks = loadTracks();
+        prepareTrips();
+      }),
 );
 const app = express();
 // Derrière Traefik (docker-compose.yml) : vraie IP des visiteurs et HTTPS, lus dans ses en-têtes. En accès direct, un
@@ -74,6 +86,7 @@ const app = express();
 if (Deno.env.get("OPTYMO_HOST")) app.set("trust proxy", 1);
 app.use(express.json());
 
+const ISO_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 const minutesAgo = (m: number) =>
   new Date(Date.now() - m * 60_000).toISOString();
 const shapesById = () =>
@@ -96,31 +109,33 @@ let tracks = loadTracks();
 
 // Calculs lourds (entraînements, horaires, backtest, précision) dans worker.ts : node:sqlite est synchrone et ils
 // bloquaient ici toute l'API et la collecte.
-const worker = new Worker(new URL("./worker.ts", import.meta.url), {
-  type: "module",
-});
-const pending = new Map<
-  number,
-  { resolve: (v: unknown) => void; reject: (e: Error) => void }
->();
-let nextJob = 0;
-worker.onmessage = (
-  { data }: MessageEvent<{ id: number; result?: unknown; error?: string }>,
-) => {
-  const p = pending.get(data.id)!;
-  pending.delete(data.id);
-  data.error === undefined
-    ? p.resolve(data.result)
-    : p.reject(new Error(data.error));
-};
-const inWorker = <T>(kind: string, ...args: unknown[]) =>
-  new Promise<T>((resolve, reject) => {
-    pending.set(++nextJob, {
-      resolve: resolve as (v: unknown) => void,
-      reject,
+function startWorker(file: string) {
+  const worker = new Worker(new URL(file, import.meta.url), { type: "module" });
+  const pending = new Map<
+    number,
+    { resolve: (v: unknown) => void; reject: (e: Error) => void }
+  >();
+  let nextJob = 0;
+  worker.onmessage = (
+    { data }: MessageEvent<{ id: number; result?: unknown; error?: string }>,
+  ) => {
+    const p = pending.get(data.id)!;
+    pending.delete(data.id);
+    data.error === undefined
+      ? p.resolve(data.result)
+      : p.reject(new Error(data.error));
+  };
+  return <T>(kind: string, ...args: unknown[]) =>
+    new Promise<T>((resolve, reject) => {
+      pending.set(++nextJob, {
+        resolve: resolve as (v: unknown) => void,
+        reject,
+      });
+      worker.postMessage({ id: nextJob, kind, args });
     });
-    worker.postMessage({ id: nextJob, kind, args });
-  });
+}
+const inWorker = startWorker("./worker.ts");
+const inTripWorker = startWorker("./tripWorker.ts");
 
 // Volumes collectés (onglet Données) : compter des millions de lignes prend des secondes. Demandés avant l'entraînement.
 type Counts = ReturnType<typeof import("./worker.ts").counts>;
@@ -142,10 +157,16 @@ setInterval(retrain, 3600_000);
 // Horaires théoriques (GTFS), rechargés chaque jour ; sans eux le modèle ignore seulement les attentes à l'horaire.
 let timetable: Timetable | null = null;
 const refreshTimetable = () =>
-  inWorker<Timetable | null>("refreshTimetable").then((t) =>
-    void (timetable = t ?? timetable)
-  )
+  inWorker<Timetable | null>("refreshTimetable").then((t) => {
+    timetable = t ?? timetable;
+    prepareTrips();
+  })
     .catch((e) => console.error("GTFS :", e.message));
+// Trajets (tripWorker.ts) : à refaire quand les horaires, les tracés ou les rues changent.
+const prepareTrips = () =>
+  timetable &&
+  inTripWorker("prepare", timetable)
+    .catch((e) => console.error("trajets :", e.message));
 // Entraînement après les horaires : sans eux, le ML n'aurait pas la variable de retard pendant toute une heure.
 refreshTimetable().then(retrain);
 setInterval(refreshTimetable, 24 * 3600_000);
@@ -434,6 +455,29 @@ app.get("/api/bikes", (_, res) => {
   res.json(db.prepare(`${BIKES_SQL} ORDER BY s.nom`).all());
 });
 
+/** Vélos prévus à une station dont on a le dernier relevé. Le ML n'est appris que jusqu'à une heure. */
+const bikesIn = (s: BikeRow, now: number, minutes: number) =>
+  bikeMlActive && minutes <= 60
+    ? forecastBikesMl(
+      bikeMl,
+      bikeModel,
+      bikeCtx().series,
+      bikeCtx().ext,
+      s.code,
+      s.available!,
+      s.capacity!,
+      now,
+      minutes,
+    )
+    : forecastBikes(
+      bikeModel,
+      s.code,
+      s.available!,
+      s.capacity!,
+      now,
+      minutes,
+    );
+
 // Prévision : état actuel, +15/+30/+60 min, relevés des dernières 24 h et profil habituel des 24 prochaines heures.
 app.get("/api/bikes/:code/forecast", (req, res) => {
   const s = db.prepare(`${BIKES_SQL} WHERE s.code = ?`).get(req.params.code) as
@@ -454,26 +498,7 @@ app.get("/api/bikes/:code/forecast", (req, res) => {
     // Correction ML seulement quand le garde-fou l'a validée (bikeMlStatus).
     forecasts: s.available === null ? [] : [15, 30, 60].map((minutes) => ({
       minutes,
-      available: bikeMlActive
-        ? forecastBikesMl(
-          bikeMl,
-          bikeModel,
-          bikeCtx().series,
-          bikeCtx().ext,
-          s.code,
-          s.available!,
-          s.capacity!,
-          now,
-          minutes,
-        )
-        : forecastBikes(
-          bikeModel,
-          s.code,
-          s.available!,
-          s.capacity!,
-          now,
-          minutes,
-        ),
+      available: bikesIn(s, now, minutes),
     })),
     ml_active: bikeMlActive,
     history: db.prepare(
@@ -870,6 +895,153 @@ app.get("/api/stops/:code/predictions", (req, res) => {
   });
 });
 
+// Courses suivies en direct, pour les trajets : nos prévisions aux arrêts devant chaque bus sur sa course en cours, puis à ceux
+// de la suivante, comme ci-dessus. Gardées 15 s : toutes les recherches du moment s'en servent.
+let liveCache: { at: number; trips: Live[] } | null = null;
+function liveTrips(): Live[] {
+  const now = Date.now();
+  if (liveCache && now - liveCache.at < 15_000) return liveCache.trips;
+  const buses = liveBuses(), passes = recentPasses(), shapes = shapesById();
+  const all = seenBuses(buses, passes);
+  const trips = new Map<string, Live>();
+  const add = (trip: Trip, pupitre: string, etas: [string, number][]) => {
+    const key = `${trip.gtfs.id}|${trip.midnight}`;
+    if (etas.length && !trips.has(key)) {
+      trips.set(key, {
+        id: trip.gtfs.id,
+        midnight: trip.midnight,
+        pupitre,
+        etas,
+      });
+    }
+  };
+  // Course sûre (`run`) d'abord : deux bus proches peuvent avoir la même d'après leur position.
+  for (const me of all.toSorted((a, b) => Number(!a.run) - Number(!b.run))) {
+    const { shape_id, stops } = me.shape;
+    const trip = [me.run, me.trip].find((x) => x?.gtfs.shape_id === shape_id);
+    if (!trip) continue;
+    const start = trip.midnight + trip.gtfs.dep * 1000;
+    add(
+      trip,
+      me.b.pupitre,
+      stops.flatMap(({ code, along }, k): [string, number][] => {
+        const eta = along < me.along ? null : estimate(me, all, k)?.eta;
+        return eta ? [[code, k ? eta : Math.max(eta, start)]] : [];
+      }),
+    );
+  }
+  for (const b of buses) {
+    if (b.rn !== 1) continue;
+    const me = all.find((x) => x.b.pupitre === b.pupitre) ?? null;
+    const r = returnTrip(
+      model,
+      shapes,
+      { course: b.course, t: Date.parse((me?.b ?? b).horodate) },
+      me ? me.run : runOf(b, passes),
+      me,
+    );
+    if (!r) continue;
+    add(
+      r.trip,
+      b.pupitre,
+      r.shape.stops.flatMap(({ code }, k): [string, number][] => {
+        const p = predict(model, r.shape, 0, r.from, k, r.trip);
+        return p ? [[code, Math.max(p.eta, now)]] : [];
+      }),
+    );
+  }
+  liveCache = { at: now, trips: [...trips.values()] };
+  return liveCache.trips;
+}
+
+// Vélos prévus à chaque station de `from` à `until`, tous les quarts d'heure : prévision jusqu'à 3 h (supposé, à mesurer avec
+// plus d'historique), puis nombre habituel à cette heure. Station sans relevé récent : inconnu jusque-là.
+const BIKE_STEP_MS = 15 * 60_000, BIKE_FORECAST_MS = 3 * 3600_000;
+function bikeTable(from: number, until: number): BikeTable {
+  const now = Date.now(), usualFrom = now + BIKE_FORECAST_MS;
+  const start = Math.max(from, now);
+  const n = Math.max(1, Math.ceil((until - start) / BIKE_STEP_MS) + 1);
+  return {
+    from: start,
+    step: BIKE_STEP_MS,
+    usualFrom,
+    stations: new Map(
+      (db.prepare(BIKES_SQL).all() as BikeRow[]).map((s) => [s.code, {
+        capacity: s.capacity,
+        counts: Array.from({ length: n }, (_, i) => {
+          const t = start + i * BIKE_STEP_MS;
+          return t >= usualFrom
+            ? profileAt(bikeModel, s.code, t)
+            : s.available === null
+            ? null
+            : bikesIn(s, now, (t - now) / 60_000);
+        }),
+      }]),
+    ),
+  };
+}
+
+// Trajets (shared/trips.ts). En POST : les positions n'entrent pas dans les journaux d'accès. Rien n'est enregistré.
+const inZone = (p: unknown): p is TripPoint => {
+  const { lat, lng } = (p ?? {}) as TripPoint;
+  return typeof lat === "number" && typeof lng === "number" &&
+    lat > 47.40 && lat < 47.83 && lng > 6.70 && lng < 7.15; // zone des rues (roadMatch.ts)
+};
+const MAX_SEARCHES = 20; // en attente dans le worker : au-delà, mieux vaut refuser que faire patienter
+const DISRUPTED_MS = 3 * 3600_000; // une perturbation en cours concerne encore les départs des 3 h qui viennent
+let searches = 0;
+app.post("/api/trips", async (req, res) => {
+  const { from, to, at, arriveBy, modes, maxTransfers } = req.body ?? {};
+  if (!inZone(from) || !inZone(to)) {
+    return void res.status(400).json({ error: "point hors de la zone" });
+  }
+  if (
+    typeof at !== "string" || !ISO_RE.test(at) || isNaN(Date.parse(at)) ||
+    typeof arriveBy !== "boolean" || !Array.isArray(modes) || !modes.length ||
+    !modes.every((m) => TRIP_MODES.includes(m)) ||
+    !Number.isInteger(maxTransfers) || maxTransfers < 0 ||
+    maxTransfers > MAX_TRANSFERS
+  ) return void res.status(400).json({ error: "recherche invalide" });
+  if (searches >= MAX_SEARCHES) {
+    return void res.status(503).json({ error: "trop de recherches en cours" });
+  }
+  searches++;
+  try {
+    const now = Date.now(), t = Date.parse(at);
+    const q: TripQuery = { from, to, at, arriveBy, modes, maxTransfers };
+    const answer = await inTripWorker<TripAnswer | null>(
+      "trips",
+      q,
+      liveTrips(),
+      bikeTable(...tripWindow(t, arriveBy)),
+      now,
+    );
+    if (!answer) {
+      return void res.status(503).json({ error: "horaires en chargement" });
+    }
+    const active = loadExternal(db, now).disruptions.filter((d) =>
+      d.from <= now && now <= d.to
+    );
+    for (const trip of answer.trips) {
+      if (Date.parse(trip.start) > now + DISRUPTED_MS) continue;
+      const lignes = new Set(
+        trip.legs.flatMap((l) => l.kind === "bus" ? l.ligne : []),
+      );
+      trip.disruptions = active.flatMap(({ label, lignes: hit }) =>
+        hit.filter((ligne) => lignes.has(ligne)).map((ligne) => ({
+          ligne,
+          label,
+        }))
+      );
+    }
+    res.json(answer);
+  } catch (e) {
+    res.status(500).json({ error: (e as Error).message });
+  } finally {
+    searches--;
+  }
+});
+
 // Un usager à l'arrêt voit le bus attendu, ou ne le voit pas (reports.ts). Seulement le premier bus de sa ligne et
 // destination, prévu bientôt : 5 min s'il est là (il peut être en avance), 1 min s'il manque, plus 1 min de marge pour
 // l'âge de la page affichée.
@@ -988,7 +1160,6 @@ app.get("/api/stats", (req, res) => {
 
 // Erreur des estimations Optymo : arrivée réelle (détectée par GPS) - heure annoncée.
 // `from`/`to` (ISO) restreignent aux annonces faites dans la fenêtre de test du backtest, pour comparer à Optymouais.
-const ISO_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 app.get("/api/accuracy", async (req, res) => {
   const days = Number(req.query.days ?? 7);
   const [qFrom, qTo] = [req.query.from, req.query.to].map((v) =>

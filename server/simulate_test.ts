@@ -32,6 +32,10 @@ function monde(): Monde {
   };
   const dep = 8 * 3600;
   const trip = {
+    id: "",
+    ligne: "1",
+    trace: "UN1",
+    seq: new Int32Array(),
     service: "S",
     times: new Map(shape.stops.map((s, i) => [s.code, {
       arr: dep + i * 100,
@@ -47,6 +51,7 @@ function monde(): Monde {
     shapes: new Map([["UN1", shape]]),
     paths: new Map([["UN1", measure(shape.path)]]),
     timetable: {
+      stops: [],
       trips: new Map([["UN1", [trip]]]),
       blocks: [[trip]],
       calendar: [],

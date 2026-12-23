@@ -654,6 +654,10 @@ function sansBus(depuis: number, derniere = 0) {
   };
   // Deux courses de 9 h à 9 h 30 (secondes depuis minuit).
   const course = {
+    id: "",
+    ligne: "1",
+    trace: "S",
+    seq: new Int32Array(),
     service: "S1",
     shape_id: "S",
     course: "B",
@@ -666,6 +670,7 @@ function sansBus(depuis: number, derniere = 0) {
     }]]),
   };
   const tt: Timetable = {
+    stops: [],
     trips: new Map([["S", [course, course]]]),
     blocks: [],
     calendar: [],
@@ -698,6 +703,10 @@ Deno.test("findTrip : course après minuit du service de la veille, horaires en 
     ends: ["A", "B"],
   };
   const course = (debut: number) => ({
+    id: "",
+    ligne: "1",
+    trace: "S",
+    seq: new Int32Array(),
     service: "S1",
     shape_id: "S",
     course: "B",
@@ -710,6 +719,7 @@ Deno.test("findTrip : course après minuit du service de la veille, horaires en 
     }]]),
   });
   const tt: Timetable = {
+    stops: [],
     // 23 h et 25 h (1 h du matin) du service du 21.
     trips: new Map([["S", [course(23 * 3600), course(25 * 3600)]]]),
     blocks: [],

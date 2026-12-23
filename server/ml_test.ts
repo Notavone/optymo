@@ -97,8 +97,13 @@ Deno.test("delayIndex et delayAt : un bus en retard de 8 min le reste sur la cou
   const at = (hms: string) => Date.parse(`${day}T${hms}+01:00`);
   // Deux courses à 10 min d'écart, à 8 h et 8 h 10 (secondes depuis minuit, jour de service).
   const tt: Timetable = {
+    stops: [],
     trips: new Map([["S", [
       {
+        id: "",
+        ligne: "1",
+        trace: "S",
+        seq: new Int32Array(),
         service: "S1",
         shape_id: "S",
         course: "C",
@@ -111,6 +116,10 @@ Deno.test("delayIndex et delayAt : un bus en retard de 8 min le reste sur la cou
         }]]),
       },
       {
+        id: "",
+        ligne: "1",
+        trace: "S",
+        seq: new Int32Array(),
         service: "S1",
         shape_id: "S",
         course: "C",

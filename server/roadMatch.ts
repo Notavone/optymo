@@ -5,10 +5,12 @@ import type { Coords } from "../shared/types.ts";
 // On les recale sur les rues d'OpenStreetMap. Affichage seulement : passages, prédictions et déviations gardent `path`.
 
 const OVERPASS_URL = "https://overpass-api.de/api/interpreter";
-const ROADS_FILE = "data/osm-roads.json";
 // Territoire de Belfort et ses abords (sud, ouest, nord, est). Hors de cette zone, un tracé reste celui d'Optymo.
 const ROADS_QUERY =
   `[out:json][timeout:120];way["highway"](47.40,6.70,47.83,7.15)["highway"!~"footway|path|cycleway|steps|track|bridleway|proposed|construction"];out geom qt;`;
+// Le reste de la même zone, à pied ou à vélo : pour les itinéraires seulement (streets.ts), jamais pour les tracés des bus.
+const PATHS_QUERY =
+  `[out:json][timeout:120];way["highway"](47.40,6.70,47.83,7.15)["highway"~"^(footway|path|cycleway|steps|track|bridleway)$"];out geom qt;`;
 const DAY_MS = 24 * 3600_000;
 const ROADS_MAX_AGE_MS = 30 * DAY_MS;
 const RETRY_MS = 23 * 3600_000; // un peu moins que la période de la tâche quotidienne, pour ne pas sauter un jour
@@ -34,20 +36,20 @@ const CELL_M = 100;
 // Projection équirectangulaire à la latitude de Belfort, en mètres.
 const KY = 6371e3 * Math.PI / 180;
 const KX = KY * Math.cos(47.62 * Math.PI / 180);
-type P = [number, number];
-const toXY = (lat: number | string, lng: number | string): P => [
+export type P = [number, number];
+export const toXY = (lat: number | string, lng: number | string): P => [
   Number(lng) * KX,
   Number(lat) * KY,
 ];
-const toLatLng = ([x, y]: P) => ({
+export const toLatLng = ([x, y]: P) => ({
   lat: Number((y / KY).toFixed(6)),
   lng: Number((x / KX).toFixed(6)),
 });
-const gap = (a: P, b: P) => Math.hypot(b[0] - a[0], b[1] - a[1]);
+export const gap = (a: P, b: P) => Math.hypot(b[0] - a[0], b[1] - a[1]);
 const length = (pts: P[]) =>
   pts.reduce((s, p, i) => i ? s + gap(pts[i - 1], p) : 0, 0);
 
-function project(p: P, a: P, b: P) {
+export function project(p: P, a: P, b: P) {
   const dx = b[0] - a[0], dy = b[1] - a[1], l2 = dx * dx + dy * dy;
   const t = l2
     ? Math.max(
@@ -342,29 +344,32 @@ export type RoadStore = {
   write: (text: string) => Promise<void>;
   lastTry: number;
 };
-export const roadsOnDisk: RoadStore = {
-  modified: () =>
-    Deno.stat(ROADS_FILE).then((s) => s.mtime!.getTime(), () => null),
-  read: () => Deno.readTextFile(ROADS_FILE),
+const onDisk = (file: string): RoadStore => ({
+  modified: () => Deno.stat(file).then((s) => s.mtime!.getTime(), () => null),
+  read: () => Deno.readTextFile(file),
   // Fichier provisoire puis renommage : un arrêt en pleine écriture ne laisse pas une copie tronquée.
   write: async (text) => {
-    await Deno.writeTextFile(`${ROADS_FILE}.tmp`, text);
-    await Deno.rename(`${ROADS_FILE}.tmp`, ROADS_FILE);
+    await Deno.writeTextFile(`${file}.tmp`, text);
+    await Deno.rename(`${file}.tmp`, file);
   },
   lastTry: -Infinity,
-};
+});
+export const roadsOnDisk = onDisk("data/osm-roads.json");
+export const pathsOnDisk = onDisk("data/osm-paths.json");
 
-export async function downloadRoads() {
+async function download(query: string) {
   const res = await fetch(OVERPASS_URL, {
     method: "POST",
     headers: { "User-Agent": "bus-map/1.0" },
-    body: new URLSearchParams({ data: ROADS_QUERY }),
+    body: new URLSearchParams({ data: query }),
     signal: AbortSignal.timeout(180_000),
   });
   const text = await res.text();
   if (!res.ok) throw new Error(`${res.status} ${OVERPASS_URL}`);
   return text;
 }
+export const downloadRoads = () => download(ROADS_QUERY);
+export const downloadPaths = () => download(PATHS_QUERY);
 
 /** Rues d'une réponse Overpass, qui signale un dépassement de délai par `remark`, avec un statut 200 et une liste tronquée. */
 export function parseRoads(text: string): Way[] {

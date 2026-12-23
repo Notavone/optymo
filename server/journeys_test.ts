@@ -1,0 +1,363 @@
+import { assert, assertEquals } from "@std/assert";
+import {
+  findJourneys,
+  type Journey,
+  nextRun,
+  type Problem,
+  type Run,
+  runsBetween,
+  withLive,
+} from "./journeys.ts";
+import type { GtfsTrip, Timetable } from "./timetable.ts";
+
+const MIN = 60_000;
+const T0 = Date.parse("2026-12-21T08:00:00+01:00");
+const at = (min: number) => T0 + min * MIN;
+
+/** Course de `ligne` : [arrêt, minute de passage après 8 h]. */
+const course = (
+  id: string,
+  ligne: string,
+  passages: [number, number][],
+  pupitre: string | null = null,
+): Run => ({
+  trip: { id, ligne } as GtfsTrip,
+  midnight: 0,
+  stops: passages.map(([s]) => s),
+  arr: passages.map(([, m]) => at(m)),
+  dep: passages.map(([, m]) => at(m)),
+  pupitre,
+});
+const probleme = (runs: Run[], p: Partial<Problem> = {}): Problem => ({
+  runs,
+  net: { foot: Array.from({ length: 10 }, () => []), docks: [], ride: [] },
+  from: { stops: [[0, 2 * MIN]], stations: [] },
+  to: { stops: [[9, 3 * MIN]], stations: [] },
+  walk: null,
+  own: null,
+  at: T0,
+  arriveBy: false,
+  bus: true,
+  velo: false,
+  pied: false,
+  maxBuses: 3,
+  bikes: () => true,
+  places: () => true,
+  ...p,
+});
+const lignes = (js: Journey[]) => js.map((j) => j.lines);
+const minutes = (j: Journey) => [j.start, j.end].map((t) => (t - T0) / MIN);
+
+Deno.test("trajet direct : on part pour être à l'arrêt 2 min avant le bus", () => {
+  const [j] = findJourneys(
+    probleme([course("a", "1", [[0, 10], [5, 15], [9, 20]])]),
+  );
+  assertEquals(j.steps.map((s) => s.kind), ["walk", "bus", "walk"]);
+  assertEquals(minutes(j), [6, 23]);
+  assertEquals([j.walk, j.buses, j.tight], [5 * MIN, 1, false]);
+});
+
+Deno.test("trajet : le bus qui part pendant la marche est raté, le suivant est pris", () => {
+  const js = findJourneys(probleme([
+    course("a", "1", [[0, 2], [9, 12]]),
+    course("b", "1", [[0, 4], [9, 14]]),
+  ]));
+  assertEquals(js.map(minutes), [[0, 17]]); // b : 2 min de marche, 2 min d'attente
+});
+
+Deno.test("correspondances : autant que permis, pas plus", () => {
+  const runs = [
+    course("a", "1", [[0, 5], [1, 10]]),
+    course("b", "2", [[1, 20], [2, 25]]),
+    course("c", "3", [[2, 35], [9, 40]]),
+  ];
+  assertEquals(lignes(findJourneys(probleme(runs))), ["1>2>3>"]);
+  assertEquals(findJourneys(probleme(runs, { maxBuses: 2 })), []);
+});
+
+Deno.test("correspondance : 1 min au moins, serrée sous 3 min en direct et sous 5 min à l'horaire", () => {
+  const essai = (depart: number, pupitre: string | null) => {
+    const [j] = findJourneys(probleme([
+      course("a", "1", [[0, 5], [1, 10]], pupitre),
+      course("b", "2", [[1, depart], [9, 30]], pupitre),
+    ]));
+    return j?.tight ?? null;
+  };
+  assertEquals([10.5, 12, 14, 16].map((d) => essai(d, null)), [
+    null,
+    true,
+    true,
+    false,
+  ]);
+  assertEquals([10.5, 12, 14].map((d) => essai(d, "7")), [null, true, false]);
+});
+
+Deno.test("correspondance à pied : le temps de marche compte, la marche totale aussi", () => {
+  const foot: [number, number][][] = Array.from({ length: 10 }, () => []);
+  foot[1] = [[2, 4 * MIN]];
+  const js = (depart: number) =>
+    findJourneys(probleme([
+      course("a", "1", [[0, 5], [1, 10]]),
+      course("b", "2", [[2, depart], [9, 30]]),
+    ], { net: { foot, docks: [], ride: [] } }));
+  assertEquals(js(14), []);
+  assertEquals(js(15).map((j) => j.walk), [9 * MIN]);
+});
+
+Deno.test("arriver à : le dernier trajet qui arrive à temps, jamais après", () => {
+  const runs = [0, 10, 20, 30].map((m) =>
+    course(`${m}`, "1", [[0, m + 5], [9, m + 15]])
+  );
+  const js = findJourneys(probleme(runs, { at: at(39), arriveBy: true }));
+  assertEquals(js.map(minutes), [[21, 38], [11, 28], [1, 18]]);
+});
+
+Deno.test("arriver à : même correspondance qu'en partant, dans l'ordre", () => {
+  const runs = [
+    course("a", "1", [[0, 5], [1, 10]]),
+    course("b", "2", [[1, 11], [9, 20]]),
+  ];
+  const [j] = findJourneys(probleme(runs, { at: at(60), arriveBy: true }));
+  assertEquals(j.steps.map((s) => [s.kind, (s.start - T0) / MIN]), [
+    ["walk", 1],
+    ["bus", 5],
+    ["bus", 11],
+    ["walk", 20],
+  ]);
+});
+
+// Deux stations : 0 près du départ, 1 près de l'arrêt 4 ; 10 min de vélo entre elles.
+const VELO: Partial<Problem> = {
+  velo: true,
+  from: { stops: [], stations: [[0, MIN]] },
+  net: {
+    foot: Array.from({ length: 10 }, () => []),
+    docks: [[], [[4, MIN]]],
+    ride: [[Infinity, 10 * MIN], [10 * MIN, Infinity]],
+  },
+};
+const versArrivee = [course("a", "1", [[4, 20], [9, 30]])];
+
+Deno.test("vélo puis bus, dans les deux sens de recherche", () => {
+  for (const sens of [{}, { at: at(60), arriveBy: true }]) {
+    const [j] = findJourneys(probleme(versArrivee, { ...VELO, ...sens }));
+    assertEquals(j.steps.map((s) => s.kind), [
+      "walk",
+      "bike",
+      "walk",
+      "bus",
+      "walk",
+    ]);
+    assertEquals(minutes(j), [6, 33]);
+    assertEquals(j.bike, 10 * MIN);
+  }
+});
+
+Deno.test("vélo : ni station vide au départ, ni station pleine à l'arrivée, aux heures où l'on y est", () => {
+  for (const sens of [{}, { at: at(60), arriveBy: true }]) {
+    const essai = (p: Partial<Problem>) =>
+      findJourneys(probleme(versArrivee, { ...VELO, ...sens, ...p })).length;
+    // Vélo pris à 7 min et rendu à 17, au plus tard une minute après.
+    assertEquals(essai({ bikes: (s, t) => s === 0 && t <= at(8) }), 1);
+    assertEquals(essai({ bikes: (_, t) => t >= at(9) }), 0);
+    assertEquals(essai({ places: (s, t) => s === 1 && t <= at(18) }), 1);
+    assertEquals(essai({ places: (_, t) => t >= at(19) }), 0);
+    assertEquals(essai({ bikes: (s) => s !== 0 }), 0);
+    assertEquals(essai({ places: (s) => s !== 1 }), 0);
+  }
+});
+
+Deno.test("vélo seul et vélo personnel : sans bus", () => {
+  const js = findJourneys(probleme([], {
+    ...VELO,
+    to: { stops: [], stations: [[1, 2 * MIN]] },
+    own: 9 * MIN,
+    walk: 40 * MIN,
+    pied: true,
+  }));
+  assertEquals(js.map((j) => [j.key, ...minutes(j)]), [
+    ["monvelo|", 0, 9],
+    ["velo@0-1|", 0, 13],
+    ["pied", 0, 40],
+  ]);
+});
+
+Deno.test("un bus qui fait marcher plus que d'y aller à pied n'est pas proposé ; tout près, on propose la marche", () => {
+  const js = findJourneys(
+    probleme([course("a", "1", [[0, 10], [9, 12]])], { walk: 4 * MIN }),
+  );
+  assertEquals(js.map((j) => j.key), ["pied"]);
+});
+
+Deno.test("plusieurs lignes : chacune est proposée, même moins bonne", () => {
+  const js = findJourneys(probleme([
+    course("a", "1", [[0, 10], [9, 20]]),
+    course("b", "2", [[0, 11], [9, 26]]),
+    course("c", "3", [[0, 9], [9, 29]]),
+  ]));
+  assertEquals(new Set(lignes(js)), new Set(["1>", "2>"])); // la 3 part avant et arrive après
+});
+
+Deno.test("nextRun : le prochain bus du même arrêt au même arrêt", () => {
+  const runs = [
+    course("a", "1", [[0, 10], [5, 15]]),
+    course("b", "2", [[5, 12], [0, 18]]), // sens inverse
+    course("c", "3", [[0, 25], [5, 30]]),
+    course("d", "1", [[0, 20], [5, 26]]),
+  ];
+  const next = nextRun(runs, { kind: "bus", run: runs[0], i: 0, j: 1 });
+  assertEquals([next?.run.trip.id, next?.at], ["d", at(20)]);
+});
+
+Deno.test("withLive : retard des voisins aux arrêts sans code, arrêts passés retirés", () => {
+  const run = course("a", "1", [[0, 0], [1, 5], [2, 10], [3, 15], [4, 20]]);
+  const codes = ["a", "b", null, "d", null];
+  const live = (etas: [string, number][], now = 6) =>
+    withLive(
+      run,
+      { id: "a", midnight: 0, pupitre: "7", etas },
+      codes,
+      at(now),
+    );
+  const retards = (r: Run) => r.dep.map((t, i) => (t - run.dep[i]) / MIN);
+  // b déjà passé ; c entre les deux, d'après l'heure estimée ; e garde le retard de d.
+  assertEquals(retards(live([["d", at(18)]])), [NaN, NaN, 3, 3, 3]);
+  assertEquals(retards(live([["d", at(18)]], 14)), [NaN, NaN, NaN, 3, 3]);
+  assertEquals(retards(live([["b", at(6)], ["d", at(18)]])), [NaN, 1, 2, 3, 3]);
+  assertEquals(live([["z", at(18)]]), run);
+});
+
+Deno.test("un bus en retard fait rater la correspondance prévue à l'horaire", () => {
+  const a = course("a", "1", [[0, 5], [1, 10]]);
+  const suite = [
+    course("b", "2", [[1, 16], [9, 25]]),
+    course("c", "2", [[1, 30], [9, 40]]),
+  ];
+  assertEquals(minutes(findJourneys(probleme([a, ...suite]))[0]), [1, 28]);
+  const tard = withLive(
+    a,
+    {
+      id: "a",
+      midnight: 0,
+      pupitre: "7",
+      etas: [["x", at(12)], ["y", at(17)]],
+    },
+    ["x", "y"],
+    T0,
+  );
+  assertEquals(minutes(findJourneys(probleme([tard, ...suite]))[0]), [8, 43]);
+});
+
+Deno.test("runsBetween : courses des jours concernés, même celles d'après minuit", () => {
+  const trip = (id: string, debut: number): GtfsTrip => ({
+    id,
+    ligne: "1",
+    trace: "",
+    seq: Int32Array.from([0, debut, debut, 1, debut + 600, debut + 600]),
+    service: "S",
+    times: new Map(),
+    shape_id: "",
+    course: "B",
+    dep: debut,
+    end: debut + 600,
+  });
+  const tt: Timetable = {
+    stops: [],
+    trips: new Map(),
+    blocks: [[trip("matin", 8 * 3600), trip("nuit", 25 * 3600)]],
+    calendar: [],
+    dates: ["20261221", "20261222"].map((date) => ({
+      service_id: "S",
+      date,
+      exception_type: "1",
+    })),
+    active: new Map(),
+  };
+  const ids = (from: string, until: string) =>
+    runsBetween(tt, Date.parse(from), Date.parse(until)).map((r) => [
+      r.trip.id,
+      new Date(r.dep[0]).toISOString().slice(5, 16),
+    ]);
+  assertEquals(ids("2026-12-22T00:30:00+01:00", "2026-12-22T09:00:00+01:00"), [
+    ["nuit", "12-22T00:00"],
+    ["matin", "12-22T07:00"],
+  ]);
+});
+
+/** Générateur reproductible (mulberry32). */
+function hasard(seed: number) {
+  return () => {
+    seed = seed + 0x6D2B79F5 | 0;
+    let t = Math.imul(seed ^ seed >>> 15, 1 | seed);
+    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+    return ((t ^ t >>> 14) >>> 0) / 4294967296;
+  };
+}
+
+/** Toutes les suites d'au plus `max` bus, une à une : la plus tôt arrivée, sans aucun raccourci. */
+function exhaustif(p: Problem) {
+  const goal = new Map(p.to.stops);
+  let best = Infinity;
+  const visit = (stop: number, t: number, buses: number) => {
+    if (buses === p.maxBuses) return;
+    for (const r of p.runs) {
+      for (let i = 0; i < r.stops.length; i++) {
+        if (r.stops[i] !== stop || t + MIN > r.dep[i]) continue;
+        for (let k = i + 1; k < r.stops.length; k++) {
+          const s = r.stops[k], here = r.arr[k];
+          if (here >= best) break;
+          if (goal.has(s)) best = Math.min(best, here + goal.get(s)!);
+          visit(s, here, buses + 1);
+          for (const [to, ms] of p.net.foot[s]) visit(to, here + ms, buses + 1);
+        }
+      }
+    }
+  };
+  for (const [s, ms] of p.from.stops) visit(s, p.at + ms, 0);
+  return best;
+}
+
+Deno.test("au hasard : la première arrivée est celle d'une recherche exhaustive, dans les deux sens", () => {
+  let trouves = 0;
+  for (let seed = 1; seed <= 150; seed++) {
+    const r = hasard(seed), n = (max: number) => Math.floor(r() * max);
+    const foot: [number, number][][] = Array.from({ length: 10 }, () => []);
+    for (let k = 0; k < 4; k++) {
+      const a = n(10), b = n(10), ms = (1 + n(6)) * MIN;
+      if (a !== b) foot[a].push([b, ms]), foot[b].push([a, ms]);
+    }
+    const runs = Array.from({ length: 9 }, (_, i) => {
+      let m = n(50);
+      const stops = [...Array(10).keys()].sort(() => r() - 0.5).slice(0, 4);
+      return course(
+        `${i}`,
+        `${n(4)}`,
+        stops.map((s): [number, number] => [s, m += 1 + n(6)]),
+      );
+    });
+    const p = probleme(runs, {
+      net: { foot, docks: [], ride: [] },
+      from: { stops: [[0, n(5) * MIN], [1, n(5) * MIN]], stations: [] },
+      to: { stops: [[8, n(5) * MIN], [9, n(5) * MIN]], stations: [] },
+    });
+    const but = exhaustif(p);
+    const js = findJourneys(p);
+    // Une minute de plus au pire : la même ligne avec moins de marche passe devant (`beaten`).
+    const ecart = Math.min(...js.map((j) => j.end)) - but;
+    assert(
+      but === Infinity ? !js.length : ecart >= 0 && ecart <= MIN,
+      `tirage ${seed} : ${ecart / MIN} min`,
+    );
+    if (but === Infinity) continue;
+    trouves++;
+    // Dans l'autre sens : il faut un trajet qui arrive à cette heure-là, et aucun à la minute d'avant.
+    const vers = (t: number) => findJourneys({ ...p, at: t, arriveBy: true });
+    assert(vers(but).some((j) => j.end <= but), `tirage ${seed}, arriver à`);
+    assertEquals(
+      vers(but - 1).filter((j) => j.start >= p.at),
+      [],
+      `tirage ${seed}, avant`,
+    );
+  }
+  assert(trouves > 60);
+});

@@ -15,7 +15,7 @@ WORKDIR /app
 COPY deno.json deno.lock package.json ./
 COPY server server
 COPY shared shared
-RUN deno cache server/main.ts server/worker.ts
+RUN deno cache server/main.ts server/worker.ts server/tripWorker.ts
 COPY --from=site /app/dist dist
 EXPOSE 8000
 CMD ["deno", "task", "start"]

@@ -110,4 +110,34 @@ function pointAt({ path, lengths }: Measured, along: number) {
   };
 }
 
-export { haversineDistance, measure, passesOnPath, pointAt, projectOnPath };
+// Partie d'un tracé qui passe par `points` dans l'ordre, du premier au dernier. S'il repasse au même endroit, la partie dont
+// la longueur s'approche le plus de celle qui relie ces points. Sans passage dans ce sens, la ligne droite d'un point à l'autre.
+function cutPath(m: Measured, points: Coords[]): Coords[] {
+  const direct = measure(points).lengths.at(-1)!;
+  let best: [number, number] | null = null, gap = Infinity;
+  const [from, to] = [points[0], points.at(-1)!].map((p) =>
+    passesOnPath(m.path, p)
+  );
+  for (const a of from) {
+    for (const b of to) {
+      const d = Math.abs(b.along - a.along - direct);
+      if (b.along > a.along && d < gap) [best, gap] = [[a.along, b.along], d];
+    }
+  }
+  if (!best) return points;
+  const [a, b] = best;
+  return [
+    pointAt(m, a),
+    ...m.path.filter((_, i) => m.lengths[i] > a && m.lengths[i] < b),
+    pointAt(m, b),
+  ].map(({ lat, lng }) => ({ lat, lng }));
+}
+
+export {
+  cutPath,
+  haversineDistance,
+  measure,
+  passesOnPath,
+  pointAt,
+  projectOnPath,
+};
