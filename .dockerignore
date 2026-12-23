@@ -1,0 +1,13 @@
+# Liste blanche : data/ (comptes, clé HTTPS) ne doit jamais entrer dans l'image.
+*
+!package.json
+!package-lock.json
+!index.html
+!vite.config.ts
+!tsconfig.json
+!deno.json
+!deno.lock
+!public
+!src
+!shared
+!server

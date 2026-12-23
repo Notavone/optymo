@@ -1,0 +1,17 @@
+services:
+  optymo:
+    build: .
+    image: optymo
+    pull_policy: build # reconstruite à chaque redéploiement, jamais cherchée sur Docker Hub
+    container_name: optymo
+    restart: unless-stopped
+    init: true # transmet l'arrêt à Deno, sinon Docker attend 10 s puis le tue
+    ports:
+      - "8000:8000"
+    volumes:
+      # Chemin absolu : Portainer clone le dépôt ailleurs. Dossier absent = erreur, plutôt qu'une base vide.
+      - type: bind
+        source: ${OPTYMO_DATA:-/opt/optymo/data}
+        target: /app/data
+        bind:
+          create_host_path: false

@@ -55,6 +55,28 @@ data/               base, modèles, horaires et certificats (créé au lancement
 
 `package.json` décrit le site, `deno.json` le serveur. Le fonctionnement détaillé (collecte, modèles, mesures) est dans [CLAUDE.md](CLAUDE.md).
 
+## Installer sur un serveur (Docker, Portainer)
+
+`docker-compose.yml` construit l'image (site et serveur) et relance le conteneur après un plantage ou un redémarrage de la machine. Les données restent hors de l'image, dans `/opt/optymo/data` ; la variable `OPTYMO_DATA` donne un autre chemin, absolu.
+
+1. Sur le serveur, créer le dossier :
+
+   ```sh
+   sudo mkdir -p /opt/optymo && sudo chown $USER /opt/optymo
+   ```
+
+2. Sur l'ancien PC, **arrêter Optymo** (sinon la copie de la base peut être incohérente), puis copier `data/` en entier, `optymo.db-wal` compris : il contient les dernières écritures.
+
+   ```sh
+   scp -r data <utilisateur>@<ip du serveur>:/opt/optymo/
+   ```
+
+3. Dans Portainer : *Stacks > Add stack > Repository*, avec l'URL du dépôt, la référence `refs/heads/main` et le fichier `docker-compose.yml`. Le dépôt est privé : activer *Authentication* avec un jeton GitHub limité à ce dépôt, en lecture (*Contents: read*).
+
+Le site est sur `http://<ip du serveur>:8000`. Pour mettre à jour : *Pull and redeploy* dans la stack. Sans Portainer : `docker compose up -d --build` depuis un clone du dépôt.
+
+Ne pas rallumer l'ancien serveur ensuite : les deux bases divergeraient et Optymo serait interrogé en double.
+
 ## Installer sur un iPhone
 
 iOS exige HTTPS pour une application installée. Sous Windows, avec Git installé, créer un certificat pour l'adresse IP du PC :
