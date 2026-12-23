@@ -18,7 +18,9 @@ export default function App() {
   return (
     <div className="flex h-dvh flex-col">
       <header className="order-last flex items-stretch gap-8 bg-azur-900 text-white md:order-first md:px-4">
-        <h1 className="hidden items-center text-2xl md:flex">Optymouais</h1>
+        <h1 className="hidden items-center gap-2 text-2xl md:flex">
+          <img src="/favicon.svg" alt="" className="size-10" />Optymouais
+        </h1>
         <nav aria-label="Pages" className="flex flex-1 pb-[env(safe-area-inset-bottom)] md:flex-none md:pb-0">
           {(Object.keys(TABS) as Tab[]).map((t) => (
             <a key={t} href={href(t)} aria-current={t === tab ? "page" : undefined}
