@@ -15,6 +15,10 @@ import Panel from "../components/Panel.tsx";
 import { go, href } from "../lib/route.ts";
 import StationDetail from "../components/StationDetail.tsx";
 import StopDetail from "../components/StopDetail.tsx";
+import TripDetail from "../components/TripDetail.tsx";
+import TripLayer from "../components/TripLayer.tsx";
+import { useTrips } from "../lib/trips.ts";
+import TripSearch from "../components/TripSearch.tsx";
 import { calm, type Colors, FavoriteButton, Icon, LineBadge, secondary, Updated } from "../components/ui.tsx";
 
 export const OSM = {
@@ -156,25 +160,33 @@ export default function MapView({ lines, colors, parts }: { lines: Line[]; color
   const [zoom, setZoom] = useState(saved.zoom);
   const [searching, setSearching] = useState(false);
   const recenter = useRef(() => {});
+  const trips = useTrips(kind === "trajet" ? parts.slice(1) : null);
+  const { trip, answer } = trips;
   const toggle = (k: Layer) => setLayers((l) => (saved.layers = { ...l, [k]: !l[k] }));
 
   // Lignes urbaines : tracés "UN…" chez Optymo. Le reste est suburbain ("SN…", ou la 84, sans tracé).
   const urban = new Set(lines.filter(isUrban).map((l) => l.ligne));
   const stop = stops?.find((s) => s.code === stopCode);
   const station = kind === "velo" ? bikes?.find((s) => s.code === id) : undefined;
-  const busId = kind === "bus" ? id : followed;
+  const place = stop ?? station;
+  const busId = kind === "bus" ? id : kind === "arret" ? followed : undefined;
   const bus = busId ? buses?.find((b) => b.pupitre === busId) : undefined;
 
   const nextTo = useMemo(() => stopsByStation(stops ?? [], bikes ?? []), [stops, bikes]);
   const stationOfStop = stop && bikes?.find((b) => nextTo.get(b.code)?.stop === stop);
 
-  // Une sélection met ses bus et ses lignes en avant, le reste s'efface : les bus attendus à l'arrêt, ou le bus suivi.
-  const coming = new Set(bus ? [bus.pupitre] : arrivals.rows.flatMap((r) => (r.ours ? [r.ours.pupitre] : [])));
+  // Une sélection met ses bus et ses lignes en avant, le reste s'efface : les bus attendus à l'arrêt, le bus suivi, ou ceux du
+  // trajet choisi, dont le tracé est dessiné à part (`TripLayer`).
+  const rides = trip?.legs.flatMap((l) => (l.kind === "bus" ? [l] : [])) ?? [];
+  const served = trip && new Set(rides.flatMap((l) => l.stops.map((s) => s.code)));
+  const docks = new Set(trip?.legs.flatMap((l) => (l.kind === "bike" ? [l.from.code, l.to.code] : [])));
+  const coming = new Set(trip ? rides.flatMap((l) => l.pupitre ?? []) : bus ? [bus.pupitre] : arrivals.rows.flatMap((r) => (r.ours ? [r.ours.pupitre] : [])));
   const lignes = new Set(bus ? [bus.ligne] : arrivals.rows.map((r) => r.ligne));
-  const focused = bus !== undefined || (stop !== undefined && arrivals.rows.length > 0);
-  const points = [stop, station, bus?.estimated ?? bus].flatMap((x): [number, number][] => (x ? [[x.lat, x.lng]] : []));
+  const focused = trip !== null || bus !== undefined || (stop !== undefined && arrivals.rows.length > 0);
+  const points = trip ? trip.legs.flatMap((l) => answer!.paths[l.path])
+    : [stop, station, bus?.estimated ?? bus].flatMap((x): [number, number][] => (x ? [[x.lat, x.lng]] : []));
   // Un bus suivi vers un arrêt : attendre d'avoir les deux points avant de cadrer.
-  const waiting = (stopCode && !stop) || (followed && !buses);
+  const waiting = (stopCode && !stop) || (kind === "arret" && followed && !buses);
 
   const inSub = (ligne: string) => lines.length > 0 && !urban.has(ligne);
   const shownLines = lines.filter((l) => (focused && lignes.has(l.ligne)) || layers.sub || !inSub(l.ligne));
@@ -198,6 +210,7 @@ export default function MapView({ lines, colors, parts }: { lines: Line[]; color
         <ZoomControl position="topright" zoomInTitle="Zoomer" zoomOutTitle="Dézoomer" />
         <Camera target={waiting ? "" : parts.join("/")} points={waiting ? [] : points} follow={kind === "bus" ? id : undefined} recenter={recenter} onZoom={setZoom} />
         <LineLayer lines={shownLines} colors={colors} front={focused ? lignes : null} width={focused ? 4.5 : 3.5} />
+        {trip && <TripLayer trip={trip} paths={answer!.paths} colors={colors} />}
         {/* De bas en haut, quel que soit l'ordre de chargement : tracés (calque 400), bus, arrêts et leurs vélos. */}
         <Pane name="bus" style={{ zIndex: 430 }} />
         <Pane name="velos-joints" style={{ zIndex: 440 }} />
@@ -205,9 +218,10 @@ export default function MapView({ lines, colors, parts }: { lines: Line[]; color
           {stops?.map((s) => {
             const on = s.code === stopCode;
             const isFav = fav.stops.includes(s.code);
+            const opacity = served && !served.has(s.code) ? 0.25 : 1;
             return (
               <CircleMarker key={s.code} center={[s.lat, s.lng]} radius={on ? 10 : (zoom >= 15 ? 7 : zoom >= 14 ? 5.5 : 4) + (isFav ? 2 : 0)}
-                pathOptions={{ color: "#15233b", weight: on ? 5 : 1.5, fillColor: isFav ? "#f5b921" : "#fff", fillOpacity: 1 }}
+                pathOptions={{ color: "#15233b", weight: on ? 5 : 1.5, fillColor: isFav ? "#f5b921" : "#fff", opacity, fillOpacity: opacity }}
                 eventHandlers={{ click: () => go("carte", "arret", s.code) }}>
                 {/* Clé : Leaflet ne sait pas rendre permanente une étiquette déjà créée. */}
                 <Tooltip key={String(on)} pane="tooltipPane" className="nom" direction="top" offset={[0, on ? -12 : -6]} permanent={on}>{s.nom}</Tooltip>
@@ -215,11 +229,11 @@ export default function MapView({ lines, colors, parts }: { lines: Line[]; color
             );
           })}
         </Pane>
-        {bikes?.filter((s) => layers.bikes || s === station).map((s) => {
+        {bikes?.filter((s) => layers.bikes || s === station || docks.has(s.code)).map((s) => {
           const near = nextTo.get(s.code);
           const joined = near && tooClose(near.m, s.lat, zoom) ? near.stop : null;
           const at = joined ?? s;
-          const dim = focused && !(joined && joined === stop);
+          const dim = focused && !(joined && joined === stop) && !docks.has(s.code);
           const classes = `${s === station ? "choisi" : dim ? "efface" : ""} ${fav.bikes.includes(s.code) ? "favori" : ""} ${zoom < 14 ? "petit" : ""}`;
           return (
             // Clé : Leaflet ne change pas un repère de calque.
@@ -244,7 +258,8 @@ export default function MapView({ lines, colors, parts }: { lines: Line[]; color
       </button>
       {/* Le vide à côté des raccourcis laisse passer les clics, vers la carte et le bouton de recentrage. */}
       <div className="pointer-events-none absolute inset-x-3 top-3 z-30 *:pointer-events-auto md:right-auto md:left-4 md:top-4 md:w-96">
-        <Finder stops={stops ?? []} bikes={bikes ?? []} onSearching={setSearching} />
+        {kind === "trajet" ? <TripSearch trips={trips} stops={stops ?? []} bikes={bikes ?? []} colors={colors} />
+          : <Finder stops={stops ?? []} bikes={bikes ?? []} goal={place ? { nom: place.nom, at: place } : null} onSearching={setSearching} />}
         {!searching && !kind && <MapShortcuts stops={stops ?? []} bikes={bikes ?? []} />}
         {/* À la suite, sans passer sous le bouton de recentrage ; sur grand écran, à droite de la recherche, hors du panneau. */}
         {error !== null && (
@@ -274,6 +289,12 @@ export default function MapView({ lines, colors, parts }: { lines: Line[]; color
               name={`Arrêt ${nextTo.get(station.code)!.stop.nom}`} />
           )}
           <StationDetail s={station} />
+        </Panel>
+      )}
+      {trip && (
+        <Panel key={trip.id} title={`${time(trip.start)} – ${time(trip.end)}`}
+          footer={<button type="button" className={`${secondary} w-full`} onClick={trips.reload}><Icon name="actualiser" />Actualiser ce trajet</button>}>
+          <TripDetail trip={trip} colors={colors} />
         </Panel>
       )}
       {kind === "ici" && <Panel title="Je suis dans un bus"><FindBus colors={colors} /></Panel>}

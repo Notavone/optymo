@@ -7,6 +7,7 @@ export type Tab = keyof typeof TABS;
  * La page affichée est dans l'adresse : le bouton Retour marche et un lien s'envoie.
  *   #/carte, #/carte/arret/<code>[/<bus suivi>], #/carte/bus/<véhicule>, #/carte/velo/<station>
  *   #/carte/ici (trouver le bus où l'on est)
+ *   #/carte/trajet[/<départ>/<arrivée>[/<trajet>]] (lieux : voir places.ts)
  *   #/arrets[/<code>]   #/velos[/station/<code>]   #/velos/signaler[/<numéro>]   #/donnees
  *   #/compte[/inscription]
  */

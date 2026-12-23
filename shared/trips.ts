@@ -6,6 +6,9 @@ export type TripMode = typeof TRIP_MODES[number];
 export const MAX_TRANSFERS = 4;
 
 export type TripPoint = { lat: number; lng: number };
+/** Territoire de Belfort et ses abords : la zone où nous avons les rues (server/roadMatch.ts). */
+export const inZone = ({ lat, lng }: TripPoint) =>
+  lat > 47.40 && lat < 47.83 && lng > 6.70 && lng < 7.15;
 export type TripQuery = {
   from: TripPoint;
   to: TripPoint;

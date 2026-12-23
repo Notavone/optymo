@@ -92,6 +92,16 @@ Deno.test("correspondance : 1 min au moins, serrée sous 3 min en direct et sous
   assertEquals([10.5, 12, 14].map((d) => essai(d, "7")), [null, true, false]);
 });
 
+Deno.test("plus d'une heure entre deux bus : seulement s'il n'y a rien d'autre", () => {
+  const attente = [
+    course("a", "1", [[0, 5], [1, 10]]),
+    course("b", "2", [[1, 80], [9, 90]]),
+  ];
+  assertEquals(lignes(findJourneys(probleme(attente))), ["1>2>"]);
+  const direct = course("c", "3", [[0, 85], [9, 95]]);
+  assertEquals(lignes(findJourneys(probleme([...attente, direct]))), ["3>"]);
+});
+
 Deno.test("correspondance à pied : le temps de marche compte, la marche totale aussi", () => {
   const foot: [number, number][][] = Array.from({ length: 10 }, () => []);
   foot[1] = [[2, 4 * MIN]];

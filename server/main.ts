@@ -59,6 +59,7 @@ import { currentLines, matchStats } from "./roadMatch.ts";
 import { type Live, tripWindow } from "./journeys.ts";
 import type { BikeTable } from "./tripWorker.ts";
 import {
+  inZone,
   MAX_TRANSFERS,
   TRIP_MODES,
   type TripAnswer,
@@ -982,17 +983,17 @@ function bikeTable(from: number, until: number): BikeTable {
 }
 
 // Trajets (shared/trips.ts). En POST : les positions n'entrent pas dans les journaux d'accès. Rien n'est enregistré.
-const inZone = (p: unknown): p is TripPoint => {
+const isPoint = (p: unknown): p is TripPoint => {
   const { lat, lng } = (p ?? {}) as TripPoint;
   return typeof lat === "number" && typeof lng === "number" &&
-    lat > 47.40 && lat < 47.83 && lng > 6.70 && lng < 7.15; // zone des rues (roadMatch.ts)
+    inZone({ lat, lng });
 };
 const MAX_SEARCHES = 20; // en attente dans le worker : au-delà, mieux vaut refuser que faire patienter
 const DISRUPTED_MS = 3 * 3600_000; // une perturbation en cours concerne encore les départs des 3 h qui viennent
 let searches = 0;
 app.post("/api/trips", async (req, res) => {
   const { from, to, at, arriveBy, modes, maxTransfers } = req.body ?? {};
-  if (!inZone(from) || !inZone(to)) {
+  if (!isPoint(from) || !isPoint(to)) {
     return void res.status(400).json({ error: "point hors de la zone" });
   }
   if (

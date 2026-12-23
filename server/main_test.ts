@@ -23,7 +23,7 @@ import {
 } from "./collector.ts";
 import { horodateToIso, parseBikeStation, parsePassages } from "./optymo.ts";
 import { stopPosition } from "../shared/busTrack.ts";
-import { passesOnPath } from "../shared/geoUtils.ts";
+import { cutPath, measure, passesOnPath } from "../shared/geoUtils.ts";
 import { forecastBikes, profileAt, trainBikeModel } from "./bikePredictor.ts";
 import {
   emptyModel,
@@ -863,7 +863,7 @@ const horaires = () =>
   parseGtfs(
     zipOf({
       "stops.txt":
-        "stop_id,stop_lat,stop_lon\nA,47.63,6.85\nB,47.635,6.85\nC,47.64,6.85",
+        "stop_id,stop_lat,stop_lon\nA,47.63,6.85\nB,47.635,6.85\nC,47.64,6.85\nD,47.7,6.85",
       // Le service V1 finit par une course sur un tracé inconnu ; V2 fait l'aller 7 min plus tard, puis rentre.
       "trips.txt":
         "service_id,trip_id,trip_headsign,block_id,shape_id\nS,t3,Cité,V1,UN1\nS,t1,Cité,V1,UP1\nS,t2,Alpha,V1,UP2\nS,t4,Ailleurs,V1,UN9\nS,u1,Cité,V2,UN1",
@@ -875,6 +875,7 @@ t1,08:05:00,08:05:00,C,3
 t2,08:15:00,08:15:00,C,1
 t2,08:20:00,08:20:00,A,3
 t3,08:25:00,08:25:00,A,1
+t3,08:27:00,08:28:00,D,2
 t3,08:30:00,08:30:00,C,3
 t4,08:40:00,08:40:00,C,1
 u1,08:07:00,08:07:00,A,1
@@ -932,6 +933,37 @@ Deno.test("parseGtfs enchaîne les courses d'un même service voiture, sans saut
   ]);
   assertEquals(t2.times.get("c")!.dep, a8h(15));
   assertEquals(nextTrip(t3), null);
+});
+
+Deno.test("parseGtfs garde les arrêts que nous ne connaissons pas, avec arrivée et départ", async () => {
+  const tt = await horaires();
+  const t3 = tt.blocks.flat().find((t) => t.id === "t3")!;
+  const h = (min: number) => 8 * 3600 + min * 60;
+  assertEquals(
+    [0, 3, 6].map((i) => [
+      tt.stops[t3.seq[i]].code,
+      t3.seq[i + 1],
+      t3.seq[i + 2],
+    ]),
+    [["a", h(25), h(25)], [null, h(27), h(28)], ["c", h(30), h(30)]],
+  );
+  assertEquals([...t3.times.keys()], ["a", "c"]);
+});
+
+Deno.test("cutPath : la partie du tracé entre deux arrêts, la bonne s'il repasse au même endroit", () => {
+  // Aller-retour vers l'est, puis vers le nord.
+  const p = (lat: number, lng: number) => ({ lat, lng });
+  const m = measure([p(47, 6), p(47, 6.02), p(47, 6), p(47.01, 6)]);
+  const cut = (...xs: { lat: number; lng: number }[]) =>
+    cutPath(m, xs).map((x) => [x.lat, x.lng].map((v) => +Number(v).toFixed(4)));
+  assertEquals(cut(p(47, 6.005), p(47, 6.015)), [[47, 6.005], [47, 6.015]]);
+  assertEquals(cut(p(47, 6.01), p(47.005, 6)), [
+    [47, 6.01],
+    [47, 6],
+    [47.005, 6],
+  ]);
+  const ailleurs = [p(48, 6), p(48, 6.01)];
+  assertEquals(cutPath(m, ailleurs), ailleurs);
 });
 
 Deno.test("blockTrip : un bus en retard garde sa course, que findTrip prend pour la suivante", async () => {

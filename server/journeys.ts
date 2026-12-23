@@ -7,13 +7,16 @@ const MIN = 60_000;
 export const BOARD_MS = MIN; // à l'arrêt au moins 1 min avant le bus
 const AHEAD_MS = 2 * MIN; // pour le premier bus, on conseille d'y être 2 min avant : 8 % passent plus d'1 min en avance
 // Attente en deçà de laquelle une correspondance est dite serrée : les deux bus suivis en direct, ou l'un des deux à
-// l'horaire théorique.
+// l'horaire théorique. Au seuil, une sur dix est ratée. Mesuré sur 30 000 passages urbains du 21 au 23/12/2026 : à
+// l'horaire, 24 % ratées à 2 min, 14 % à 4, 10 % à 5, 6 % à 8 ; en direct, vu 8 à 15 min avant, 9 % à 2 min et 3 % à 3
+// (16 % et 9 % vu 15 à 25 min avant).
 const TIGHT_LIVE_MS = 3 * MIN;
 const TIGHT_PLANNED_MS = 5 * MIN;
 
 const WINDOW_MS = 60 * MIN; // départs proposés pendant une heure...
 const ENOUGH = 6; // ... ou plus tard, tant qu'il y a moins de trajets en bus que cela
 const MAX_WAIT_MS = 6 * 60 * MIN;
+const LONG_MS = 60 * MIN; // entre deux bus : proposé seulement s'il n'y a rien d'autre (la nuit entière, sinon)
 const STEP_MS = 4 * MIN; // au plus une recherche toutes les 4 min de départ : les lignes du centre passent sans arrêt
 const REACH_MS = 4 * 60 * MIN; // courses examinées d'abord : celles des 4 heures suivantes
 const HORIZON_MS = 12 * 60 * MIN; // puis, s'il n'y a rien (nuit, dimanche), des 12 heures suivantes
@@ -536,7 +539,11 @@ export function findJourneys(p: Problem): Journey[] {
   // Sans chaque ligne tour à tour : d'autres chemins, un peu moins bons, que la recherche écarte sinon.
   for (const ligne of [...lines].slice(0, MAX_BANS)) explore(t0, ligne);
 
-  const kept = useful().filter((j) => !j.buses || limit(j) < t);
+  let kept = useful().filter((j) => !j.buses || limit(j) < t);
+  const brief = kept.filter((j) =>
+    j.steps.every((s, k) => k === 0 || s.margin <= LONG_MS)
+  );
+  if (brief.some((j) => j.buses)) kept = brief;
   // Tout près, aucun bus n'aide : on dit quand même comment y aller.
   if (onFoot && (p.pied || !kept.length)) kept.push(onFoot);
   // D'abord le meilleur de chaque mode, puis de chaque suite de lignes, puis les autres.

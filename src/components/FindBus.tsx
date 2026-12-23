@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { busesAround } from "../../shared/busTrack.ts";
 import { type Bus, getJson } from "../lib/api.ts";
-import { locate } from "../lib/geolocate.ts";
+import { locate, locateError } from "../lib/geolocate.ts";
 import { href } from "../lib/route.ts";
 import { type Colors, LineBadge, secondary } from "./ui.tsx";
 
@@ -21,9 +21,7 @@ export default function FindBus({ colors }: { colors: Colors }) {
       try {
         ({ coords } = await locate());
       } catch (e) {
-        return { error: (e as GeolocationPositionError).code === 1
-          ? "Localisation refusée. Autorisez-la pour ce site dans les réglages du navigateur."
-          : "Votre position est introuvable." };
+        return { error: locateError(e) };
       }
       if (coords.accuracy > MAX_ACCURACY_M) return { error: "Votre position est trop imprécise pour trouver le bus." };
       try {

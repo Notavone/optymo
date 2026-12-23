@@ -1,0 +1,96 @@
+import type { ReactNode } from "react";
+import type { BusLeg, Expected, Trip, TripLeg } from "../../shared/trips.ts";
+import { time } from "../lib/api.ts";
+import { href } from "../lib/route.ts";
+import { dayOf, duration, FEW, minutes } from "../lib/trips.ts";
+import { type Colors, Icon, LineBadge, textLink } from "./ui.tsx";
+
+const when = (iso: string) => [dayOf(iso), time(iso)].filter(Boolean).join(" ");
+const meters = (m: number) => m < 1000 ? `${Math.round(m / 10) * 10} m` : `${(m / 1000).toLocaleString("fr-FR", { maximumFractionDigits: 1 })} km`;
+
+function Warning({ children }: { children: ReactNode }) {
+  return <p className="mt-1 flex items-start gap-1.5 text-sm font-semibold text-vide"><Icon name="attention" className="mt-0.5 size-4" /><span>{children}</span></p>;
+}
+
+/** « 4 vélos prévus », « d'habitude 4 vélos »… En rouge s'il en reste peu. */
+function Count({ of: { count, usual }, one, many }: { of: Expected; one: string; many: string }) {
+  if (count === null) return <p className="text-sm text-ardoise">Nombre de {many} inconnu</p>;
+  const n = `${count} ${count > 1 ? many : one}`;
+  const text = usual ? `D'habitude ${n} à cette heure` : `${n} prévu${one === "place" ? "e" : ""}${count > 1 ? "s" : ""}`;
+  return count <= FEW ? <Warning>{text}</Warning> : <p className="text-sm text-ardoise">{text}</p>;
+}
+
+function Bus({ leg, first, colors }: { leg: BusLeg; first: boolean; colors: Colors }) {
+  const [on, off] = [leg.stops[0], leg.stops.at(-1)!];
+  const name = ({ code, nom }: typeof on) => code ? <a className={textLink} href={href("carte", "arret", code)}>{nom}</a> : <b>{nom}</b>;
+  return (
+    <>
+      <p className="flex items-center gap-2"><LineBadge ligne={leg.ligne} colors={colors} className="size-8" /><b className="leading-tight">vers {leg.course}</b></p>
+      <p className="mt-1">Monter à {name(on)}</p>
+      <p className="text-sm text-ardoise">{leg.pupitre ? "Notre prévision, bus suivi en direct" : "Horaire théorique"}</p>
+      {leg.tight && <Warning>{first ? "Départ juste" : "Correspondance serrée"} : {minutes(leg.margin)} min</Warning>}
+      {leg.next && (
+        <p className="text-sm text-ardoise">Si vous le ratez : ligne {leg.next.ligne}, {when(leg.next.at)}</p>
+      )}
+      {leg.stops.length > 2 ? (
+        <details className="my-1">
+          <summary className="min-h-11 content-center text-sm font-semibold text-azur-700">{leg.stops.length - 1} arrêts, {duration(leg)}</summary>
+          <ul className="text-sm text-ardoise">
+            {leg.stops.slice(1, -1).map((s, i) => <li key={i}><span className="tabular-nums">{time(s.at)}</span> {s.nom}</li>)}
+          </ul>
+        </details>
+      ) : <p className="my-1 text-sm text-ardoise">1 arrêt, {duration(leg)}</p>}
+      <p>Descendre à {name(off)} à <b className="tabular-nums">{time(leg.end)}</b></p>
+    </>
+  );
+}
+
+function Step({ leg, first, colors }: { leg: TripLeg; first: boolean; colors: Colors }) {
+  if (leg.kind === "bus") return <Bus leg={leg} first={first} colors={colors} />;
+  const length = `${duration(leg)}, ${leg.approx ? "environ " : ""}${meters(leg.meters)}`;
+  if (leg.kind === "bike") {
+    const station = ({ code, nom }: { code: string; nom: string }) => <a className={textLink} href={href("carte", "velo", code)}>{nom}</a>;
+    return (
+      <>
+        <p className="flex items-center gap-2"><Icon name="velos" className="size-5 text-bien" /><span>Prendre un vélo à {station(leg.from)}</span></p>
+        <Count of={leg.from.bikes} one="vélo" many="vélos" />
+        <p className="my-1 text-sm text-ardoise">{length}, prise et retour du vélo compris</p>
+        <p>Le rendre à {station(leg.to)}</p>
+        <Count of={leg.to.places} one="place" many="places" />
+      </>
+    );
+  }
+  return (
+    <>
+      <p className="flex items-center gap-2">
+        {leg.kind === "walk" ? <Icon name="pied" /> : <Icon name="velos" className="size-5 text-bien" />}
+        <span>{leg.kind === "walk" ? "Marcher" : "Rouler avec votre vélo"} jusqu'à <b>{leg.to ?? "l'arrivée"}</b></span>
+      </p>
+      <p className="text-sm text-ardoise">{length}</p>
+    </>
+  );
+}
+
+/** Étapes d'un trajet, dans le panneau de la carte. */
+export default function TripDetail({ trip, colors }: { trip: Trip; colors: Colors }) {
+  const bus = trip.legs.findIndex((l) => l.kind === "bus");
+  const parts = [trip.walk > 0 && `${minutes(trip.walk)} min à pied`, trip.bike > 0 && `${minutes(trip.bike)} min à vélo`].filter(Boolean);
+  return (
+    <div className="space-y-4">
+      <p className="text-ardoise">{[dayOf(trip.start), duration(trip)].filter(Boolean).join(", ")}{parts.length > 0 && `, dont ${parts.join(" et ")}`}</p>
+      {trip.disruptions.map((d, i) => <Warning key={i}>Ligne {d.ligne}, perturbation en cours : {d.label}</Warning>)}
+      <ol>
+        {trip.legs.map((leg, i) => (
+          <li key={i} className="grid grid-cols-[3.25rem_1fr] gap-3">
+            <span className="pt-0.5 font-display font-bold tabular-nums">{time(leg.start)}</span>
+            <div className="border-l-2 border-trait pb-5 pl-4"><Step leg={leg} first={i === bus} colors={colors} /></div>
+          </li>
+        ))}
+        <li className="grid grid-cols-[3.25rem_1fr] gap-3">
+          <span className="font-display font-bold tabular-nums">{time(trip.end)}</span>
+          <b className="flex items-center gap-2 pl-4"><Icon name="lieu" />Arrivée</b>
+        </li>
+      </ol>
+    </div>
+  );
+}
