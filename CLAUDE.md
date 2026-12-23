@@ -22,6 +22,7 @@ A bus and bike-share tracker for Optymo (Belfort's bus network and its e-VLS bik
 - Tests: `deno test --allow-read --allow-write=data` (single test: add `--filter "<name>"`)
 - Lint / format / type-check: `deno lint`, `deno fmt`, `deno check server/main.ts`. A hook (`.claude/hooks/fmt-lint.ts`) runs the first two on each `.ts` file of `server/` and `shared/` Claude edits.
 - Server (start, restart, stop, attach to the running one, port): `/server [status|start|stop|restart] [port]` (`.claude/skills/server/server.ps1`), detached, runs `deno task start` (no watch mode: a backend change needs a restart), output in `data/server.log`. The port is `OPTYMO_PORT` (8000 by default), read by `main.ts` and the Vite proxy.
+- Phone test away from home: `/tunnel [status|start|stop|install] [port]` (`.claude/skills/tunnel/tunnel.ps1`), a temporary public HTTPS address to the local server through Cloudflare. `cloudflared.exe` and `tunnel.log` are in `data/`.
 - Bus model before/after a change: `/backtest [git ref]` (`.claude/skills/backtest/compare.ts`), on a frozen copy of the database and the 3 windows of `validateMl`. Add `--base=<a.db,b.db>` to score both versions on simulated databases instead (see `simulate.ts`).
 - Frontend dev server (port 5173, proxies `/api` to 8000): `npm run dev`
 - Frontend build: `npm run build`. Writes `dist/`, which the backend serves at `/`.
