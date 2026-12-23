@@ -3,7 +3,9 @@
 // Avant = référence git (HEAD par défaut), après = fichiers de travail. Les deux lisent une copie figée de la base :
 // le collecteur écrit en continu, et deux backtests à la suite n'auraient pas les mêmes cas.
 // deno run --allow-read --allow-write --allow-run=git .claude/skills/backtest/compare.ts [réf git] [jours]
-import { join, resolve } from "node:path";
+// Bases simulées (server/simulate.ts) : --base=a.db,b.db, notées sur leur table `fenetres`, ou sur --fenetres=de/split/a,…
+import { existsSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import { backup, DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
 
@@ -13,6 +15,7 @@ const WINDOWS = [[0.4, 0.55], [0.55, 0.7], [0.7, 1]]; // ML_WINDOWS de server/wo
 type Score = { n: number; median: number; p90: number; bias: number; within2: number; early: number } | null;
 type Row = { key: string; model: Score; ml: Score };
 type Result = { overall: Row; byBucket: Row[] };
+type Fenetre = { nom: string; de: string; split: string; a: string };
 type Job = { dir: string; db: string; from: string; split: string; to: string };
 
 const load = (dir: string, file: string) => import(pathToFileURL(join(dir, file)).href);
@@ -25,7 +28,9 @@ async function runJob({ dir, db, from, split, to }: Job): Promise<Result> {
   try {
     const shapes = shapesFromDb(conn);
     const stops = conn.prepare("SELECT code, lat, lng FROM stops").all();
-    const timetable = await parseGtfs(Deno.readFileSync(join(root, "data/gtfs.zip")), shapes, stops);
+    const fige = join(dirname(db), "gtfs.zip"); // horaires figés avec les bases simulées
+    const gtfs = Deno.readFileSync(existsSync(fige) ? fige : join(root, "data/gtfs.zip"));
+    const timetable = await parseGtfs(gtfs, shapes, stops);
     const { overall, byBucket } = backtest(conn, shapes, from, split, to, timetable);
     return { overall, byBucket };
   } finally {
@@ -48,7 +53,45 @@ async function git(...args: string[]) {
   return new TextDecoder().decode(stdout);
 }
 
-async function main(ref = "HEAD", days = "7") {
+/** Exécute les tâches, `n` à la fois : une base simulée par tâche, et le processeur n'a pas des dizaines de cœurs. */
+async function pool(jobs: Job[], n: number) {
+  const out: Result[] = [];
+  let next = 0;
+  await Promise.all(Array.from({ length: n }, async () => {
+    for (let k; (k = next++) < jobs.length;) out[k] = await inWorker(jobs[k]);
+  }));
+  return out;
+}
+
+/** Bases simulées : p90 et médiane moyens par scénario (`nom`), un tirage par base. */
+async function mainSim(dirs: string[], bases: string[], fenetres?: string) {
+  const jobs = bases.flatMap((path) => {
+    const db = resolve(path), conn = new DatabaseSync(db, { readOnly: true });
+    const rows = fenetres
+      ? fenetres.split(",").map((f) => f.split("/")).map(([de, split, a]) => ({ nom: `${de}/${split}/${a}`, de, split, a }))
+      : conn.prepare("SELECT nom, de, split, a FROM fenetres").all() as Fenetre[];
+    conn.close();
+    return rows.map((f) => ({ nom: f.nom, db, from: f.de, split: f.split, to: f.a }));
+  });
+  const res = await pool(dirs.flatMap((dir) => jobs.map((job) => ({ dir, ...job }))), Math.max(1, navigator.hardwareConcurrency - 4));
+  const mean = (xs: number[]) => xs.reduce((s, x) => s + x, 0) / xs.length;
+  console.log("Moyenne des tirages, avant → après (écart). Erreurs en minutes.");
+  for (const nom of new Set(jobs.map((j) => j.nom))) {
+    const ks = jobs.flatMap((j, k) => j.nom === nom ? [k] : []);
+    for (const m of ["model", "ml"] as const) {
+      const cells = (["p90", "median", "bias"] as const).map((c) => {
+        const [x, y] = dirs.map((_, d) => mean(ks.map((k) => res[d * jobs.length + k].overall[m]?.[c] ?? NaN)));
+        return `${c} ${x.toFixed(3)} → ${y.toFixed(3)}${c === "bias" ? "" : ` (${(100 * (y / x - 1)).toFixed(1)} %)`}`.padEnd(34);
+      });
+      const n = dirs.map((_, d) => ks.reduce((s, k) => s + (res[d * jobs.length + k].overall[m]?.n ?? 0), 0));
+      console.log(nom.padEnd(14), m.padEnd(6), `${ks.length} tir.`, cells.join(" "), n[0] === n[1] ? "" : `n ${n.join(" → ")}`);
+    }
+  }
+}
+
+async function main(...args: string[]) {
+  const option = (k: string) => args.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3);
+  const [ref = "HEAD", days = "7"] = args.filter((a) => !a.startsWith("--"));
   const tmp = Deno.makeTempDirSync({ prefix: "optymo-backtest-" });
   try {
     const files = (await git("ls-tree", "-r", "--name-only", ref)).split("\n").filter((f) => /^((server|shared)\/)?[^/]+\.ts$/.test(f));
@@ -56,6 +99,8 @@ async function main(ref = "HEAD", days = "7") {
     await Promise.all(files.map(async (f) => Deno.writeTextFileSync(join(tmp, f), await git("show", `${ref}:${f}`))));
     const beforeDir = files.includes("server/backtest.ts") ? join(tmp, "server") : tmp; // à la racine jusqu'au 2026-12-22
     const afterDir = join(root, "server");
+    const bases = option("base")?.split(",");
+    if (bases) return await mainSim([beforeDir, afterDir], bases, option("fenetres"));
     const db = join(tmp, "copie.db");
     const live = new DatabaseSync(join(root, "data/optymo.db"), { readOnly: true });
     await backup(live, db);
