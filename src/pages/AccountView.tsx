@@ -3,6 +3,7 @@ import { HttpError, type Line } from "../lib/api.ts";
 import { signIn, signOut, useFavorites, useUsername } from "../lib/favorites.ts";
 import { href } from "../lib/route.ts";
 import FavoriteLines from "../components/FavoriteLines.tsx";
+import PlaceSettings from "../components/PlaceSettings.tsx";
 import ThemeSettings from "../components/ThemeSettings.tsx";
 import NotificationSettings from "../components/NotificationSettings.tsx";
 import { card, type Colors, primary, secondary, textLink } from "../components/ui.tsx";
@@ -26,6 +27,7 @@ export default function AccountView({ page, lines, colors }: { page?: string; li
         : username === null
         ? <AuthForm key={String(signup)} signup={signup} />
         : <Profile username={username} />}
+      <PlaceSettings />
       <FavoriteLines lines={lines} colors={colors} focus={page === "lignes"} />
       <ThemeSettings />
       <NotificationSettings />

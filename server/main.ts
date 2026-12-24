@@ -4,6 +4,7 @@ import express from "express";
 import {
   addFavorites,
   closeSession,
+  isFor,
   listFavorites,
   login,
   openSession,
@@ -28,6 +29,7 @@ import {
   waitingAt,
 } from "./collector.ts";
 import { openDb } from "./db.ts";
+import { listPlaces, removePlace, setPlace } from "./places.ts";
 import { detectDisruptions, loadExternal } from "./external.ts";
 import { createLineAlerts, type LineAlert } from "./lineAlerts.ts";
 import {
@@ -1265,6 +1267,7 @@ const tokenOf = (req: express.Request) =>
 const accountOf = (u: User) => ({
   username: u.username,
   favorites: listFavorites(db, u.id),
+  places: listPlaces(db, u.id),
 });
 // Inscription et connexion ; les favoris déjà choisis dans le navigateur (`favorites`) s'ajoutent à ceux du compte.
 const signIn = (
@@ -1310,19 +1313,48 @@ app.post("/api/auth/logout", (req, res) => {
 });
 app.get("/api/auth/me", (req, res) => {
   const user = userOf(db, tokenOf(req));
-  res.json(user && accountOf(user));
+  // Sinon le navigateur garderait une copie des lieux privés après la déconnexion.
+  res.set("Cache-Control", "no-store").json(user && accountOf(user));
 });
-app.post("/api/favorites", (req, res) => {
+// Compte où écrire, ou réponse 401 ou 409 (`isFor`).
+const ownerOf = (
+  req: express.Request,
+  res: express.Response,
+  orMissing = false,
+) => {
   const user = userOf(db, tokenOf(req));
-  if (!user) return void res.status(401).json({ error: "non connecté" });
+  if (user && isFor(user, req.body, orMissing)) return user;
+  if (user) res.status(409).json({ error: "autre compte connecté" });
+  else res.status(401).json({ error: "non connecté" });
+  return null;
+};
+// Sans `username` : page ouverte avant qu'il soit envoyé.
+app.post("/api/favorites", (req, res) => {
+  const user = ownerOf(req, res, true);
+  if (!user) return;
   addFavorites(db, user.id, req.body);
   res.json(listFavorites(db, user.id));
 });
 app.delete("/api/favorites/:kind/:code", (req, res) => {
-  const user = userOf(db, tokenOf(req));
-  if (!user) return void res.status(401).json({ error: "non connecté" });
+  const user = ownerOf(req, res, true);
+  if (!user) return;
   removeFavorite(db, user.id, req.params.kind, req.params.code);
   res.json(listFavorites(db, user.id));
+});
+// Maison et Travail : le lieu est dans le corps, jamais dans l'adresse.
+app.post("/api/places", (req, res) => {
+  const user = ownerOf(req, res);
+  if (!user) return;
+  if (!setPlace(db, user.id, req.body)) {
+    return void res.status(400).json({ error: "lieu invalide ou hors zone" });
+  }
+  res.json(listPlaces(db, user.id));
+});
+app.delete("/api/places/:kind", (req, res) => {
+  const user = ownerOf(req, res);
+  if (!user) return;
+  removePlace(db, user.id, req.params.kind);
+  res.json(listPlaces(db, user.id));
 });
 
 // Perturbations confirmées en cours (lineAlerts.ts), celles dont les lignes favorites sont alertées.

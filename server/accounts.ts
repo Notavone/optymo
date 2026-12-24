@@ -85,6 +85,16 @@ export function closeSession(db: Db, token: string) {
   db.prepare("DELETE FROM sessions WHERE token_hash = ?").run(tokenHash(token));
 }
 
+/**
+ * La page (`username` dans le corps) croit-elle écrire dans ce compte ? Non si un autre onglet en a changé depuis : le cookie est
+ * commun, et le favori ou le lieu de l'un irait dans le compte de l'autre. `orMissing` : accepter une page qui ne le dit pas.
+ */
+export function isFor(user: User, body: unknown, orMissing = false) {
+  const username = (body as { username?: unknown } | null | undefined)
+    ?.username;
+  return username === user.username || (orMissing && username === undefined);
+}
+
 /** Codes favoris du compte, dans l'ordre d'ajout. */
 export function listFavorites(db: Db, userId: number): Favorites {
   const rows = db.prepare(

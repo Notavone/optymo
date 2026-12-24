@@ -4,12 +4,14 @@ import AccountView from "./pages/AccountView.tsx";
 import BikeView from "./pages/BikeView.tsx";
 import DataView from "./pages/DataView.tsx";
 import MapView from "./pages/MapView.tsx";
+import { dismissRefused, useRefused } from "./lib/favorites.ts";
 import { href, type Tab, TABS, useRoute } from "./lib/route.ts";
 import StopView from "./pages/StopView.tsx";
 import { type Colors, Icon } from "./components/ui.tsx";
 
 export default function App() {
   const { tab, parts } = useRoute();
+  const refused = useRefused();
   // Relus chaque heure : Optymo change parfois leurs numéros dans la nuit, et une page restée ouverte ne placerait plus les bus.
   const { data } = usePoll<Line[]>("/api/lines", 3600_000);
   const lines = data ?? [];
@@ -38,6 +40,12 @@ export default function App() {
         {tab === "donnees" && <DataView />}
         {tab === "compte" && <AccountView page={parts[0]} lines={lines} colors={colors} />}
       </main>
+      {refused && (
+        <div role="alert" className="flex items-center gap-3 bg-surface py-1 pr-2 pl-4 text-vide">
+          <p className="flex-1">Le compte a changé dans un autre onglet : ce favori n'a pas été modifié. Réessayez si vous le voulez dans ce compte.</p>
+          <button type="button" aria-label="Fermer" onClick={dismissRefused} className="grid size-11 shrink-0 place-items-center rounded-md hover:bg-azur-50"><Icon name="close" /></button>
+        </div>
+      )}
     </div>
   );
 }

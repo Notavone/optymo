@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { inZone } from "../../shared/trips.ts";
+import { inZone, PLACE_KINDS, type PlaceKind, type SavedPlaces } from "../../shared/trips.ts";
 import { type BikeStation, getJson, norm, type Stop } from "./api.ts";
 
 /** Lieu d'un trajet. `null` au lieu des coordonnées : la position de l'appareil, demandée au moment du calcul. */
@@ -14,8 +14,19 @@ export function placeOf(key: string | undefined): Place | null {
   return nom ? { nom, at: { lat: Number(lat), lng: Number(lng) } } : null;
 }
 
-export type Found = { kind: "ici" | "arret" | "velo" | "adresse"; code: string; info: string; place: Place };
+export const PLACE_LABELS: Record<PlaceKind, string> = { maison: "Maison", travail: "Travail" };
+/** Ce lieu est-il la Maison ou le Travail d'un compte ? Reconnu à son nom, donc aussi dans un ancien lien ou sans être connecté. */
+export const isPrivatePlace = (p: Place | null) => p !== null && Object.values(PLACE_LABELS).includes(p.nom);
+
+export type Found = { kind: PlaceKind | "ici" | "arret" | "velo" | "adresse"; code: string; info: string; place: Place };
 export const FOUND_HERE: Found = { kind: "ici", code: "", info: "Localisation de l'appareil", place: HERE };
+
+/** Maison et Travail enregistrés. Dans un trajet, ils portent leur étiquette ; l'adresse choisie reste dans `info`. */
+export const foundSaved = (saved: SavedPlaces): (Found & { kind: PlaceKind })[] =>
+  PLACE_KINDS.flatMap((kind) => {
+    const p = saved[kind];
+    return p ? [{ kind, code: "", info: p.nom, place: { nom: PLACE_LABELS[kind], at: { lat: p.lat, lng: p.lng } } }] : [];
+  });
 
 /** Arrêts et stations dont le nom contient `q`, ceux qui commencent ainsi d'abord. */
 export function findPlaces(q: string, stops: Stop[], bikes: BikeStation[]): Found[] {

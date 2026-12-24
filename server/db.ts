@@ -86,6 +86,11 @@ export function openDb(path = "data/optymo.db") {
     CREATE TABLE IF NOT EXISTS favorites (
       user_id INTEGER NOT NULL, kind TEXT NOT NULL, code TEXT NOT NULL, UNIQUE (user_id, kind, code)
     );
+    -- Maison et Travail (places.ts), données privées : name = adresse ou arrêt choisi.
+    CREATE TABLE IF NOT EXISTS places (
+      user_id INTEGER NOT NULL, kind TEXT NOT NULL, name TEXT NOT NULL, lat REAL NOT NULL, lng REAL NOT NULL,
+      PRIMARY KEY (user_id, kind)
+    );
     -- Signalements d'usagers à un arrêt (reports.ts) : present = 1 « il est là », 0 « il n'est pas là » ; weight = confiance à
     -- l'envoi (0 à 1) ; verdict du GPS = 1 confirmé, 0 démenti, null inconnu ; user_id null sans compte.
     CREATE TABLE IF NOT EXISTS reports (
