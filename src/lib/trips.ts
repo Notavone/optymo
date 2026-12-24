@@ -16,7 +16,7 @@ const readOptions = () => {
     return null;
   }
 };
-// Gardées d'une recherche à l'autre, comme le cadrage de la carte.
+// Les choix de l'usager, gardés d'une recherche à l'autre. Ouvrir un lien reçu n'y change rien.
 let saved: TripOptions = readOptions() ?? { when: "now", at: "", modes: ["bus", "velo", "pied"], maxTransfers: 2, wheelchair: false };
 // Le dernier trajet ouvert, avec ses rues. On en a besoin en chemin, quand il n'est plus proposé ou que le réseau manque.
 let opened: { key: string; trip: Trip; paths: TripAnswer["paths"]; at: number } | null = null;
@@ -80,7 +80,6 @@ export function useTrips(parts: string[] | null) {
   const same = from !== null && placeKey(from) === placeKey(to);
   const ask = from && to && !same && modesFor(options.modes, options.wheelchair).length > 0;
   const key = ask ? JSON.stringify([from, to, options]) : "";
-  useEffect(() => { if (parts) saved = options; });
   useEffect(() => {
     if (!key) return;
     let closed = false;
@@ -102,10 +101,12 @@ export function useTrips(parts: string[] | null) {
   const page = (a: Place | null, b: Place | null, o = options, ...rest: string[]) => href("carte", "trajet", placeKey(a), placeKey(b), optionsKey(o), ...rest);
   // Sans nouvelle page dans l'historique : le bouton Retour ne repasse pas par chaque réglage.
   const change = (o: Partial<TripOptions>) => {
-    const next = { ...options, ...o };
-    // Ici, pas à l'ouverture d'une page : le lien reçu d'un autre ne change pas les habitudes.
-    try { localStorage.setItem(KEY, optionsKey(leaveNow(next))); } catch { /* stockage refusé : le temps de la visite */ }
-    location.replace(page(from, to, next));
+    // Seulement ce qu'il change : le reste peut venir d'un lien reçu. Des modes, celui qu'il vient d'ajouter ou d'ôter.
+    const { modes } = o;
+    const own = modes && TRIP_MODES.filter((m) => (modes.includes(m) === options.modes.includes(m) ? saved : { modes }).modes.includes(m));
+    saved = { ...saved, ...o, ...(own && { modes: own.length ? own : modes }) };
+    try { localStorage.setItem(KEY, optionsKey(leaveNow(saved))); } catch { /* stockage refusé : le temps de la visite */ }
+    location.replace(page(from, to, { ...options, ...o }));
   };
   const fresh = key !== "" && state.key === key;
   const answer = fresh ? state.answer : null;

@@ -11,6 +11,7 @@ class Refused extends Error {}
 const failure = (e: unknown) =>
   e instanceof Refused ? e.message
     : e instanceof HttpError && e.status === 401 ? "Votre session a expiré. Reconnectez-vous, puis réessayez."
+    : e instanceof HttpError && e.status === 409 ? "Le compte a changé dans un autre onglet : rien n'a été modifié."
     : e instanceof HttpError && e.status === 400 ? "Lieu trop loin : les trajets couvrent le Territoire de Belfort et ses abords."
     : "Cela n'a pas marché. Vérifiez votre connexion, puis réessayez.";
 
@@ -45,8 +46,10 @@ export default function PlaceSettings() {
   const [editing, setEditing] = useState<PlaceKind | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  // Autre compte : la recherche en cours n'est pas pour lui. À la déconnexion, l'erreur reste : elle dit que la session a expiré.
-  useEffect(() => { setEditing(null); if (username) setError(null); }, [username]);
+  // Autre compte : la recherche en cours n'est pas pour lui. L'erreur reste, elle dit pourquoi ; une connexion l'efface.
+  useEffect(() => { setEditing(null); setBusy(false); }, [username]);
+  const signedOut = username === null;
+  useEffect(() => { if (!signedOut) setError(null); }, [signedOut]);
   const run = (job: () => Promise<void>) => {
     setBusy(true);
     setError(null);
@@ -79,12 +82,12 @@ export default function PlaceSettings() {
                     {open ? "Annuler" : place ? "Modifier" : "Choisir un lieu"}<span className="sr-only"> : {label}</span>
                   </button>
                   {place && !open && (
-                    <button type="button" className={secondary} disabled={busy} onClick={() => run(() => savePlace(kind, null))}>
+                    <button type="button" className={secondary} disabled={busy} onClick={() => run(() => savePlace(username, kind, null))}>
                       Supprimer<span className="sr-only"> : {label}</span>
                     </button>
                   )}
                 </div>
-                {open && <Search kind={kind} onPick={(x) => { if (!busy) run(async () => savePlace(kind, await toSave(x))); }} />}
+                {open && <Search kind={kind} onPick={(x) => { if (!busy) run(async () => savePlace(username, kind, await toSave(x))); }} />}
               </li>
             );
           })}

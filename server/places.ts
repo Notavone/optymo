@@ -1,3 +1,4 @@
+import type { User } from "./accounts.ts";
 import { inZone, PLACE_KINDS, type SavedPlaces } from "../shared/trips.ts";
 import type { Db } from "./db.ts";
 
@@ -5,6 +6,14 @@ import type { Db } from "./db.ts";
 
 const isKind = (kind: unknown) =>
   (PLACE_KINDS as readonly unknown[]).includes(kind);
+
+/**
+ * La page (`username` dans le corps) croit-elle écrire dans ce compte ? Non si un autre onglet en a changé depuis : le cookie est
+ * commun, et le lieu de l'un irait dans le compte de l'autre.
+ */
+export const isFor = (user: User, body: unknown) =>
+  (body as { username?: unknown } | null | undefined)?.username ===
+    user.username;
 
 export function listPlaces(db: Db, userId: number): SavedPlaces {
   const places: SavedPlaces = { maison: null, travail: null };

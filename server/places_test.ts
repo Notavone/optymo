@@ -1,7 +1,7 @@
 import { assert, assertEquals } from "@std/assert";
 import { closeSession, openSession, register, userOf } from "./accounts.ts";
 import { openDb } from "./db.ts";
-import { listPlaces, removePlace, setPlace } from "./places.ts";
+import { isFor, listPlaces, removePlace, setPlace } from "./places.ts";
 
 const GARE = { nom: "Gare de Belfort", lat: 47.6329, lng: 6.8537 };
 const MAIRIE = { nom: "Place d'Armes, Belfort", lat: 47.6379, lng: 6.8636 };
@@ -40,6 +40,22 @@ Deno.test("lieux : hors zone, types et longueurs refusés, sans toucher au lieu 
     ]
   ) assert(!setPlace(db, 1, bad));
   assertEquals(listPlaces(db, 1), { maison: GARE, travail: null });
+});
+
+Deno.test("lieux : refusés si la page est restée sur un autre compte", () => {
+  const user = { id: 2, username: "basile" };
+  assert(isFor(user, { username: "basile", kind: "maison", ...GARE }));
+  for (
+    const bad of [
+      undefined,
+      null,
+      "basile",
+      {},
+      { username: "alice" },
+      { username: 2 },
+      { username: ["basile"] },
+    ]
+  ) assert(!isFor(user, bad));
 });
 
 Deno.test("lieux : chacun les siens, plus rien sans session ni après un changement de compte", async () => {

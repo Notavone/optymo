@@ -28,7 +28,7 @@ import {
   waitingAt,
 } from "./collector.ts";
 import { openDb } from "./db.ts";
-import { listPlaces, removePlace, setPlace } from "./places.ts";
+import { isFor, listPlaces, removePlace, setPlace } from "./places.ts";
 import { detectDisruptions, loadExternal } from "./external.ts";
 import {
   type Ctx,
@@ -1321,17 +1321,24 @@ app.delete("/api/favorites/:kind/:code", (req, res) => {
   res.json(listFavorites(db, user.id));
 });
 // Maison et Travail : le lieu est dans le corps, jamais dans l'adresse.
-app.post("/api/places", (req, res) => {
+const placesOwner = (req: express.Request, res: express.Response) => {
   const user = userOf(db, tokenOf(req));
-  if (!user) return void res.status(401).json({ error: "non connecté" });
+  if (user && isFor(user, req.body)) return user;
+  if (user) res.status(409).json({ error: "autre compte connecté" });
+  else res.status(401).json({ error: "non connecté" });
+  return null;
+};
+app.post("/api/places", (req, res) => {
+  const user = placesOwner(req, res);
+  if (!user) return;
   if (!setPlace(db, user.id, req.body)) {
     return void res.status(400).json({ error: "lieu invalide ou hors zone" });
   }
   res.json(listPlaces(db, user.id));
 });
 app.delete("/api/places/:kind", (req, res) => {
-  const user = userOf(db, tokenOf(req));
-  if (!user) return void res.status(401).json({ error: "non connecté" });
+  const user = placesOwner(req, res);
+  if (!user) return;
   removePlace(db, user.id, req.params.kind);
   res.json(listPlaces(db, user.id));
 });
