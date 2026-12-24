@@ -13,6 +13,7 @@ import MapShortcuts from "../components/MapShortcuts.tsx";
 import { bikeIcon, joinedBikeIcon, stopsByStation, tooClose } from "../lib/mapIcons.ts";
 import Panel from "../components/Panel.tsx";
 import { go, href } from "../lib/route.ts";
+import ShareTrip from "../components/ShareTrip.tsx";
 import StationDetail from "../components/StationDetail.tsx";
 import StopDetail from "../components/StopDetail.tsx";
 import TripDetail from "../components/TripDetail.tsx";
@@ -294,7 +295,7 @@ export default function MapView({ lines, colors, parts }: { lines: Line[]; color
         </Panel>
       )}
       {trip && (
-        <Panel key={trip.id} title={`${time(trip.start)} – ${time(trip.end)}`}
+        <Panel key={trip.id} title={`${time(trip.start)} – ${time(trip.end)}`} action={<ShareTrip {...trips.share!} />}
           footer={(
             <button type="button" className={`${secondary} w-full`} disabled={trips.loading} onClick={trips.reload}>
               <Icon name="actualiser" />{trips.loading ? "Actualisation…" : "Actualiser ce trajet"}
@@ -304,6 +305,11 @@ export default function MapView({ lines, colors, parts }: { lines: Line[]; color
           {trips.old !== null && !trips.loading && (
             <p role="status" className="mb-3 rounded-md bg-brume px-3 py-2 text-sm">
               Heures calculées à {time(new Date(trips.old).toISOString())}. Ce trajet a commencé ou n'est plus proposé, elles ne changeront plus.
+            </p>
+          )}
+          {trips.shared && trips.old === null && Date.parse(trip.start) < Date.now() && (
+            <p role="status" className="mb-3 rounded-md bg-brume px-3 py-2 text-sm">
+              {Date.parse(trip.end) < Date.now() ? "Ce trajet est terminé." : `Ce trajet a commencé à ${time(trip.start)}.`}
             </p>
           )}
           <TripDetail trip={trip} colors={colors} />

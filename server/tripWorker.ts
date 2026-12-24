@@ -22,10 +22,15 @@ import {
   type Access,
   findJourneys,
   type Journey,
+  keyOf,
+  keyStart,
   type Live,
   type Net,
   nextRun,
   type Place,
+  type Problem,
+  remake,
+  type Run,
   runsBetween,
   type Timed,
   tripWindow,
@@ -261,14 +266,12 @@ export function trips(
   const byTrip = new Map(live.map((l) => [`${l.id}|${l.midnight}`, l]));
   const span = tripWindow(at, q.arriveBy);
   // Un bus en retard peut encore passer après la fin prévue de sa course.
-  const runs = !has.has("bus")
-    ? []
-    : runsBetween(tt, span[0] - 3600_000, span[1], q.wheelchair).map(
-      (run) => {
-        const l = byTrip.get(`${run.trip.id}|${run.midnight}`);
-        return l ? withLive(run, l, codes, now) : run;
-      },
-    );
+  const runsIn = ([from, until]: [number, number], past = false) =>
+    runsBetween(tt, from - 3600_000, until, q.wheelchair).map((run) => {
+      const l = byTrip.get(`${run.trip.id}|${run.midnight}`);
+      return l ? withLive(run, l, codes, now, past) : run;
+    });
+  const runs = has.has("bus") ? runsIn(span) : [];
 
   const from = spot(s, q.from), to = spot(s, q.to);
   const access = (p: Spot): Access => ({
@@ -283,7 +286,9 @@ export function trips(
   const count = (station: number, t: number): Expected => {
     const b = bikes.stations.get(stations[station].code);
     const i = Math.round((t - bikes.from) / bikes.step);
-    const n = b?.counts[Math.max(0, Math.min(b.counts.length - 1, i))];
+    const n = i < 0 // trajet partagé, déjà fait
+      ? null
+      : b?.counts[Math.min(b.counts.length - 1, i)];
     return {
       count: n === null || n === undefined ? null : Math.round(n),
       usual: t >= bikes.usualFrom,
@@ -307,7 +312,7 @@ export function trips(
       : p.kind === "stop"
       ? stops[p.i]
       : stations[p.i];
-  const journeys = findJourneys({
+  const problem: Problem = {
     runs,
     net: q.wheelchair ? wheelNet : net,
     from: access(from),
@@ -328,7 +333,8 @@ export function trips(
     places: (station, t) => places(station, t).count !== 0,
     wheelchair: q.wheelchair ? tt.stops.map((x) => x.accessible) : undefined,
     unverified: q.wheelchair ? (p) => !spotOf(p).verified : undefined,
-  });
+  };
+  const journeys = findJourneys(problem);
 
   const nameOf = (p: Place) =>
     p.kind === "stop"
@@ -364,7 +370,7 @@ export function trips(
     const unsure = (Object.keys(known) as Unsure[]).filter((k) => !known[k]);
     return q.wheelchair && unsure.length ? { unsure } : {};
   };
-  const legOf = (x: Timed): TripLeg => {
+  const legOf = (x: Timed, runs: Run[]): TripLeg => {
     const times = { start: iso(x.start), end: iso(x.end) };
     if (x.kind === "walk") {
       const [a, b] = [spotOf(x.from), spotOf(x.to)];
@@ -426,17 +432,33 @@ export function trips(
     const bus = j.steps.find((x) => x.kind === "bus");
     return bus?.kind === "bus" ? bus.run.midnight : iso(j.start).slice(0, 10);
   };
-  const tripOf = (j: Journey): Trip => ({
+  const codesOf = stations.map((x) => x.code);
+  const tripOf = (j: Journey, runs: Run[]): Trip => ({
     id: idOf(`${dayOf(j)}|${j.key}`),
+    key: keyOf(j, codesOf),
     start: iso(j.start),
     end: iso(j.end),
     walk: Math.round(j.walk / 1000),
     bike: Math.round(j.bike / 1000),
-    legs: j.steps.map(legOf),
+    legs: j.steps.map((x) => legOf(x, runs)),
     disruptions: [],
   });
+  /** Le trajet d'un lien partagé, que la recherche ne retrouve pas toujours : commencé, fini, ou moins bon qu'un autre. */
+  const kept = (key: string) => {
+    const runs = runsIn(tripWindow(keyStart(key), false), true);
+    const j = remake(key, { ...problem, runs }, codesOf, (a, b) => {
+      const [m] = metersTo(s, onFoot, spotOf(a), [spotOf(b)], WALK_ONLY_MAX_M);
+      return m === null ? null : ms(onFoot, m);
+    });
+    return j ? [tripOf(j, runs)] : [];
+  };
+  const shared = q.keep ? kept(q.keep) : [];
   return {
-    trips: journeys.map(tripOf),
+    trips: [
+      ...shared,
+      ...journeys.map((j) => tripOf(j, runs))
+        .filter((t) => t.id !== shared[0]?.id),
+    ],
     paths: [...shapes.keys()].map((key) => JSON.parse(key)),
     timetable: serviceDays(tt, at).at(-1)!.services.size > 0,
   };

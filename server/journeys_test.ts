@@ -3,8 +3,13 @@ import {
   etasAhead,
   findJourneys,
   type Journey,
+  KEY_RE,
+  keyOf,
+  type Live,
   nextRun,
+  type Place,
   type Problem,
+  remake,
   type Run,
   runsBetween,
   withLive,
@@ -273,6 +278,12 @@ Deno.test("withLive : retard des voisins aux arrêts sans code, arrêts passés 
   assertEquals(retards(live([["d", at(18)]], 14)), [NaN, NaN, NaN, 3, 3]);
   assertEquals(retards(live([["b", at(6)], ["d", at(18)]])), [NaN, 1, 2, 3, 3]);
   assertEquals(live([["z", at(18)]]), run);
+  // Trajet partagé, déjà commencé : les arrêts passés gardent une heure.
+  const live2 = { id: "a", midnight: 0, pupitre: "7", etas: [["d", at(18)]] };
+  assertEquals(
+    retards(withLive(run, live2 as Live, codes, at(14), true)),
+    [3, 3, 3, 3, 3],
+  );
 });
 
 Deno.test("etasAhead : au terminus l'heure de départ, en route les arrêts devant, rien pour une course déjà finie", () => {
@@ -451,6 +462,78 @@ Deno.test("fauteuil : départ non vérifié, les bus connus passent encore devan
   ]]);
 });
 
+const STATIONS = Array.from({ length: 4 }, (_, i) => `st_${i}`);
+/** Durées à pied du problème, comme les donnent les rues dans tripWorker.ts. */
+const marcheDe = (p: Problem) => (a: Place, b: Place) => {
+  if (a.kind === "from" && b.kind === "to") return p.walk;
+  const vers = a.kind === "from"
+    ? (b.kind === "stop" ? p.from.stops : p.from.stations)
+    : b.kind === "to"
+    ? (a.kind === "stop" ? p.to.stops : p.to.stations)
+    : a.kind === "stop" && b.kind === "stop"
+    ? p.net.foot[a.i]
+    : [];
+  const i = a.kind === "from" ? b.i : b.kind === "to" ? a.i : b.i;
+  return vers.find(([k]) => k === i)?.[1] ?? null;
+};
+const refait = (key: string, p: Problem) =>
+  remake(key, p, STATIONS, marcheDe(p));
+
+Deno.test("lien partagé : le même trajet, même commencé, moins bon ou devenu impossible", () => {
+  const a = course("a", "1", [[0, 10], [1, 20]]);
+  const b = course("b", "2", [[1, 24], [9, 30]]);
+  const p = probleme([a, b]);
+  const [j] = findJourneys(p), key = keyOf(j, STATIONS);
+  assert(KEY_RE.test(key), key);
+  // Deux heures après, avec un bus direct bien meilleur.
+  const plus = course("c", "3", [[0, 121], [9, 122]]);
+  assertEquals(refait(key, { ...p, at: at(120), runs: [plus, a, b] }), j);
+  // Premier bus en retard de 2 min : on part 2 min plus tard ; de 8 min : la correspondance est ratée, et cela se voit.
+  const tard = (m: number) => ({
+    ...a,
+    arr: a.arr.map((t) => t + m * MIN),
+    dep: a.dep.map((t) => t + m * MIN),
+  });
+  const essai = (m: number) => refait(key, { ...p, runs: [tard(m), b] })!;
+  assertEquals(essai(2).start - j.start, 2 * MIN);
+  const direct = findJourneys({ ...p, runs: [tard(1 / 7), b] })[0];
+  assert(KEY_RE.test(keyOf(direct, STATIONS)), "fractions de ms");
+  assertEquals(
+    essai(8).steps.flatMap((s) => s.kind === "bus" ? s.margin / MIN : []),
+    [2, -4],
+  );
+  // Course ou arrêt disparus, clé abîmée : rien, plutôt qu'un autre trajet.
+  assertEquals(refait(key, { ...p, runs: [a] }), null);
+  const debut = key.split("~")[0];
+  for (const ride of ["a.0.7", "a.1.0", "a", "velo.st_0.st_9", "monvelo"]) {
+    assertEquals(refait(`${debut}~${ride}`, p), null, ride);
+  }
+});
+
+Deno.test("lien partagé : à vélo ou à pied, l'heure de départ reste celle du partage", () => {
+  const p = probleme([], {
+    bus: false,
+    velo: true,
+    pied: true,
+    walk: 40 * MIN,
+    own: 12 * MIN,
+    from: { stops: [], stations: [[0, 2 * MIN]] },
+    to: { stops: [], stations: [[1, 3 * MIN]] },
+    net: {
+      foot: [],
+      docks: [[], []],
+      ride: [[Infinity, 9 * MIN], [9 * MIN, Infinity]],
+    },
+  });
+  const js = findJourneys(p);
+  assertEquals(js.map((j) => j.key).sort(), ["monvelo|", "pied", "velo@0-1|"]);
+  for (const j of js) {
+    // Deux heures plus tard, la station est vide.
+    const apres = { ...p, at: at(120), bikes: () => false };
+    assertEquals(refait(keyOf(j, STATIONS), apres), j);
+  }
+});
+
 /** Générateur reproductible (mulberry32). */
 function hasard(seed: number) {
   return () => {
@@ -537,6 +620,9 @@ function comparer(enFauteuil: boolean) {
     }
     const but = exhaustif({ ...p, unverified: undefined });
     const js = findJourneys(p);
+    for (const j of js) {
+      assertEquals(refait(keyOf(j, STATIONS), p), j, `tirage ${seed}, partagé`);
+    }
     // Une minute de plus au pire : la même ligne avec moins de marche passe devant (`beaten`).
     const ecart = Math.min(...js.map((j) => j.end)) - but;
     assert(
@@ -560,6 +646,9 @@ function comparer(enFauteuil: boolean) {
     trouves++;
     // Dans l'autre sens : il faut un trajet qui arrive à cette heure-là, et aucun à la minute d'avant.
     const vers = (t: number) => findJourneys({ ...p, at: t, arriveBy: true });
+    for (const j of vers(but)) {
+      assertEquals(refait(keyOf(j, STATIONS), p), j, `tirage ${seed}, partagé`);
+    }
     assert(vers(but).some((j) => j.end <= but), `tirage ${seed}, arriver à`);
     assertEquals(
       vers(but - 1).filter((j) => j.start >= p.at),

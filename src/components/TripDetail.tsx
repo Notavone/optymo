@@ -41,7 +41,7 @@ function Bus({ leg, first, colors }: { leg: BusLeg; first: boolean; colors: Colo
       <p className="mt-1">Monter à {name(on)}</p>
       <p className="text-sm text-ardoise">{leg.pupitre ? "Notre prévision, bus suivi en direct" : "Horaire théorique"}</p>
       <Access unsure={leg.unsure} />
-      {leg.tight && <Warning>{first ? "Départ juste" : "Correspondance serrée"} : {minutes(leg.margin)} min</Warning>}
+      {leg.tight && <Warning>{leg.margin < 60 ? "Correspondance impossible à ces heures" : `${first ? "Départ juste" : "Correspondance serrée"} : ${minutes(leg.margin)} min`}</Warning>}
       {leg.next && (
         <p className="text-sm text-ardoise">Si vous le ratez : ligne {leg.next.ligne}, {when(leg.next.at)}{leg.next.unsure && " (accès en fauteuil non garanti)"}</p>
       )}

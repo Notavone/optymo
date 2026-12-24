@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
-import { MAX_TRANSFERS, modesFor, type Trip, TRIP_MODES, type TripAnswer, type TripLeg, type TripMode } from "../../shared/trips.ts";
-import { HttpError, postJson } from "./api.ts";
+import { MAX_TRANSFERS, modesFor, type Trip, TRIP_MODES, type TripAnswer, type TripLeg, type TripMode, type TripPoint } from "../../shared/trips.ts";
+import { HttpError, postJson, time } from "./api.ts";
 import { locate, locateError } from "./geolocate.ts";
 import { type Place, placeKey, placeOf } from "./places.ts";
 import { href } from "./route.ts";
@@ -10,7 +10,8 @@ export type TripOptions = { when: "now" | "leave" | "arrive"; at: string; modes:
 // Gardées d'une recherche à l'autre, comme le cadrage de la carte.
 let saved: TripOptions = { when: "now", at: "", modes: ["bus", "velo", "pied"], maxTransfers: 2, wheelchair: false };
 // Le dernier trajet ouvert, avec ses rues. On en a besoin en chemin, quand il n'est plus proposé ou que le réseau manque.
-let opened: { key: string; trip: Trip; paths: TripAnswer["paths"]; at: number } | null = null;
+// `ends` : les deux points de la recherche, « Ma position » comprise.
+let opened: { key: string; trip: Trip; paths: TripAnswer["paths"]; at: number; ends: TripPoint[] } | null = null;
 
 /** Les options dans l'adresse de la page, pour qu'un lien ou un rechargement refasse la même recherche. */
 const optionsKey = ({ when, at, modes, maxTransfers, wheelchair }: TripOptions) =>
@@ -41,6 +42,19 @@ export function dayOf(iso: string) {
   return day(t) === day(tomorrow.getTime()) ? "demain" : new Date(t).toLocaleDateString("fr-FR", { weekday: "short", day: "numeric", month: "short" });
 }
 
+// Lieux qui disent où se trouve ou habite l'usager : leur nom ne part jamais dans un lien.
+const PERSONAL: Record<string, string> = { "Ma position": "de votre position", Maison: "de votre domicile", Travail: "de votre lieu de travail" };
+const ENDS = ["Point de départ", "Point d'arrivée"];
+
+/** Une phrase pour accompagner le lien d'un trajet. `to` : l'arrivée, si on peut la nommer. */
+function shareText({ start, end, legs }: Trip, to: string | null) {
+  const day = new Date(start).toDateString() === new Date().toDateString() ? ""
+    : ` ${new Date(start).toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long" })}`;
+  const bus = legs.find((l) => l.kind === "bus");
+  return `Trajet${to ? ` vers ${to}` : ""}${day} : départ ${time(start)}, arrivée ${time(end)}.`
+    + (bus ? ` Ligne ${bus.ligne} vers ${bus.course} à ${time(bus.start)}, arrêt ${bus.stops[0].nom}.` : "");
+}
+
 class Refused extends Error {}
 const pointOf = async (p: Place) => {
   if (p.at) return p.at;
@@ -60,28 +74,30 @@ const reason = (e: unknown) =>
 /** Trajets entre les deux lieux de l'adresse de la page (`parts`, après « trajet »), et celui qui est choisi. null : pas de recherche. */
 export function useTrips(parts: string[] | null) {
   const from = parts ? placeOf(parts[0] ?? "ici") : null, to = parts ? placeOf(parts[1]) : null;
-  const options = optionsOf(parts?.[2]) ?? saved, id = parts?.[3] ?? null;
+  // `keep` : dans un lien partagé, de quoi refaire ce trajet même s'il a commencé ou n'est plus proposé (`Trip.key`).
+  const options = optionsOf(parts?.[2]) ?? saved, id = parts?.[3] ?? null, keep = parts?.[4];
   const [rev, setRev] = useState(0);
   const [busy, setBusy] = useState(false);
-  const [state, setState] = useState<{ key: string; answer: TripAnswer | null; at: number | null; error: string | null }>({ key: "", answer: null, at: null, error: null });
+  const [state, setState] = useState<{ key: string; answer: TripAnswer | null; ends: TripPoint[]; at: number | null; error: string | null }>({ key: "", answer: null, ends: [], at: null, error: null });
   const same = from !== null && placeKey(from) === placeKey(to);
   const ask = from && to && !same && modesFor(options.modes, options.wheelchair).length > 0;
-  const key = ask ? JSON.stringify([from, to, options]) : "";
+  const key = ask ? JSON.stringify([from, to, options, keep]) : "";
   useEffect(() => { if (parts) saved = options; });
   useEffect(() => {
     if (!key) return;
     let closed = false;
     setBusy(true);
     (async () => {
-      const [a, b] = [await pointOf(from!), await pointOf(to!)];
+      const ends = [await pointOf(from!), await pointOf(to!)];
       const { when, at, modes, maxTransfers, wheelchair } = options;
-      return postJson<TripAnswer>("/api/trips", {
-        from: a, to: b, modes, maxTransfers, wheelchair, arriveBy: when === "arrive", at: (when === "now" ? new Date() : new Date(at)).toISOString(),
+      const answer = await postJson<TripAnswer>("/api/trips", {
+        from: ends[0], to: ends[1], keep, modes, maxTransfers, wheelchair, arriveBy: when === "arrive", at: (when === "now" ? new Date() : new Date(at)).toISOString(),
       });
+      return { answer, ends };
     })().then(
-      (answer) => { if (!closed) setState({ key, answer, at: Date.now(), error: null }); },
+      (found) => { if (!closed) setState({ key, ...found, at: Date.now(), error: null }); },
       // La même recherche garde ses trajets : mieux vaut les relire que rien.
-      (e) => { if (!closed) setState((s) => ({ ...(s.key === key ? s : { answer: null, at: null }), key, error: reason(e) })); },
+      (e) => { if (!closed) setState((s) => ({ ...(s.key === key ? s : { answer: null, ends: [], at: null }), key, error: reason(e) })); },
     ).finally(() => { if (!closed) setBusy(false); });
     return () => { closed = true; };
   }, [key, rev]);
@@ -93,7 +109,7 @@ export function useTrips(parts: string[] | null) {
   const answer = fresh ? state.answer : null;
   const found = answer?.trips.find((t) => t.id === id);
   const openKey = JSON.stringify([from, to, id, options.wheelchair]);
-  if (found) opened = { key: openKey, trip: found, paths: answer!.paths, at: state.at! };
+  if (found) opened = { key: openKey, trip: found, paths: answer!.paths, at: state.at!, ends: state.ends };
   const shown = opened?.key === openKey ? opened : null;
   /** Départs suivants (1) ou précédents (-1) : juste après ceux de la liste, ou une heure de l'autre côté. */
   const shift = (way: 1 | -1) => {
@@ -105,6 +121,17 @@ export function useTrips(parts: string[] | null) {
       : base + way * 60 * MIN;
     change({ when: arrive ? "arrive" : "leave", at: localTime(Math.max(at, Date.now())) });
   };
+  /** Lien vers le trajet ouvert, le même pour tous : lieux et heure de recherche fixes. `personal` : ce qu'il révèle de l'usager. */
+  const share = () => {
+    const { trip, ends, at } = shown!, places = [from!, to!];
+    const [a, b] = places.map(({ nom }, i): Place => ({ nom: Object.hasOwn(PERSONAL, nom) ? ENDS[i] : nom, at: ends[i] }));
+    const fixed: TripOptions = options.when === "now" ? { ...options, when: "leave", at: localTime(at) } : options;
+    return {
+      url: new URL(page(a, b, fixed, trip.id, trip.key), location.origin + location.pathname).href,
+      text: shareText(trip, b.nom === ENDS[1] ? null : b.nom),
+      personal: places.flatMap(({ nom }) => Object.hasOwn(PERSONAL, nom) ? PERSONAL[nom] : []),
+    };
+  };
   return {
     from, to, same, options, change, shift, answer, id, page,
     error: fresh ? state.error : null,
@@ -113,6 +140,9 @@ export function useTrips(parts: string[] | null) {
     reload: () => setRev((r) => r + 1),
     trip: shown?.trip ?? null,
     paths: shown?.paths ?? [],
+    share: shown && share(),
+    /** Ouvert par un lien partagé. */
+    shared: keep !== undefined,
     /** Heure du calcul, si le trajet ouvert n'est plus dans les dernières réponses. */
     old: shown && !found ? shown.at : null,
   };

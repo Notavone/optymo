@@ -117,13 +117,15 @@ export function etasAhead(
 
 /**
  * Course aux heures de nos prévisions. Un arrêt sans code (13 % des arrêts, et le hors-ville) prend le retard de ses voisins
- * connus. Les arrêts déjà passés sont retirés. La course reste telle quelle si aucun arrêt prévu n'est sur son chemin.
+ * connus. Les arrêts déjà passés sont retirés, ou gardés avec le retard du premier arrêt prévu (`past`). La course reste telle
+ * quelle si aucun arrêt prévu n'est sur son chemin.
  */
 export function withLive(
   run: Run,
   live: Live,
   codes: (string | null)[],
   now: number,
+  past = false,
 ): Run {
   const known: { k: number; delay: number }[] = [];
   let k = 0;
@@ -145,7 +147,7 @@ export function withLive(
       : (a ?? b).delay;
     const at = run.dep[i] + delay;
     // Avant le premier arrêt prévu : passé si nous le connaissons (il serait prévu), sinon d'après son heure.
-    const passed = !a && b.k !== i &&
+    const passed = !past && !a && b.k !== i &&
       (codes[run.stops[i]] !== null || at <= now);
     if (!passed) last = Math.max(last, at);
     arr.push(passed ? NaN : last);
@@ -436,19 +438,22 @@ export type Journey = {
 const lengthOf = (s: Step) =>
   s.kind === "bus" ? s.run.arr[s.j] - s.run.dep[s.i] : s.ms;
 
+const sum = (xs: Step[]) => xs.reduce((n, s) => n + lengthOf(s), 0);
+/** Quand partir pour être au premier bus 2 min avant ; null sans bus. */
+function beforeBus(steps: Step[]) {
+  const first = steps.findIndex((s) => s.kind === "bus"), bus = steps[first];
+  return bus?.kind === "bus"
+    ? bus.run.dep[bus.i] - AHEAD_MS - sum(steps.slice(0, first))
+    : null;
+}
+
 /**
  * Met un trajet à l'heure : on part le plus tard possible pour être au premier bus 2 min avant, puis on enchaîne. null si une
  * correspondance ne tient pas, ou si une station se vide ou se remplit d'ici là.
  */
 function schedule(steps: Step[], p: Problem): Journey | null {
-  const first = steps.findIndex((s) => s.kind === "bus");
-  const sum = (xs: Step[]) => xs.reduce((n, s) => n + lengthOf(s), 0);
-  const bus = steps[first];
-  const latest = bus?.kind === "bus"
-    ? bus.run.dep[bus.i] - AHEAD_MS - sum(steps.slice(0, first))
-    : p.arriveBy
-    ? p.at - sum(steps)
-    : p.at;
+  const latest = beforeBus(steps) ??
+    (p.arriveBy ? p.at - sum(steps) : p.at);
   // La station du premier vélo peut se vider entre-temps : partir tout de suite reste alors possible.
   const starts = p.arriveBy
     ? [Math.max(latest, p.earliest ?? -Infinity)]
@@ -459,7 +464,13 @@ function schedule(steps: Step[], p: Problem): Journey | null {
   );
 }
 
-function timed(steps: Step[], start: number, p: Problem): Journey | null {
+/** `forced` : même si une correspondance (marge négative) ou un vélo manque. */
+function timed(
+  steps: Step[],
+  start: number,
+  p: Problem,
+  forced = false,
+): Journey | null {
   let t = start, last: Run | null = null;
   let unknown = false, unverified = false;
   const j: Journey = {
@@ -479,7 +490,7 @@ function timed(steps: Step[], start: number, p: Problem): Journey | null {
     if (s.kind === "bus") {
       from = s.run.dep[s.i];
       margin = from - t;
-      if (margin < BOARD_MS) return null;
+      if (margin < BOARD_MS && !forced) return null;
       tight = margin <
         (!last
           ? AHEAD_MS
@@ -502,7 +513,7 @@ function timed(steps: Step[], start: number, p: Problem): Journey | null {
       j.lines += `${s.kind}>`;
       j.key += s.kind === "bike" ? `velo@${s.from}-${s.to}|` : "monvelo|";
       if (
-        s.kind === "bike" &&
+        s.kind === "bike" && !forced &&
         !(p.bikes(s.from, from) && p.places(s.to, from + s.ms))
       ) return null;
     }
@@ -512,7 +523,75 @@ function timed(steps: Step[], start: number, p: Problem): Journey | null {
   j.end = t;
   j.unsure = Number(unknown) + Number(unverified);
   j.key ||= "pied";
-  return p.arriveBy && t > p.at ? null : j;
+  return p.arriveBy && t > p.at && !forced ? null : j;
+}
+
+/**
+ * De quoi refaire ce trajet sans le chercher ni l'enregistrer, pour un lien partagé : son départ, puis ses courses, ses vélos et
+ * leurs arrêts. `stations` : leurs codes. Les marches s'en déduisent.
+ */
+export const keyOf = (j: Journey, stations: string[]) =>
+  [
+    Math.floor(j.start).toString(36), // en direct, l'heure a des fractions de ms
+    ...j.steps.flatMap((s) =>
+      s.kind === "bus"
+        ? `${s.run.trip.id}.${s.i}.${s.j}`
+        : s.kind === "bike"
+        ? `velo.${stations[s.from]}.${stations[s.to]}`
+        : s.kind === "own"
+        ? "monvelo"
+        : []
+    ),
+  ].join("~");
+export const KEY_RE = /^[\da-z]{8}(~[\w.-]{1,60}){0,8}$/;
+export const keyStart = (key: string) => parseInt(key, 36);
+
+/**
+ * Le trajet de `keyOf` aux heures de `p.runs`, même commencé, fini ou devenu impossible (correspondance ratée).
+ * null si une course ou une station n'existe plus. `walk` : durée à pied entre deux lieux.
+ */
+export function remake(
+  key: string,
+  p: Problem,
+  stations: string[],
+  walk: (a: Place, b: Place) => number | null,
+): Journey | null {
+  const steps: Step[] = [];
+  let here = START;
+  const go = (to: Place) => {
+    if (here.kind === to.kind && here.i === to.i) return true; // même arrêt
+    const ms = walk(here, to);
+    if (ms) steps.push({ kind: "walk", from: here, to, ms });
+    here = to;
+    return ms !== null;
+  };
+  for (const ride of key.split("~").slice(1)) {
+    const [id, a, b] = ride.split(".");
+    if (id === "monvelo") {
+      if (p.own === null) return null;
+      steps.push({ kind: "own", ms: p.own });
+      here = GOAL;
+    } else if (id === "velo") {
+      const from = stations.indexOf(a), to = stations.indexOf(b);
+      const ms = p.net.ride[from]?.[to] ?? Infinity;
+      if (ms === Infinity || !go({ kind: "station", i: from })) return null;
+      steps.push({ kind: "bike", from, to, ms });
+      here = { kind: "station", i: to };
+    } else {
+      const run = p.runs.find((r) => r.trip.id === id);
+      const i = Number(a), j = Number(b);
+      if (!(run && i < j && run.stops[i] >= 0 && run.stops[j] >= 0)) {
+        return null;
+      }
+      if (!go({ kind: "stop", i: run.stops[i] })) return null;
+      steps.push({ kind: "bus", run, i, j });
+      here = { kind: "stop", i: run.stops[j] };
+    }
+  }
+  if (here !== GOAL && !go(GOAL)) return null;
+  const at = keyStart(key);
+  return schedule(steps, { ...p, at, arriveBy: false }) ??
+    timed(steps, beforeBus(steps) ?? at, p, true);
 }
 
 const doubt = (j: Journey) => j.unsure * UNSURE_MS;
