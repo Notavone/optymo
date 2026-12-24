@@ -163,12 +163,23 @@ export function recordDisruption(
   }
 }
 
+/**
+ * Infos du flux à sa dernière lecture réussie, null avant. Pour les alertes (lineAlerts.ts) : une perturbation en base garde les
+ * lignes de sa première lecture, et ne dit pas lesquelles sont dans le flux au même moment.
+ */
+export let trafficInfos: {
+  at: number;
+  items: ReturnType<typeof parseTrafficFeed>;
+} | null = null;
+
 export async function refreshTrafficInfos(db: Db) {
   const res = await fetch("https://www.optymo.fr/infos_trafic/feed", {
     signal: AbortSignal.timeout(20_000),
   });
   if (!res.ok) throw new Error(`${res.status} infos trafic`);
-  for (const it of parseTrafficFeed(await res.text())) {
+  const items = parseTrafficFeed(await res.text());
+  trafficInfos = { at: Date.now(), items };
+  for (const it of items) {
     recordDisruption(db, "optymo", it.ref, { kind: "info", ...it }, Date.now());
   }
 }
@@ -181,6 +192,8 @@ export async function refreshTrafficInfos(db: Db) {
  * - ligne sans bus : au moins 2 courses théoriques en cours (GTFS) et aucun bus de la ligne vu depuis 20 min (grève,
  *   interruption), pour une ligne vue dans la semaine, et seulement si son flux a été lu pendant ces 20 min
  *   (`feedReads`) : sinon, c'est notre collecte ou le site d'Optymo qui était en panne.
+ * Rend ce qui est vu à cet instant, avec ce que la base ne garde pas : les bus déviés ou passés sans l'arrêt, les courses sans
+ * bus (lineAlerts.ts).
  */
 export function detectDisruptions(
   db: Db,
@@ -197,6 +210,8 @@ export function detectDisruptions(
     lignes: string[];
     shape?: string;
     stop?: string;
+    buses?: string[];
+    trips?: string[];
   }[] = [];
 
   const pos = db.prepare(
@@ -228,6 +243,7 @@ export function detectDisruptions(
         kind: "deviation",
         label: `Bus ${last[0].pupitre} hors tracé`,
         lignes: [last[0].ligne],
+        buses: [last[0].pupitre],
       });
     }
   }
@@ -245,7 +261,7 @@ export function detectDisruptions(
   const shapes = new Map(
     [...shapesByLine.values()].flat().map((s) => [s.shape_id, s]),
   );
-  const skipped = new Map<string, number>(), served = new Set<string>();
+  const skipped = new Map<string, string[]>(), served = new Set<string>();
   for (let k = 0; k < arr.length; k++) {
     const a = arr[k], b = arr[k + 1];
     served.add(`${a.shape_id}|${a.stop_code}`);
@@ -257,11 +273,11 @@ export function detectDisruptions(
     const i = stops.findIndex((s) => s.code === a.stop_code);
     if (i >= 0 && stops[i + 2]?.code === b.stop_code) {
       const key = `${a.shape_id}|${stops[i + 1].code}`;
-      skipped.set(key, (skipped.get(key) ?? 0) + 1);
+      skipped.set(key, [...skipped.get(key) ?? [], a.pupitre]);
     }
   }
-  for (const [key, n] of skipped) {
-    if (n < 3 || served.has(key)) continue;
+  for (const [key, buses] of skipped) {
+    if (buses.length < 3 || served.has(key)) continue;
     const [shape, stop] = key.split("|");
     found.push({
       ref: `skip|${key}`,
@@ -270,6 +286,7 @@ export function detectDisruptions(
       lignes: [shapes.get(shape)!.ligne],
       shape,
       stop,
+      buses,
     });
   }
 
@@ -294,27 +311,27 @@ export function detectDisruptions(
       if (read.since > now - 20 * 60_000 || read.last < now - 3 * 60_000) {
         continue;
       }
-      const running = list.flatMap((s) =>
-        timetable.trips.get(s.shape_id) ?? []
-      ).filter((t) => {
-        if (!services.has(t.service)) return false;
-        const times = [...t.times.values()];
-        return Math.min(...times.map((x) => x.dep)) <= sec &&
-          sec <= Math.max(...times.map((x) => x.arr));
-      }).length;
-      if (running >= 2) {
+      const running = list.flatMap((s) => timetable.trips.get(s.shape_id) ?? [])
+        .filter((t) => {
+          if (!services.has(t.service)) return false;
+          const times = [...t.times.values()];
+          return Math.min(...times.map((x) => x.dep)) <= sec &&
+            sec <= Math.max(...times.map((x) => x.arr));
+        });
+      if (running.length >= 2) {
         found.push({
           ref: `noservice|${ligne}`,
           kind: "sans_bus",
           label: `Ligne ${ligne} : aucun bus en circulation`,
           lignes: [ligne],
+          trips: running.map((t) => t.id),
         });
       }
     }
   }
 
   for (const f of found) recordDisruption(db, "detected", f.ref, f, now);
-  return found.length;
+  return found;
 }
 
 /** Données externes connues depuis `from` (ms), pour les variables du modèle ML. */

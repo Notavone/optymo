@@ -12,6 +12,13 @@ export type TripPoint = { lat: number; lng: number };
 /** Territoire de Belfort et ses abords : la zone où nous avons les rues (server/roadMatch.ts). */
 export const inZone = ({ lat, lng }: TripPoint) =>
   lat > 47.40 && lat < 47.83 && lng > 6.70 && lng < 7.15;
+/** Lieux enregistrés d'un compte (server/places.ts). */
+export const PLACE_KINDS = ["maison", "travail"] as const;
+export type PlaceKind = typeof PLACE_KINDS[number];
+export type SavedPlaces = Record<
+  PlaceKind,
+  TripPoint & { nom: string } | null
+>;
 export type TripQuery = {
   from: TripPoint;
   to: TripPoint;

@@ -9,7 +9,7 @@ export type Tab = keyof typeof TABS;
  *   #/carte/ici (trouver le bus où l'on est)
  *   #/carte/trajet/<départ>/<arrivée>[/<options>[/<trajet>]] (lieux : voir places.ts, options : voir trips.ts)
  *   #/arrets[/<code>]   #/velos[/station/<code>]   #/velos/signaler[/<numéro>]   #/donnees
- *   #/compte[/inscription]
+ *   #/compte[/inscription]   #/compte/lignes (section des lignes favorites, ouverte par leurs alertes)
  */
 export const href = (tab: Tab, ...parts: string[]) => `#/${[tab, ...parts].map(encodeURIComponent).join("/")}`;
 export const go = (tab: Tab, ...parts: string[]) => { location.hash = href(tab, ...parts); };

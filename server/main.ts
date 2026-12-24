@@ -4,6 +4,7 @@ import express from "express";
 import {
   addFavorites,
   closeSession,
+  isFor,
   listFavorites,
   login,
   openSession,
@@ -38,7 +39,9 @@ import {
   waitingAt,
 } from "./collector.ts";
 import { openDb } from "./db.ts";
+import { listPlaces, removePlace, setPlace } from "./places.ts";
 import { detectDisruptions, loadExternal } from "./external.ts";
+import { createLineAlerts, type LineAlert } from "./lineAlerts.ts";
 import {
   type Ctx,
   delayIndex,
@@ -89,6 +92,7 @@ import {
 } from "../shared/trips.ts";
 import {
   blockTrip,
+  departures,
   findTrip,
   serviceDays,
   stopAccess,
@@ -185,10 +189,10 @@ const retrain = () =>
   }).catch((e) => console.error("entraînement :", e.message));
 setInterval(retrain, 3600_000);
 // Horaires théoriques (GTFS), rechargés après chaque lecture des tracés ; sans eux le modèle ignore seulement les attentes à l'horaire.
-let timetable: Timetable | null = null;
+let timetable: Timetable | null = null, timetableAt = 0;
 const refreshTimetable = () =>
   inWorker<Timetable | null>("refreshTimetable").then((t) => {
-    timetable = t ?? timetable;
+    if (t) [timetable, timetableAt] = [t, Date.now()];
     // Premier démarrage pendant une panne de data.gouv.fr : ni horaires ni trajets, sans attendre demain.
     if (!timetable) setTimeout(refreshTimetable, 10 * 60_000);
     prepareTrips();
@@ -419,6 +423,8 @@ function bikeMlStatus() {
   };
 }
 
+const alertLines = createLineAlerts(db, shapesByLine);
+let lineAlerts: LineAlert[] | null = null; // pas encore cherchées
 let mlActive = false, bikeMlActive = false;
 setInterval(() => {
   try {
@@ -426,7 +432,11 @@ setInterval(() => {
     mlActive = mlStatus().active;
     trackBikes();
     bikeMlActive = bikeMlStatus().active;
-    detectDisruptions(db, shapesByLine, timetable, feedReads, Date.now());
+    const now = Date.now();
+    lineAlerts = alertLines(
+      detectDisruptions(db, shapesByLine, timetable, feedReads, now),
+      now,
+    );
   } catch (e) {
     console.error("suivi ML / perturbations :", (e as Error).message);
   }
@@ -588,6 +598,25 @@ app.get("/api/stops", (_, res) => {
       ? stops.map((s) => ({ ...s, accessible: access.get(s.code) ?? null }))
       : stops,
   );
+});
+
+// Départs prévus des 7 jours qui viennent (`stops=code,code…`), que le site garde pour ses arrêts favoris (src/lib/offline.ts).
+// Redemandés à chaque ouverture, mais renvoyés seulement si le jour ou l'horaire a changé (ETag). Un code inconnu vaut null.
+const MAX_CODES = 20; // comme dans src/lib/offline.ts
+app.get("/api/timetable", (req, res) => {
+  const codes = String(req.query.stops ?? "").split(",");
+  if (codes.length > MAX_CODES || codes.some((c) => !c || c.length > 60)) {
+    return void res.status(400).json({ error: "arrêts invalides" });
+  }
+  if (!timetable) {
+    return void res.status(503).json({ error: "horaires en chargement" });
+  }
+  const now = Date.now();
+  const today = Temporal.Instant.fromEpochMilliseconds(now)
+    .toZonedDateTimeISO("Europe/Paris").toPlainDate();
+  res.set({ ETag: `"${timetableAt}-${today}"`, "Cache-Control": "no-cache" });
+  if (req.fresh) return void res.status(304).end();
+  res.json(departures(timetable, codes, now));
 });
 
 app.get("/api/stops/:code/passages", async (req, res) => {
@@ -1269,6 +1298,7 @@ const tokenOf = (req: express.Request) =>
 const accountOf = (u: User) => ({
   username: u.username,
   favorites: listFavorites(db, u.id),
+  places: listPlaces(db, u.id),
 });
 // Inscription et connexion ; les favoris déjà choisis dans le navigateur (`favorites`) s'ajoutent à ceux du compte.
 const signIn = (
@@ -1314,19 +1344,54 @@ app.post("/api/auth/logout", (req, res) => {
 });
 app.get("/api/auth/me", (req, res) => {
   const user = userOf(db, tokenOf(req));
-  res.json(user && accountOf(user));
+  // Sinon le navigateur garderait une copie des lieux privés après la déconnexion.
+  res.set("Cache-Control", "no-store").json(user && accountOf(user));
 });
-app.post("/api/favorites", (req, res) => {
+// Compte où écrire, ou réponse 401 ou 409 (`isFor`).
+const ownerOf = (
+  req: express.Request,
+  res: express.Response,
+  orMissing = false,
+) => {
   const user = userOf(db, tokenOf(req));
-  if (!user) return void res.status(401).json({ error: "non connecté" });
+  if (user && isFor(user, req.body, orMissing)) return user;
+  if (user) res.status(409).json({ error: "autre compte connecté" });
+  else res.status(401).json({ error: "non connecté" });
+  return null;
+};
+// Sans `username` : page ouverte avant qu'il soit envoyé.
+app.post("/api/favorites", (req, res) => {
+  const user = ownerOf(req, res, true);
+  if (!user) return;
   addFavorites(db, user.id, req.body);
   res.json(listFavorites(db, user.id));
 });
 app.delete("/api/favorites/:kind/:code", (req, res) => {
-  const user = userOf(db, tokenOf(req));
-  if (!user) return void res.status(401).json({ error: "non connecté" });
+  const user = ownerOf(req, res, true);
+  if (!user) return;
   removeFavorite(db, user.id, req.params.kind, req.params.code);
   res.json(listFavorites(db, user.id));
+});
+// Maison et Travail : le lieu est dans le corps, jamais dans l'adresse.
+app.post("/api/places", (req, res) => {
+  const user = ownerOf(req, res);
+  if (!user) return;
+  if (!setPlace(db, user.id, req.body)) {
+    return void res.status(400).json({ error: "lieu invalide ou hors zone" });
+  }
+  res.json(listPlaces(db, user.id));
+});
+app.delete("/api/places/:kind", (req, res) => {
+  const user = ownerOf(req, res);
+  if (!user) return;
+  removePlace(db, user.id, req.params.kind);
+  res.json(listPlaces(db, user.id));
+});
+
+// Perturbations confirmées en cours (lineAlerts.ts), celles dont les lignes favorites sont alertées.
+app.get("/api/line-alerts", (_, res) => {
+  if (lineAlerts) return void res.json(lineAlerts);
+  res.status(503).json({ error: "perturbations pas encore cherchées" });
 });
 
 // Notifications (notifications.ts), avec ou sans compte. Une route qui en a besoin retrouve l'appareil avec `deviceOf(db, req.body)`.

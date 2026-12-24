@@ -74,6 +74,8 @@ export type Stats = {
     fallbacks: { shape_id: string; ligne: string; reason: string }[];
   };
 };
+/** Perturbation confirmée en cours ; `link` : l'info sur le site d'Optymo, null pour une détection à nous. */
+export type LineAlert = { lignes: string[]; title: string; body: string; link: string | null };
 export type BikeSummary = { n: number; median: number; p90: number; bias: number; mae: number } | null;
 export type BikeRowStats = { key: string; persistence: BikeSummary; model: BikeSummary; ml: BikeSummary };
 export type BikeWindow = { split: string; to: string; ml: { trees: number; samples: number }; overall: BikeRowStats; byHorizon: BikeRowStats[] };
@@ -101,14 +103,32 @@ export async function postJson<T>(url: string, body: unknown, method: "POST" | "
   return res.json();
 }
 
-/** Appelle `f` au retour sur l'appli : iOS gèle les minuteries d'une PWA en arrière-plan. Rend de quoi arrêter. */
-function onReturn(f: () => void) {
+/** Ce que l'appareil garde d'une visite à l'autre ; null s'il n'a rien, ou si le stockage est refusé. */
+export function stored<T>(key: string): T | null {
+  try {
+    return JSON.parse(localStorage.getItem(key) ?? "null");
+  } catch {
+    return null;
+  }
+}
+export function store(key: string, value: unknown) {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    // Stockage refusé ou plein : l'ancienne valeur reste, et la nouvelle dure le temps de la visite.
+  }
+}
+
+/** Appelle `f` au retour sur l'appli (iOS gèle les minuteries d'une PWA en arrière-plan) ou du réseau. Rend de quoi arrêter. */
+export function onReturn(f: () => void) {
   const check = () => { if (!document.hidden) f(); };
   document.addEventListener("visibilitychange", check);
   addEventListener("focus", check);
+  addEventListener("online", check);
   return () => {
     document.removeEventListener("visibilitychange", check);
     removeEventListener("focus", check);
+    removeEventListener("online", check);
   };
 }
 
@@ -144,16 +164,22 @@ export function usePoll<T>(url: string | null, everyMs = 0, keep = false) {
   return { data: fresh ? state.data : null, at: fresh ? state.at : null, error: fresh ? state.error : null, reload: () => setRev((r) => r + 1) };
 }
 
-/** Arrêts, redemandés tant que le serveur, qui vient de démarrer, n'a pas leur accès en fauteuil. */
-export function useStops() {
-  const { data, error, reload } = usePoll<Stop[]>("/api/stops");
-  const wait = data?.[0] !== undefined && data[0].accessible === undefined;
+/** Redemande toutes les 35 s tant que `wait` : plus que le délai d'une requête, pour ne pas couper une réponse lente. */
+export function useRetry(wait: boolean, reload: () => void) {
   useEffect(() => {
     if (!wait) return;
-    const id = setInterval(reload, 15_000);
+    const id = setInterval(reload, 35_000);
     return () => clearInterval(id);
   }, [wait]);
-  return { data, error };
+}
+
+/** Arrêts, gardés sur l'appareil ; redemandés tant que le serveur ne répond pas ou, tout juste démarré, n'a pas leur accès en fauteuil. */
+export function useStops() {
+  const { data, error, reload } = usePoll<Stop[]>("/api/stops");
+  const [kept] = useState(() => stored<Stop[]>("optymo-arrets"));
+  useRetry(error !== null || (data?.[0] !== undefined && data[0].accessible === undefined), reload);
+  useEffect(() => { if (data) store("optymo-arrets", data); }, [data]);
+  return { data: data ?? kept, error: kept ? null : error };
 }
 
 /** L'heure actuelle, rafraîchie toutes les `everyMs` : fait avancer les comptes à rebours entre deux requêtes. */
