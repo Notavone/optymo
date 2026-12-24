@@ -402,6 +402,7 @@ export function trips(
       ...times,
       ligne: run.trip.ligne,
       course: run.trip.course,
+      run: { id: run.trip.id, midnight: run.midnight, on: i, off: j },
       pupitre: run.pupitre,
       stops: served,
       path: share(line ? cutPath(line, served) : served),

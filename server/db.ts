@@ -110,6 +110,13 @@ export function openDb(path = "data/optymo.db") {
     -- Une fois par clé, appareil et compte visé : sur un téléphone partagé, chaque compte reçoit la sienne.
     CREATE UNIQUE INDEX IF NOT EXISTS notifications_once ON notifications (device_id, COALESCE(user_id, 0), key);
     CREATE INDEX IF NOT EXISTS notifications_due ON notifications (next_try_at) WHERE next_try_at IS NOT NULL;
+    -- Alertes de descente actives (getOffAlerts.ts). run : course du GTFS et son jour, vide depuis le panneau d'un bus ; pupitre et
+    -- course : bus suivi et sa destination, null avant la montée ; due_at : quand sonner, null tant que le bus n'est pas vu.
+    CREATE TABLE IF NOT EXISTS getoff_alerts (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, device_id INTEGER NOT NULL, run TEXT NOT NULL, board_code TEXT,
+      stop_code TEXT NOT NULL, prev_code TEXT, body TEXT NOT NULL, pupitre TEXT, course TEXT, due_at TEXT,
+      stop_at TEXT NOT NULL, seen_at TEXT NOT NULL, expires_at TEXT NOT NULL, UNIQUE (device_id, run)
+    );
   `);
   const columns = (table: string) =>
     new Set(

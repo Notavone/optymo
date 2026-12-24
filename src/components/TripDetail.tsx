@@ -3,6 +3,7 @@ import type { BusLeg, Expected, Trip, TripLeg, Unsure } from "../../shared/trips
 import { time } from "../lib/api.ts";
 import { href } from "../lib/route.ts";
 import { dayOf, duration, FEW, minutes } from "../lib/trips.ts";
+import { LegAlert } from "./GetOffAlert.tsx";
 import { type Colors, Icon, LineBadge, textLink } from "./ui.tsx";
 
 const when = (iso: string) => [dayOf(iso), time(iso)].filter(Boolean).join(" ");
@@ -54,6 +55,7 @@ function Bus({ leg, first, colors }: { leg: BusLeg; first: boolean; colors: Colo
         </details>
       ) : <p className="my-1 text-sm text-ardoise">1 arrêt, {duration(leg)}</p>}
       <p>Descendre à {name(off)} à <b className="tabular-nums">{time(leg.end)}</b></p>
+      <LegAlert leg={leg} />
     </>
   );
 }
