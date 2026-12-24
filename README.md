@@ -4,7 +4,7 @@ Les bus et les vélos en libre-service de Belfort en direct : carte, prochains p
 
 Le serveur enregistre en continu les données publiques d'Optymo dans une base SQLite. Cet historique sert à calculer nos propres prévisions de passage, comparées à celles d'Optymo dans la page de données du site.
 
-Les itinéraires sont calculés par le serveur, sans service payant. L'adresse tapée est envoyée au géocodeur de l'IGN ; la position de l'appareil ne va qu'à notre serveur, seulement si « Ma position » est choisie, et n'est enregistrée que pour un trajet régulier ou un lieu du compte.
+Les itinéraires sont calculés par le serveur, sans service payant. L'adresse tapée est envoyée au géocodeur de l'IGN, et les lieux (commerces, écoles…) sont cherchés dans le navigateur ; la position de l'appareil ne va qu'à notre serveur, seulement si « Ma position » est choisie, et n'est enregistrée que pour un trajet régulier ou un lieu du compte.
 
 Sans compte : mode sombre, horaires des arrêts favoris hors ligne, partage d'un trajet, alertes « Partez maintenant » et « Descendez au prochain arrêt ». Avec un compte (pseudo et mot de passe) : lieux Maison et Travail, trajets réguliers et alertes des lignes favorites, sur tous ses appareils.
 
@@ -113,7 +113,7 @@ Redémarrer le serveur, ouvrir `http://<ip>:8000/certificat.crt` sur l'iPhone po
 
 - [Optymo](https://www.optymo.fr) : positions des bus, passages, stations de vélos, infos trafic
 - [transport.data.gouv.fr](https://transport.data.gouv.fr) : horaires officiels (GTFS)
-- [OpenStreetMap](https://www.openstreetmap.org/copyright) : rues, chemins et fond de carte
+- [OpenStreetMap](https://www.openstreetmap.org/copyright) : rues, chemins, lieux (commerces, écoles, services…) et fond de carte
 - [Géoplateforme de l'IGN](https://geoservices.ign.fr) : recherche d'adresses
 - [Open-Meteo](https://open-meteo.com) : météo
 - [calendrier.api.gouv.fr](https://calendrier.api.gouv.fr) et [data.education.gouv.fr](https://data.education.gouv.fr) : jours fériés et vacances scolaires

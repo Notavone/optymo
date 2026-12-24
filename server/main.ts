@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { createServer } from "node:https";
+import { gzipSync } from "node:zlib";
 import express from "express";
 import {
   addFavorites,
@@ -94,6 +95,7 @@ import {
   recentReports,
 } from "./reports.ts";
 import { currentLines, matchStats } from "./roadMatch.ts";
+import { loadPois, parsePois } from "./pois.ts";
 import {
   departureOf,
   etasAhead,
@@ -616,6 +618,28 @@ app.get("/api/stops", (_, res) => {
       ? stops.map((s) => ({ ...s, accessible: access.get(s.code) ?? null }))
       : stops,
   );
+});
+
+// Lieux d'OpenStreetMap (commerces, écoles…), cherchés dans le navigateur (shared/pois.ts) : la frappe ne vient pas ici.
+let pois: Uint8Array | null = null; // JSON compressé : 750 Ko sinon
+const refreshPois = () =>
+  loadPois((text) => {
+    const stops = db.prepare("SELECT lat, lng FROM stops").all() as {
+      lat: number;
+      lng: number;
+    }[];
+    pois = gzipSync(JSON.stringify(parsePois(text, stops)));
+  })
+    .catch((e) => console.error("lieux :", e.message));
+refreshPois();
+setInterval(refreshPois, 24 * 3600_000);
+app.get("/api/pois", (_, res) => {
+  if (!pois) return void res.status(503).json({ error: "lieux en chargement" });
+  res.set({
+    "Content-Type": "application/json",
+    "Content-Encoding": "gzip",
+    "Cache-Control": "max-age=86400",
+  }).send(pois);
 });
 
 // Départs prévus des 7 jours qui viennent (`stops=code,code…`), que le site garde pour ses arrêts favoris (src/lib/offline.ts).

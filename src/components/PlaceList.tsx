@@ -1,9 +1,9 @@
 import type { Found } from "../lib/places.ts";
 import { Icon } from "./ui.tsx";
 
-const ICONS = { ici: "recentrer", arret: "arrets", velo: "velos", adresse: "lieu", maison: "maison", travail: "travail" } as const;
+const ICONS = { ici: "recentrer", arret: "arrets", velo: "velos", lieu: "lieu", adresse: "lieu", maison: "maison", travail: "travail" } as const;
 
-/** Lieux trouvés pour une frappe : `local` (arrêts et stations) puis les adresses de l'IGN. `to` : où mène chacun ; sans lui, des boutons. */
+/** Lieux trouvés pour une frappe : `local` (arrêts, stations et lieux) puis les adresses de l'IGN. `to` : où mène chacun ; sans lui, des boutons. */
 export default function PlaceList({ local, addresses, to, onPick }: {
   local: Found[]; addresses: { found: Found[] | null; failed: boolean }; to?: (x: Found) => string; onPick: (x: Found) => void;
 }) {
@@ -26,7 +26,7 @@ export default function PlaceList({ local, addresses, to, onPick }: {
       })}
       {found === null && <li role="status" className="p-3 text-ardoise">Recherche des adresses…</li>}
       {failed && <li role="alert" className="p-3 text-ardoise">Adresses indisponibles pour le moment.</li>}
-      {!all.length && found && !failed && <li className="p-3 text-ardoise">Aucun arrêt, station ni adresse à ce nom.</li>}
+      {!all.length && found && !failed && <li className="p-3 text-ardoise">Aucun arrêt, station, lieu ni adresse à ce nom.</li>}
     </ul>
   );
 }

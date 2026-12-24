@@ -3,7 +3,7 @@ import { PLACE_KINDS, type PlaceKind } from "../../shared/trips.ts";
 import { type BikeStation, HttpError, usePoll, useStops } from "../lib/api.ts";
 import { savePlace, useSavedPlaces, useUsername } from "../lib/favorites.ts";
 import { locate, locateError } from "../lib/geolocate.ts";
-import { findPlaces, type Found, FOUND_HERE, PLACE_LABELS, useAddresses } from "../lib/places.ts";
+import { findPlaces, type Found, FOUND_HERE, PLACE_LABELS, useAddresses, usePois } from "../lib/places.ts";
 import PlaceList from "./PlaceList.tsx";
 import { card, Icon, SearchField, secondary } from "./ui.tsx";
 
@@ -28,12 +28,13 @@ export function PlaceSearch({ label, mine = [], onPick }: { label: string; mine?
   const [q, setQ] = useState("");
   const { data: stops } = useStops();
   const { data: bikes } = usePoll<BikeStation[]>("/api/bikes");
-  const local = q.trim() ? findPlaces(q, stops ?? [], bikes ?? []) : [...mine, FOUND_HERE];
+  const pois = usePois(q);
+  const local = q.trim() ? findPlaces(q, stops ?? [], bikes ?? [], pois) : [...mine, FOUND_HERE];
   const addresses = useAddresses(q);
   const first = q.trim() ? local[0] ?? addresses.found?.[0] : undefined;
   return (
     <div className="mt-2">
-      <SearchField value={q} onChange={setQ} label={label} placeholder="Adresse, arrêt ou vélo"
+      <SearchField value={q} onChange={setQ} label={label} placeholder="Adresse, lieu ou arrêt"
         onEnter={() => { if (first) onPick(first); }} />
       <PlaceList local={local} addresses={addresses} onPick={onPick} />
     </div>

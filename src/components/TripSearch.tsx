@@ -2,7 +2,7 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 import { MAX_TRANSFERS, modesFor, type Trip, type TripMode } from "../../shared/trips.ts";
 import { type BikeStation, norm, type Stop, time } from "../lib/api.ts";
 import { useSavedPlaces } from "../lib/favorites.ts";
-import { findPlaces, FOUND_HERE, type Found, foundSaved, type Place, useAddresses } from "../lib/places.ts";
+import { findPlaces, FOUND_HERE, type Found, foundSaved, type Place, useAddresses, usePois } from "../lib/places.ts";
 import { href } from "../lib/route.ts";
 import { dayOf, duration, localTime, minutes, type TripOptions, type Trips, warnings } from "../lib/trips.ts";
 import PlaceList from "./PlaceList.tsx";
@@ -24,7 +24,8 @@ function PlaceField({ label, icon, place, stops, bikes, to, onEditing }: {
   const [q, setQ] = useState<string | null>(null); // null : pas de frappe en cours
   const input = useRef<HTMLInputElement>(null);
   const mine = foundSaved(useSavedPlaces());
-  const local = q?.trim() ? [...mine.filter((x) => norm(x.place.nom).startsWith(norm(q.trim()))), ...findPlaces(q, stops, bikes)] : [...mine, FOUND_HERE];
+  const pois = usePois(q ?? "");
+  const local = q?.trim() ? [...mine.filter((x) => norm(x.place.nom).startsWith(norm(q.trim()))), ...findPlaces(q, stops, bikes, pois)] : [...mine, FOUND_HERE];
   const addresses = useAddresses(q ?? "");
   const first: Found | undefined = q?.trim() ? local[0] ?? addresses.found?.[0] : undefined;
   const edit = (v: string | null) => { setQ(v); onEditing(v !== null); };

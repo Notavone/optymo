@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
+import { haversineDistance } from "../../shared/geoUtils.ts";
+import { findPois, type Poi } from "../../shared/pois.ts";
 import { inZone, PLACE_KINDS, type PlaceKind, type SavedPlaces } from "../../shared/trips.ts";
-import { type BikeStation, getJson, norm, type Stop } from "./api.ts";
+import { type BikeStation, getJson, norm, type Stop, usePoll } from "./api.ts";
 
 /** Lieu d'un trajet. `null` au lieu des coordonnées : la position de l'appareil, demandée au moment du calcul. `kind` : lieu du compte. */
 export type Place = { nom: string; at: { lat: number; lng: number } | null; kind?: PlaceKind };
@@ -21,7 +23,7 @@ export function placeOf(key: string | undefined, mine: Found[]): Place | null {
 
 export const PLACE_LABELS: Record<PlaceKind, string> = { maison: "Maison", travail: "Travail" };
 
-export type Found = { kind: PlaceKind | "ici" | "arret" | "velo" | "adresse"; code: string; info: string; place: Place };
+export type Found = { kind: PlaceKind | "ici" | "arret" | "velo" | "lieu" | "adresse"; code: string; info: string; place: Place };
 export const FOUND_HERE: Found = { kind: "ici", code: "", info: "Localisation de l'appareil", place: HERE };
 
 /** Maison et Travail enregistrés. Dans un trajet, ils portent leur étiquette ; l'adresse choisie reste dans `info`. */
@@ -31,17 +33,35 @@ export const foundSaved = (saved: SavedPlaces): (Found & { kind: PlaceKind })[] 
     return p ? [{ kind, code: "", info: p.nom, place: { nom: PLACE_LABELS[kind], at: { lat: p.lat, lng: p.lng }, kind } }] : [];
   });
 
-/** Arrêts et stations dont le nom contient `q`, ceux qui commencent ainsi d'abord. */
-export function findPlaces(q: string, stops: Stop[], bikes: BikeStation[]): Found[] {
+/** Lieux d'OpenStreetMap, demandés à la première frappe puis gardés un jour par le navigateur. */
+export const usePois = (q: string) => usePoll<Poi[]>(q.trim().length > 1 ? "/api/pois" : null).data ?? [];
+
+/** « à 350 m de l'arrêt Multiplexe » : situe un lieu et distingue ceux qui portent le même nom. */
+function nearStop(at: { lat: number; lng: number }, stops: Stop[]) {
+  let best = Infinity, nom = "";
+  for (const s of stops) {
+    const d = haversineDistance(at.lat, at.lng, s.lat, s.lng);
+    if (d < best) [best, nom] = [d, s.nom];
+  }
+  if (!nom) return "";
+  return `, à ${best < 1000 ? `${Math.max(10, Math.round(best / 10) * 10)} m` : `${(best / 1000).toFixed(1).replace(".", ",")} km`} de l'arrêt ${nom}`;
+}
+
+/** Arrêts et stations dont le nom contient `q`, ceux qui commencent ainsi d'abord, puis les lieux d'OpenStreetMap. */
+export function findPlaces(q: string, stops: Stop[], bikes: BikeStation[], pois: Poi[]): Found[] {
   const n = norm(q.trim());
   if (!n) return [];
-  const place = ({ nom, lat, lng }: Stop | BikeStation) => ({ nom, at: { lat, lng } });
-  return [
+  const place = ({ nom, lat, lng }: Stop | BikeStation | Poi) => ({ nom, at: { lat, lng } });
+  const ours = [
     ...stops.map((s): Found => ({ kind: "arret", code: s.code, info: "Arrêt de bus", place: place(s) })),
     ...bikes.map((s): Found => ({ kind: "velo", code: s.code, info: s.available === null ? "Station vélo" : `Station vélo, ${s.available} disponibles`, place: place(s) })),
   ].filter((x) => norm(x.place.nom).includes(n))
     .sort((a, b) => Number(norm(b.place.nom).startsWith(n)) - Number(norm(a.place.nom).startsWith(n)))
     .slice(0, 8);
+  return [
+    ...ours,
+    ...findPois(q, pois, 8).map((p): Found => ({ kind: "lieu", code: p.id, info: p.type + nearStop(p, stops), place: place(p) })),
+  ];
 }
 
 type Feature = { geometry: { coordinates: [number, number] }; properties: { label: string; id: string } };

@@ -195,7 +195,7 @@ export function useNow(everyMs = 10_000) {
 }
 
 /** Texte sans accents ni majuscules, pour comparer et chercher. */
-export const norm = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+export { norm } from "../../shared/pois.ts";
 
 export const time = (iso: string) =>
   new Date(iso).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });

@@ -344,7 +344,7 @@ export type RoadStore = {
   write: (text: string) => Promise<void>;
   lastTry: number;
 };
-const onDisk = (file: string): RoadStore => ({
+export const onDisk = (file: string): RoadStore => ({
   modified: () => Deno.stat(file).then((s) => s.mtime!.getTime(), () => null),
   read: () => Deno.readTextFile(file),
   // Fichier provisoire puis renommage : un arrêt en pleine écriture ne laisse pas une copie tronquée.
@@ -357,7 +357,7 @@ const onDisk = (file: string): RoadStore => ({
 export const roadsOnDisk = onDisk("data/osm-roads.json");
 export const pathsOnDisk = onDisk("data/osm-paths.json");
 
-async function download(query: string) {
+export async function download(query: string) {
   const res = await fetch(OVERPASS_URL, {
     method: "POST",
     headers: { "User-Agent": "bus-map/1.0" },
@@ -375,7 +375,7 @@ export const downloadPaths = () => download(PATHS_QUERY);
 export function parseRoads(text: string): Way[] {
   const { elements, remark } = JSON.parse(text);
   if (remark) throw new Error(`Overpass : ${remark}`);
-  if (!elements?.length) throw new Error("Overpass : aucune rue");
+  if (!elements?.length) throw new Error("Overpass : réponse vide");
   return elements;
 }
 
@@ -398,7 +398,7 @@ export async function refreshRoads(
     await store.write(text);
     return await store.modified();
   } catch (e) {
-    console.error("rues OSM :", (e as Error).message);
+    console.error("copie OSM :", (e as Error).message);
     return at;
   }
 }
