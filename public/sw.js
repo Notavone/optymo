@@ -5,19 +5,31 @@ const CACHE = "optymouais-1";
 async function savePage(response) {
   const cache = await caches.open(CACHE);
   const html = await response.clone().text();
+  const assets = [...html.matchAll(/"(\/assets\/[^"]+)"/g)].map(([, url]) => url);
+  if (!assets.length) throw new Error("page inattendue"); // portail d'un Wi-Fi public, par exemple
   // Les fichiers de la page d'abord : une page gardée sans eux s'ouvrirait blanche.
-  for (const [, url] of html.matchAll(/"(\/assets\/[^"]+)"/g)) {
-    if (!(await cache.match(url))) await cache.add(url);
+  for (const url of assets) {
+    if (!(await cache.match(url))) await cache.add(new Request(url, { signal: AbortSignal.timeout(60_000) }));
   }
   await cache.put("/", response);
+  return assets;
 }
+
+async function download() {
+  const response = await fetch("/", { cache: "no-cache", signal: AbortSignal.timeout(10_000) });
+  if (!response.ok) throw new Error(`page : ${response.status}`);
+  const assets = await savePage(response);
+  // La page ouverte compare avec ses propres fichiers (src/lib/update.ts).
+  for (const client of await self.clients.matchAll()) client.postMessage({ assets });
+}
+
+// Une à la fois : l'ouverture de l'appli la demande deux fois (`page`, puis le site).
+let refreshing = null;
+const refresh = () => refreshing ??= download().finally(() => refreshing = null);
 
 self.addEventListener("install", (e) => {
   self.skipWaiting();
-  e.waitUntil(fetch("/", { cache: "no-cache" }).then((r) => {
-    if (!r.ok) throw new Error(`page : ${r.status}`);
-    return savePage(r);
-  }));
+  e.waitUntil(refresh());
 });
 
 self.addEventListener("activate", (e) => {
@@ -28,18 +40,16 @@ self.addEventListener("activate", (e) => {
   );
 });
 
+// La version gardée, toujours complète, s'ouvre tout de suite, même pendant une mise à jour du serveur.
+// La nouvelle se télécharge derrière, sans attendre le site : une version qui plante est ainsi remplacée à l'ouverture suivante.
 async function page(e) {
-  try {
-    const response = await fetch(e.request, { signal: AbortSignal.timeout(4000) });
-    if (response.ok) e.waitUntil(savePage(response.clone()).catch(() => {}));
-    // Serveur arrêté derrière Traefik : une page d'erreur arrive quand même.
-    return response.ok ? response : await caches.match("/") ?? response;
-  } catch (error) {
-    const saved = await caches.match("/");
-    if (saved) return saved;
-    throw error;
-  }
+  e.waitUntil(refresh().catch(() => {})); // serveur arrêté ou pas de réseau : prochaine ouverture
+  return await caches.match("/") ?? fetch(e.request);
 }
+
+self.addEventListener("message", (e) => {
+  if (e.data === "mise-a-jour") e.waitUntil(refresh().catch(() => {}));
+});
 
 async function asset(request) {
   const saved = await caches.match(request);

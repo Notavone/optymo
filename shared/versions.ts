@@ -94,6 +94,7 @@ const CHANGES: Change[] = [
   { type: "correction", date: "2026-12-24", text: "Arrêt sans aucune annonce d'Optymo : dit une seule fois, au-dessus de la liste" },
   { type: "ajout", date: "2026-12-24", text: "Lignes suburbaines : tous leurs arrêts sur la carte et dans la recherche, avec nos prévisions" },
   { type: "correction", date: "2026-12-24", text: "Carte : seuls les bus en service sont affichés ; ceux garés au dépôt peuvent l'être aussi (réglage dans Compte)" },
+  { type: "ajout", date: "2026-12-24", text: "Mises à jour : l'appli s'ouvre toujours, sans écran noir, et propose de redémarrer quand la nouvelle version est prête" },
 ];
 
 /** Toutes les versions, la plus récente d'abord. */
