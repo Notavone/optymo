@@ -70,7 +70,7 @@ import {
   recentReports,
 } from "./reports.ts";
 import { currentLines, matchStats } from "./roadMatch.ts";
-import { etasAhead, type Live, tripWindow } from "./journeys.ts";
+import { etasAhead, KEY_RE, type Live, tripWindow } from "./journeys.ts";
 import type { BikeTable } from "./tripWorker.ts";
 import {
   inZone,
@@ -1052,8 +1052,16 @@ const MAX_SEARCHES = 20; // en attente dans le worker : au-delà, mieux vaut ref
 const DISRUPTED_MS = 3 * 3600_000; // une perturbation en cours concerne encore les départs des 3 h qui viennent
 let searches = 0;
 app.post("/api/trips", async (req, res) => {
-  const { from, to, at, arriveBy, modes, maxTransfers, wheelchair = false } =
-    req.body ?? {};
+  const {
+    from,
+    to,
+    at,
+    arriveBy,
+    modes,
+    maxTransfers,
+    wheelchair = false,
+    keep,
+  } = req.body ?? {};
   if (!isPoint(from) || !isPoint(to)) {
     return void res.status(400).json({ error: "point hors de la zone" });
   }
@@ -1079,6 +1087,11 @@ app.post("/api/trips", async (req, res) => {
       modes,
       maxTransfers,
       wheelchair,
+      // Un lien abîmé se contente de la recherche.
+      keep: typeof keep?.id === "string" && typeof keep.key === "string" &&
+          KEY_RE.test(keep.key)
+        ? { id: keep.id, key: keep.key }
+        : undefined,
     };
     const answer = await inTripWorker<TripAnswer | null>(
       "trips",
@@ -1094,7 +1107,10 @@ app.post("/api/trips", async (req, res) => {
       d.from <= now && now <= d.to
     );
     for (const trip of answer.trips) {
-      if (Date.parse(trip.start) > now + DISRUPTED_MS) continue;
+      if (
+        Date.parse(trip.start) > now + DISRUPTED_MS ||
+        Date.parse(trip.end) < now
+      ) continue;
       const lignes = new Set(
         trip.legs.flatMap((l) => l.kind === "bus" ? l.ligne : []),
       );

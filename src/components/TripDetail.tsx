@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import type { BusLeg, Expected, Trip, TripLeg, Unsure } from "../../shared/trips.ts";
 import { time } from "../lib/api.ts";
 import { href } from "../lib/route.ts";
-import { dayOf, duration, FEW, minutes } from "../lib/trips.ts";
+import { dayOf, duration, FEW, minutes, tightness } from "../lib/trips.ts";
 import { type Colors, Icon, LineBadge, textLink } from "./ui.tsx";
 
 const when = (iso: string) => [dayOf(iso), time(iso)].filter(Boolean).join(" ");
@@ -41,7 +41,7 @@ function Bus({ leg, first, colors }: { leg: BusLeg; first: boolean; colors: Colo
       <p className="mt-1">Monter à {name(on)}</p>
       <p className="text-sm text-ardoise">{leg.pupitre ? "Notre prévision, bus suivi en direct" : "Horaire théorique"}</p>
       <Access unsure={leg.unsure} />
-      {leg.tight && <Warning>{first ? "Départ juste" : "Correspondance serrée"} : {minutes(leg.margin)} min</Warning>}
+      {leg.tight && <Warning>{tightness(leg, first)}</Warning>}
       {leg.next && (
         <p className="text-sm text-ardoise">Si vous le ratez : ligne {leg.next.ligne}, {when(leg.next.at)}{leg.next.unsure && " (accès en fauteuil non garanti)"}</p>
       )}

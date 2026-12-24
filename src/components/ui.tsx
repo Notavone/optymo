@@ -32,6 +32,7 @@ const PATHS = {
   travail: "M3.5 8h17v11.5h-17zM9 8V4.5h6V8M3.5 13h17",
   echanger: "M7 4v15m0 0-3-3m3 3 3-3M17 20V5m0 0-3 3m3-3 3 3",
   actualiser: "M20 11a8 8 0 0 0-14.5-3.5L4 9m0-5v5h5M4 13a8 8 0 0 0 14.5 3.5L20 15m0 5v-5h-5",
+  partager: "M12 15V3.5m0 0L8 7.5m4-4 4 4M7 11H5v9.5h14V11h-2",
   attention: "M12 4 2.5 20h19L12 4Zm0 6v4.5m0 2.5h.01",
 } as const;
 

@@ -27,6 +27,7 @@ export type TripQuery = {
   modes: TripMode[];
   maxTransfers: number;
   wheelchair: boolean; // accessible en fauteuil
+  keep?: { id: string; key: string }; // trajet partagé (`Trip`) : à refaire tel quel, en plus de la recherche
 };
 
 /** En fauteuil seulement : ce dont l'accès n'est pas connu (course, arrêt de montée, de descente, chemin). */
@@ -68,6 +69,7 @@ export type TripLeg =
 
 export type Trip = Times & {
   id: string; // stable d'un calcul à l'autre : mêmes courses, mêmes arrêts
+  key: string; // de quoi le refaire, pour un lien partagé (server/journeys.ts, `keyOf`)
   walk: number; // s
   bike: number; // s, vélo Optymo ou personnel
   legs: TripLeg[];

@@ -21,11 +21,17 @@ import { openDb } from "./db.ts";
 import {
   type Access,
   findJourneys,
+  idOf,
   type Journey,
+  keyOf,
+  keyStart,
   type Live,
   type Net,
   nextRun,
   type Place,
+  type Problem,
+  remake,
+  type Run,
   runsBetween,
   type Timed,
   tripWindow,
@@ -261,14 +267,12 @@ export function trips(
   const byTrip = new Map(live.map((l) => [`${l.id}|${l.midnight}`, l]));
   const span = tripWindow(at, q.arriveBy);
   // Un bus en retard peut encore passer après la fin prévue de sa course.
-  const runs = !has.has("bus")
-    ? []
-    : runsBetween(tt, span[0] - 3600_000, span[1], q.wheelchair).map(
-      (run) => {
-        const l = byTrip.get(`${run.trip.id}|${run.midnight}`);
-        return l ? withLive(run, l, codes, now) : run;
-      },
-    );
+  const runsIn = ([from, until]: [number, number], past = false) =>
+    runsBetween(tt, from - 3600_000, until, q.wheelchair).map((run) => {
+      const l = byTrip.get(`${run.trip.id}|${run.midnight}`);
+      return l ? withLive(run, l, codes, now, past) : run;
+    });
+  const runs = has.has("bus") ? runsIn(span) : [];
 
   const from = spot(s, q.from), to = spot(s, q.to);
   const access = (p: Spot): Access => ({
@@ -283,7 +287,9 @@ export function trips(
   const count = (station: number, t: number): Expected => {
     const b = bikes.stations.get(stations[station].code);
     const i = Math.round((t - bikes.from) / bikes.step);
-    const n = b?.counts[Math.max(0, Math.min(b.counts.length - 1, i))];
+    const n = i < 0 // trajet partagé, déjà fait
+      ? null
+      : b?.counts[Math.min(b.counts.length - 1, i)];
     return {
       count: n === null || n === undefined ? null : Math.round(n),
       usual: t >= bikes.usualFrom,
@@ -307,7 +313,7 @@ export function trips(
       : p.kind === "stop"
       ? stops[p.i]
       : stations[p.i];
-  const journeys = findJourneys({
+  const problem: Problem = {
     runs,
     net: q.wheelchair ? wheelNet : net,
     from: access(from),
@@ -328,7 +334,8 @@ export function trips(
     places: (station, t) => places(station, t).count !== 0,
     wheelchair: q.wheelchair ? tt.stops.map((x) => x.accessible) : undefined,
     unverified: q.wheelchair ? (p) => !spotOf(p).verified : undefined,
-  });
+  };
+  const journeys = findJourneys(problem);
 
   const nameOf = (p: Place) =>
     p.kind === "stop"
@@ -364,7 +371,7 @@ export function trips(
     const unsure = (Object.keys(known) as Unsure[]).filter((k) => !known[k]);
     return q.wheelchair && unsure.length ? { unsure } : {};
   };
-  const legOf = (x: Timed): TripLeg => {
+  const legOf = (x: Timed, runs: Run[]): TripLeg => {
     const times = { start: iso(x.start), end: iso(x.end) };
     if (x.kind === "walk") {
       const [a, b] = [spotOf(x.from), spotOf(x.to)];
@@ -421,34 +428,38 @@ export function trips(
       }),
     };
   };
-  // La date en fait partie : le même bus passe tous les jours, et l'adresse d'un trajet s'envoie.
-  const dayOf = (j: Journey) => {
-    const bus = j.steps.find((x) => x.kind === "bus");
-    return bus?.kind === "bus" ? bus.run.midnight : iso(j.start).slice(0, 10);
+  const names = {
+    stops: tt.stops.map((x) => x.nom),
+    stations: stations.map((x) => x.code),
   };
-  const tripOf = (j: Journey): Trip => ({
-    id: idOf(`${dayOf(j)}|${j.key}`),
+  const tripOf = (j: Journey, runs: Run[]): Trip => ({
+    id: idOf(j, names),
+    key: keyOf(j, names),
     start: iso(j.start),
     end: iso(j.end),
     walk: Math.round(j.walk / 1000),
     bike: Math.round(j.bike / 1000),
-    legs: j.steps.map(legOf),
+    legs: j.steps.map((x) => legOf(x, runs)),
     disruptions: [],
   });
+  // Le trajet d'un lien partagé, que la recherche ne retrouve pas toujours : commencé, fini, ou moins bon qu'un autre. Rien si
+  // la clé en donne un autre (lien coupé, arrêts changés) : il passerait pour une proposition.
+  const shared: Trip[] = [];
+  if (q.keep) {
+    const { id, key } = q.keep;
+    const runs = runsIn(tripWindow(keyStart(key), false), true);
+    const j = remake(key, { ...problem, runs }, names);
+    if (j && idOf(j, names) === id) shared.push(tripOf(j, runs));
+  }
   return {
-    trips: journeys.map(tripOf),
+    trips: [
+      ...shared,
+      ...journeys.map((j) => tripOf(j, runs))
+        .filter((t) => t.id !== shared[0]?.id),
+    ],
     paths: [...shapes.keys()].map((key) => JSON.parse(key)),
     timetable: serviceDays(tt, at).at(-1)!.services.size > 0,
   };
-}
-
-/** Identifiant court d'un trajet, pour l'adresse de la page (FNV-1a). */
-function idOf(key: string) {
-  let h = 0x811c9dc5;
-  for (let i = 0; i < key.length; i++) {
-    h = Math.imul(h ^ key.charCodeAt(i), 0x01000193);
-  }
-  return (h >>> 0).toString(36);
 }
 
 const jobs: Record<string, (...args: never[]) => unknown> = { prepare, trips };
