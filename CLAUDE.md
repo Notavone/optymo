@@ -34,11 +34,21 @@ A bus and bike-share tracker and journey planner for Optymo (Belfort's bus netwo
 
 `deno.json` enables `temporal` as unstable and limits write access to `data/`. The frontend's files are excluded from Deno and use npm. `nodeModulesDir: "none"` keeps Deno out of the frontend's `node_modules/`; since Deno also reads the root `package.json`, `deno.lock` lists the frontend's packages too.
 
+## Versions
+
+`shared/versions.ts` lists every change users can see; the numbers (menu and Données page) are computed from it, never written. In the same commit as such a change, add one line **at the end** of `CHANGES`, in plain French, with the day's date:
+
+- `correction` (x.y.Z): a bug fix or an improvement of something that exists.
+- `ajout` (x.Y.0): something new.
+- `majeure` (X.0.0): only when the user says so. If a change looks that big, suggest it and use `ajout` until they agree.
+
+Nothing for documentation, tests, tooling or refactoring.
+
 ## Layout
 
 - `index.html`, `vite.config.ts`, `tsconfig.json`, `package.json`, `public/`, `src/`: the frontend, in Vite's standard layout. Vite may only serve `src/`, `shared/` and `node_modules/` (`server.fs.allow`): `data/` holds the accounts and the HTTPS key.
 - `server/`: the Deno backend and its tests (`*_test.ts`).
-- `shared/`: `accuracy.ts`, `busTrack.ts`, `geoUtils.ts`, `parallel.ts`, `pois.ts`, `trips.ts`, `types.ts`: imported by the frontend (so no Deno API) and tested with Deno.
+- `shared/`: `accuracy.ts`, `busTrack.ts`, `geoUtils.ts`, `parallel.ts`, `pois.ts`, `trips.ts`, `types.ts`, `versions.ts`: imported by the frontend (so no Deno API) and tested with Deno.
 - `scripts/certificat.ps1`, `data/` (gitignored, always at the root: the server runs from there).
 
 ## Architecture

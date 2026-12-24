@@ -2,6 +2,7 @@ import { type ReactNode, useState } from "react";
 import { Bar, BarChart, CartesianGrid, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { type Accuracy, type Backtest, type BacktestRow, type BikeRowStats, dateTime, type Group, type Stats, type Summary, usePoll } from "../lib/api.ts";
 import { card, Icon } from "../components/ui.tsx";
+import { VERSIONS } from "../../shared/versions.ts";
 
 const fmt = (n: number) => n.toLocaleString("fr-FR", { maximumFractionDigits: 1 });
 const signed = (n: number) => (Math.abs(n) < 0.05 ? "0" : `${n > 0 ? "+" : ""}${fmt(n)}`);
@@ -434,6 +435,27 @@ function Collected({ stats }: { stats: Stats }) {
   );
 }
 
+function VersionsSection() {
+  return (
+    <section className={card}>
+      <h3 className="text-xl">Version {VERSIONS[0].version}</h3>
+      <p className="text-ardoise">{VERSIONS[0].text}.</p>
+      <details className="mt-2">
+        <summary className={summary}>Voir toutes les versions</summary>
+        <ol className="divide-y divide-trait">
+          {VERSIONS.map((v) => (
+            <li key={v.version} className={`flex gap-3 py-2 ${v.type === "majeure" ? "font-semibold" : ""}`}>
+              <span className="w-14 shrink-0 tabular-nums">{v.version}</span>
+              <span className="flex-1">{v.text}</span>
+              <time dateTime={v.date} className="shrink-0 text-sm text-ardoise tabular-nums">{v.date.slice(8)}/{v.date.slice(5, 7)}/{v.date.slice(0, 4)}</time>
+            </li>
+          ))}
+        </ol>
+      </details>
+    </section>
+  );
+}
+
 export default function DataView() {
   const [days, setDays] = useState(7);
   const { data: stats, error } = usePoll<Stats>(`/api/stats?days=${days}`, 60_000, true);
@@ -462,6 +484,7 @@ export default function DataView() {
       {stats?.bikeMl && <BikeSection ml={stats.bikeMl} />}
       {stats?.lines && <LinesSection lines={stats.lines} />}
       {stats && <Collected stats={stats} />}
+      <VersionsSection />
     </div>
   );
 }

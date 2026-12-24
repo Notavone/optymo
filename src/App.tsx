@@ -9,6 +9,7 @@ import { dismissRefused, useRefused } from "./lib/favorites.ts";
 import { href, type Tab, TABS, useRoute } from "./lib/route.ts";
 import StopView from "./pages/StopView.tsx";
 import { type Colors, Icon } from "./components/ui.tsx";
+import { VERSIONS } from "../shared/versions.ts";
 
 export default function App() {
   const { tab, parts } = useRoute();
@@ -37,6 +38,7 @@ export default function App() {
             </a>
           ))}
         </nav>
+        <p className="ml-auto hidden self-center text-sm text-azur-200 tabular-nums lg:block"><span className="sr-only">Version </span><span aria-hidden="true">v</span>{VERSIONS[0].version}</p>
       </header>
       <main className="relative min-h-0 flex-1 overflow-auto">
         {tab === "carte" && <MapView lines={lines} colors={colors} parts={parts} />}
