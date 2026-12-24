@@ -1,10 +1,11 @@
 import { useSyncExternalStore } from "react";
+import type { PlaceKind, SavedPlaces } from "../../shared/trips.ts";
 import { getJson, HttpError, postJson } from "./api.ts";
 import { deviceEndpoint, syncDevice } from "./notifications.ts";
 
 export type FavoriteKind = "stops" | "bikes";
 type Favorites = Record<FavoriteKind, string[]>;
-type Account = { username: string; favorites: Favorites };
+type Account = { username: string; favorites: Favorites; places: SavedPlaces };
 
 // Favoris par code d'arrêt et de station : dans ce navigateur (localStorage) et, une fois connecté, dans le compte.
 const KEY = "optymo-favorites";
@@ -22,6 +23,13 @@ function read(): Favorites {
 let current = read();
 // Pseudo connecté ; null : sans compte ; undefined : pas encore su.
 let username: string | null | undefined;
+// Maison et Travail : en mémoire seulement, jamais dans ce navigateur, où ils survivraient au compte.
+const NO_PLACES: SavedPlaces = { maison: null, travail: null };
+let places = NO_PLACES;
+function setAccount(a: Account | null) {
+  username = a?.username ?? null;
+  places = a?.places ?? NO_PLACES;
+}
 const listeners = new Set<() => void>();
 const notify = () => listeners.forEach((l) => l());
 const subscribe = (cb: () => void) => { listeners.add(cb); return () => { listeners.delete(cb); }; };
@@ -30,6 +38,15 @@ const subscribe = (cb: () => void) => { listeners.add(cb); return () => { listen
 addEventListener("storage", (e) => {
   if (e.key === KEY || e.key === null) { current = read(); notify(); }
 });
+
+// Entre onglets : « compte » (connexion, déconnexion, session finie) ou « lieux » (Maison ou Travail changé).
+let tabs: BroadcastChannel | undefined;
+try {
+  tabs = new BroadcastChannel("optymo-compte");
+  tabs.onmessage = (e) => { e.data === "compte" ? accountChanged() : refresh(); };
+} catch {
+  // Indisponible : le compte est relu au retour sur l'onglet.
+}
 
 function save(favorites: Favorites) {
   current = favorites;
@@ -46,9 +63,10 @@ const withCode = (kind: FavoriteKind, code: string, on: boolean): Favorites => {
   return { ...current, [kind]: on ? [...rest, code] : rest };
 };
 
-// Écritures envoyées une par une, dans l'ordre des clics. `rev` : écarte une lecture du compte partie avant un changement.
+// Écritures envoyées une par une, dans l'ordre des clics. `rev` et `reads` : écartent une lecture du compte partie avant une
+// écriture, ou avant une autre lecture.
 let queue: Promise<unknown> = Promise.resolve();
-let rev = 0;
+let rev = 0, reads = 0;
 function enqueue<T>(job: () => Promise<T>): Promise<T> {
   rev++;
   const p = queue.then(job);
@@ -57,21 +75,39 @@ function enqueue<T>(job: () => Promise<T>): Promise<T> {
 }
 
 /** Relit le compte : au démarrage, puis au retour sur l'onglet (favoris changés sur un autre appareil). */
-async function refresh() {
-  await queue;
+async function refresh(): Promise<void> {
+  const n = ++reads;
+  for (let q; q !== queue;) await (q = queue); // jusqu'à la dernière écriture, y compris celles ajoutées pendant l'attente
+  if (n !== reads) return;
   const before = rev;
   try {
     const a = await getJson<Account | null>("/api/auth/me");
-    if (rev !== before) return;
-    if (username && !a) syncDevice(); // session finie : l'appareil quitte le compte
-    username = a?.username ?? null;
+    if (n !== reads) return;
+    if (rev !== before) return refresh();
+    if (username && !a) return expired();
+    setAccount(a);
     a ? save(a.favorites) : notify();
   } catch {
-    if (username === undefined) setTimeout(refresh, 10_000);
+    if (n === reads && username === undefined) setTimeout(refresh, 10_000);
   }
 }
 refresh();
 addEventListener("focus", refresh);
+
+/** Session finie : l'appareil et les autres onglets quittent aussi le compte. */
+function expired() {
+  setAccount(null);
+  notify();
+  syncDevice();
+  tabs?.postMessage("compte");
+}
+/** Le compte a changé ailleurs : cacher tout de suite les lieux du précédent. `undefined` fait relire jusqu'à une réponse. */
+function accountChanged() {
+  username = undefined;
+  places = NO_PLACES;
+  notify();
+  refresh();
+}
 
 export function toggleFavorite(kind: FavoriteKind, code: string) {
   const on = !current[kind].includes(code);
@@ -83,7 +119,7 @@ export function toggleFavorite(kind: FavoriteKind, code: string) {
       : postJson(`/api/favorites/${kind}/${encodeURIComponent(code)}`, {}, "DELETE")
   ).catch((e) => {
     // Sans compte ou session expirée : le favori reste dans ce navigateur. Sinon, il n'est pas enregistré : on l'annule.
-    if (e instanceof HttpError && e.status === 401) { username = null; notify(); syncDevice(); }
+    if (e instanceof HttpError && e.status === 401) expired();
     else save(withCode(kind, code, !on));
   });
 }
@@ -92,8 +128,9 @@ export function toggleFavorite(kind: FavoriteKind, code: string) {
 export const signIn = (action: "login" | "register", name: string, password: string) =>
   enqueue(async () => {
     const a = await postJson<Account>(`/api/auth/${action}`, { username: name, password, favorites: current });
-    username = a.username;
+    setAccount(a);
     save(a.favorites);
+    tabs?.postMessage("compte");
     syncDevice();
   });
 
@@ -103,9 +140,30 @@ export const signOut = () =>
     await postJson("/api/auth/logout", { endpoint: await deviceEndpoint() });
     // Un abonnement en cours a pu finir juste avant, sur l'ancienne session ; après, elle est fermée et ne rattache plus rien.
     syncDevice();
-    username = null;
+    setAccount(null);
     save({ stops: [], bikes: [] });
+    tabs?.postMessage("compte");
+  });
+
+/** Enregistre Maison ou Travail dans le compte `owner`, celui affiché au moment du choix ; null le supprime. Erreur 409 s'il a changé. */
+export const savePlace = (owner: string, kind: PlaceKind, place: SavedPlaces[PlaceKind]) =>
+  enqueue(async () => {
+    const url = place ? "/api/places" : `/api/places/${kind}`;
+    if (username !== owner) throw new HttpError(409, url);
+    try {
+      // Le serveur compare `username` à la session : lui seul sait si un autre onglet vient d'en changer.
+      const saved = await postJson<SavedPlaces>(url, { username: owner, kind, ...place }, place ? "POST" : "DELETE");
+      if (username !== owner) return; // compte changé pendant l'envoi : sa relecture est déjà demandée
+      places = saved;
+    } catch (e) {
+      if (e instanceof HttpError && e.status === 401) expired();
+      if (e instanceof HttpError && e.status === 409) accountChanged();
+      throw e;
+    }
+    notify();
+    tabs?.postMessage("lieux");
   });
 
 export const useFavorites = () => useSyncExternalStore(subscribe, () => current);
+export const useSavedPlaces = () => useSyncExternalStore(subscribe, () => places);
 export const useUsername = () => useSyncExternalStore(subscribe, () => username);

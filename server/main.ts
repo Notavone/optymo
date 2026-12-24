@@ -28,6 +28,7 @@ import {
   waitingAt,
 } from "./collector.ts";
 import { openDb } from "./db.ts";
+import { isFor, listPlaces, removePlace, setPlace } from "./places.ts";
 import { detectDisruptions, loadExternal } from "./external.ts";
 import {
   type Ctx,
@@ -1258,6 +1259,7 @@ const tokenOf = (req: express.Request) =>
 const accountOf = (u: User) => ({
   username: u.username,
   favorites: listFavorites(db, u.id),
+  places: listPlaces(db, u.id),
 });
 // Inscription et connexion ; les favoris déjà choisis dans le navigateur (`favorites`) s'ajoutent à ceux du compte.
 const signIn = (
@@ -1303,7 +1305,8 @@ app.post("/api/auth/logout", (req, res) => {
 });
 app.get("/api/auth/me", (req, res) => {
   const user = userOf(db, tokenOf(req));
-  res.json(user && accountOf(user));
+  // Sinon le navigateur garderait une copie des lieux privés après la déconnexion.
+  res.set("Cache-Control", "no-store").json(user && accountOf(user));
 });
 app.post("/api/favorites", (req, res) => {
   const user = userOf(db, tokenOf(req));
@@ -1316,6 +1319,28 @@ app.delete("/api/favorites/:kind/:code", (req, res) => {
   if (!user) return void res.status(401).json({ error: "non connecté" });
   removeFavorite(db, user.id, req.params.kind, req.params.code);
   res.json(listFavorites(db, user.id));
+});
+// Maison et Travail : le lieu est dans le corps, jamais dans l'adresse.
+const placesOwner = (req: express.Request, res: express.Response) => {
+  const user = userOf(db, tokenOf(req));
+  if (user && isFor(user, req.body)) return user;
+  if (user) res.status(409).json({ error: "autre compte connecté" });
+  else res.status(401).json({ error: "non connecté" });
+  return null;
+};
+app.post("/api/places", (req, res) => {
+  const user = placesOwner(req, res);
+  if (!user) return;
+  if (!setPlace(db, user.id, req.body)) {
+    return void res.status(400).json({ error: "lieu invalide ou hors zone" });
+  }
+  res.json(listPlaces(db, user.id));
+});
+app.delete("/api/places/:kind", (req, res) => {
+  const user = placesOwner(req, res);
+  if (!user) return;
+  removePlace(db, user.id, req.params.kind);
+  res.json(listPlaces(db, user.id));
 });
 
 // Notifications (notifications.ts), avec ou sans compte. Une route qui en a besoin retrouve l'appareil avec `deviceOf(db, req.body)`.

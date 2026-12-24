@@ -7,8 +7,17 @@ import { href } from "./route.ts";
 
 /** `at` : heure choisie, au format d'un champ datetime-local. */
 export type TripOptions = { when: "now" | "leave" | "arrive"; at: string; modes: TripMode[]; maxTransfers: number; wheelchair: boolean };
-// Gardées d'une recherche à l'autre, comme le cadrage de la carte.
-let saved: TripOptions = { when: "now", at: "", modes: ["bus", "velo", "pied"], maxTransfers: 2, wheelchair: false };
+// Modes, correspondances et fauteuil choisis, gardés dans ce navigateur : un raccourci (`tripNow`) part avec eux.
+const KEY = "optymo-trajet";
+const readOptions = () => {
+  try {
+    return optionsOf(localStorage.getItem(KEY) ?? undefined);
+  } catch {
+    return null;
+  }
+};
+// Les choix de l'usager, gardés d'une recherche à l'autre. Ouvrir un lien reçu n'y change rien.
+let saved: TripOptions = readOptions() ?? { when: "now", at: "", modes: ["bus", "velo", "pied"], maxTransfers: 2, wheelchair: false };
 // Le dernier trajet ouvert, avec ses rues. On en a besoin en chemin, quand il n'est plus proposé ou que le réseau manque.
 let opened: { key: string; trip: Trip; paths: TripAnswer["paths"]; at: number } | null = null;
 
@@ -20,6 +29,10 @@ function optionsOf(key: string | undefined): TripOptions | null {
   if (!when || Number(n) > MAX_TRANSFERS || (when !== "now" && isNaN(Date.parse(at)))) return null;
   return { when: when as TripOptions["when"], at, modes: TRIP_MODES.filter((m) => modes.split("-").includes(m)), maxTransfers: Number(n), wheelchair: wheelchair !== undefined };
 }
+
+const leaveNow = (o: TripOptions): TripOptions => ({ ...o, when: "now", at: "" });
+/** Trajet de la position actuelle vers `to`, maintenant, avec les options habituelles. */
+export const tripNow = (to: Place) => href("carte", "trajet", "ici", placeKey(to), optionsKey(leaveNow(saved)));
 
 const MIN = 60_000;
 export const minutes = (s: number) => Math.max(1, Math.round(s / 60));
@@ -67,7 +80,6 @@ export function useTrips(parts: string[] | null) {
   const same = from !== null && placeKey(from) === placeKey(to);
   const ask = from && to && !same && modesFor(options.modes, options.wheelchair).length > 0;
   const key = ask ? JSON.stringify([from, to, options]) : "";
-  useEffect(() => { if (parts) saved = options; });
   useEffect(() => {
     if (!key) return;
     let closed = false;
@@ -88,7 +100,14 @@ export function useTrips(parts: string[] | null) {
 
   const page = (a: Place | null, b: Place | null, o = options, ...rest: string[]) => href("carte", "trajet", placeKey(a), placeKey(b), optionsKey(o), ...rest);
   // Sans nouvelle page dans l'historique : le bouton Retour ne repasse pas par chaque réglage.
-  const change = (o: Partial<TripOptions>) => location.replace(page(from, to, { ...options, ...o }));
+  const change = (o: Partial<TripOptions>) => {
+    // Seulement ce qu'il change : le reste peut venir d'un lien reçu. Des modes, celui qu'il vient d'ajouter ou d'ôter.
+    const { modes } = o;
+    const own = modes && TRIP_MODES.filter((m) => (modes.includes(m) === options.modes.includes(m) ? saved : { modes }).modes.includes(m));
+    saved = { ...saved, ...o, ...(own && { modes: own.length ? own : modes }) };
+    try { localStorage.setItem(KEY, optionsKey(leaveNow(saved))); } catch { /* stockage refusé : le temps de la visite */ }
+    location.replace(page(from, to, { ...options, ...o }));
+  };
   const fresh = key !== "" && state.key === key;
   const answer = fresh ? state.answer : null;
   const found = answer?.trips.find((t) => t.id === id);
