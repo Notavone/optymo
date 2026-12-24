@@ -43,7 +43,7 @@ const MAX_REPEATS = 10; // par compte
 type State = {
   at: number; // heure voulue du prochain départ, ou de l'arrivée
   since: number; // depuis quand on l'attend
-  done: number; // `at` du dernier terminé : ne jamais le refaire
+  done: number; // `at` du dernier confié aux alertes : ne jamais le refaire
   start: number | null; // départ trouvé au premier calcul
   depart: Plan | null; // trajet confié aux alertes
   devices: number[]; // appareils qui l'ont reçu
@@ -245,6 +245,17 @@ export function createRepeatWatch(
     "SELECT id, device_id, state FROM depart_alerts WHERE repeat_id = ?",
   );
   const devicesOf = db.prepare("SELECT id FROM push_devices WHERE user_id = ?");
+  /** Alertes et état ensemble : un arrêt entre les deux donnerait une seconde alerte. */
+  const together = (job: () => void) => {
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      job();
+      db.exec("COMMIT");
+    } catch (e) {
+      db.exec("ROLLBACK");
+      throw e;
+    }
+  };
 
   async function look(row: Row) {
     const plan: Repeat = JSON.parse(row.plan), s: State = JSON.parse(row.state);
@@ -252,7 +263,8 @@ export function createRepeatWatch(
       void save.run(iso(t), JSON.stringify(s), row.id);
     const finish = () => {
       const now = clock();
-      const n = waiting(plan, now, Math.max(now, s.at), s.at);
+      const done = s.depart ? s.at : s.done;
+      const n = waiting(plan, now, Math.max(now, s.at), done);
       save.run(firstLook(plan, n), JSON.stringify(n), row.id);
     };
     const tell = (kind: string, title: string, body: string) =>
@@ -268,8 +280,15 @@ export function createRepeatWatch(
     const asked = `${plan.arriveBy ? "arriver" : "partir"} à ${hour(s.at)}`;
 
     const now = clock();
-    const devices = (devicesOf.all(row.user_id) as { id: number }[])
-      .map((d) => d.id);
+    // À relire après chaque recherche : l'usager a pu se déconnecter, annuler ou partir entre-temps.
+    const devices = () =>
+      (devicesOf.all(row.user_id) as { id: number }[]).map((d) => d.id);
+    const alerts = () =>
+      (alertsOf.all(row.id) as {
+        id: number;
+        device_id: number;
+        state: string;
+      }[]).map((a) => ({ ...a, state: JSON.parse(a.state) as AlertState }));
     const places = listPlaces(db, row.user_id);
     const [from, to] = [plan.from, plan.to]
       .map((x) => typeof x === "string" ? places[x] : x);
@@ -310,29 +329,29 @@ export function createRepeatWatch(
 
     if (s.depart) {
       const start = Date.parse(s.depart.start);
-      const alerts = (alertsOf.all(row.id) as {
-        id: number;
-        device_id: number;
-        state: string;
-      }[]).map((a) => ({ ...a, state: JSON.parse(a.state) as AlertState }));
+      const given = alerts();
       // Parti sur un appareil, donc sur tous ; ou plus rien à attendre.
       if (
-        alerts.some((a) => a.state.left !== null) ||
-        (alerts.length
-          ? alerts.every((a) => a.state.over !== null && !a.state.warned)
+        given.some((a) => a.state.left !== null) ||
+        (given.length
+          ? given.every((a) => a.state.over !== null && !a.state.warned)
           : now >= start)
       ) return finish();
       // Un appareil connecté depuis reçoit l'alerte ; celui où elle a été annulée, non.
-      const kept = s.devices.filter((d) => devices.includes(d));
-      const added = now < start ? devices.filter((d) => !kept.includes(d)) : [];
-      for (const d of added) give(d, s.depart);
-      const broken = alerts.some((a) => a.state.warned);
-      if (added.length || kept.length < s.devices.length) {
-        s.devices = [...kept, ...added];
-        next(now);
+      const added = now < start
+        ? devices().filter((d) => !s.devices.includes(d))
+        : [];
+      if (added.length) {
+        together(() => {
+          for (const d of added) give(d, s.depart!);
+          s.devices.push(...added);
+          next(now);
+        });
         row = one.get(row.id) as Row;
       }
-      if (!broken || now < s.retry || !from || !to) return;
+      if (!given.some((a) => a.state.warned) || now < s.retry || !from || !to) {
+        return;
+      }
       let trip = await find(s.at, plan.arriveBy);
       // Plus moyen d'arriver à l'heure : le plus tôt possible.
       if (trip === undefined && plan.arriveBy) trip = await find(now, false);
@@ -342,42 +361,47 @@ export function createRepeatWatch(
         s.retry = now + RETRY_MS;
         return next(now);
       }
+      const waits = alerts();
+      if (!waits.length || waits.some((a) => a.state.left !== null)) return;
       const [old] = s.depart.buses, [bus] = depart.buses;
       const lost = old
         ? `Votre trajet prévu avec la ligne ${old.ligne} de ${hour(old.dep)}`
         : "Votre trajet prévu";
-      for (const a of alerts) {
-        db.prepare("DELETE FROM depart_alerts WHERE id = ?").run(a.id);
-        const id = give(a.device_id, depart);
-        if (id === null) continue;
-        notify(db, { device: a.device_id }, {
-          key: `depart|${id}|change`, // effacée avec l'alerte
-          title: `Nouveau départ à ${hour(Date.parse(depart.start))}`,
-          body: [
-            `${lost} n'est plus possible.`,
-            bus
-              ? `Prenez la ligne ${bus.ligne} vers ${bus.course} à ${
-                hour(bus.dep)
-              }, arrêt ${bus.from}.`
-              : "Le nouveau se fait sans bus.",
-            `Arrivée vers ${hour(Date.parse(trip!.end))}.`,
-            ...(depart.note ? [depart.note] : []),
-          ].join(" "),
-          url: bus?.code
-            ? `#/carte/arret/${encodeURIComponent(bus.code)}`
-            : "#/carte",
-          tag: `depart-${a.id}-rate`, // à la place de « vous risquez de rater votre bus »
-          expiresAt: Date.parse(depart.start) + 10 * MIN,
-          urgency: "high",
-        }, clock());
-      }
-      s.depart = depart;
-      s.retry = 0;
-      return next(now);
+      together(() => {
+        for (const a of waits) {
+          db.prepare("DELETE FROM depart_alerts WHERE id = ?").run(a.id);
+          const id = give(a.device_id, depart);
+          if (id === null) continue;
+          notify(db, { device: a.device_id }, {
+            key: `depart|${id}|change`, // effacée avec l'alerte
+            title: `Nouveau départ à ${hour(Date.parse(depart.start))}`,
+            body: [
+              `${lost} n'est plus possible.`,
+              bus
+                ? `Prenez la ligne ${bus.ligne} vers ${bus.course} à ${
+                  hour(bus.dep)
+                }, arrêt ${bus.from}.`
+                : "Le nouveau se fait sans bus.",
+              `Arrivée vers ${hour(Date.parse(trip!.end))}.`,
+              ...(depart.note ? [depart.note] : []),
+            ].join(" "),
+            url: bus?.code
+              ? `#/carte/arret/${encodeURIComponent(bus.code)}`
+              : "#/carte",
+            tag: `depart-${a.id}-rate`, // à la place de « vous risquez de rater votre bus »
+            expiresAt: Date.parse(depart.start) + 10 * MIN,
+            urgency: "high",
+          }, clock());
+        }
+        s.depart = depart;
+        s.retry = 0;
+        next(now);
+      });
+      return;
     }
 
     if (now >= (s.start ?? s.at)) return finish(); // serveur arrêté trop longtemps : l'heure est passée
-    if (!devices.length) return next(now + 5 * MIN); // personne à prévenir pour l'instant
+    if (!devices().length) return next(now + 5 * MIN); // personne à prévenir pour l'instant
     const tellFrom = s.at - FIRST_MS;
     if (!from || !to) {
       if (now < tellFrom) return next(tellFrom);
@@ -410,10 +434,13 @@ export function createRepeatWatch(
     }
     const depart = planned(trip);
     if (!depart) return next(now + MIN);
-    for (const d of devices) give(d, depart);
+    s.devices = devices();
+    if (!s.devices.length) return next(now + 5 * MIN);
     s.depart = depart;
-    s.devices = devices;
-    next(now); // à suivre dès le prochain passage
+    together(() => {
+      for (const d of s.devices) give(d, depart);
+      next(now); // à suivre dès le prochain passage
+    });
   }
 
   const due = db.prepare(
@@ -437,6 +464,9 @@ export function createRepeatWatch(
           ).run(iso(clock() + MIN), id);
         }
       }
+    } catch {
+      // Base pleine ou verrouillée : au prochain passage. Une promesse rejetée ici arrêterait tout le serveur.
+      console.error("trajets réguliers : base indisponible");
     } finally {
       busy = false;
     }

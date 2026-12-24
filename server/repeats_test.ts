@@ -556,7 +556,7 @@ Deno.test("trajet régulier : suit l'adresse de Maison, et dit quand elle manque
 });
 
 Deno.test("trajet régulier : modifié ou supprimé pendant sa recherche, elle ne compte pas", async () => {
-  const b = banc("2026-12-23T07:39");
+  const b = banc("2026-12-23T07:41");
   b.appareil("x");
   b.enregistre();
   b.pendant = () => {
@@ -565,7 +565,7 @@ Deno.test("trajet régulier : modifié ou supprimé pendant sa recherche, elle n
   };
   assertEquals(await b.avance("2026-12-23T12:00"), []);
   assertEquals([b.questions.length, compte(b, "depart_alerts")], [1, 0]);
-  const c = banc("2026-12-23T07:39");
+  const c = banc("2026-12-23T07:41");
   c.appareil("x");
   c.enregistre();
   c.pendant = () => {
@@ -575,6 +575,114 @@ Deno.test("trajet régulier : modifié ou supprimé pendant sa recherche, elle n
   assertEquals((await c.avance("2026-12-23T12:00")).map(([h]) => h), [
     "12-23T08:30",
     "12-23T08:40",
+  ]);
+});
+
+Deno.test("trajet régulier : déconnecté pendant la première recherche, aucune alerte", async () => {
+  const b = banc("2026-12-23T07:41");
+  b.appareil("x");
+  b.enregistre();
+  b.pendant = () => detachDevice(b.db, { endpoint: "x" });
+  assertEquals(await b.avance("2026-12-23T12:00"), []);
+  assertEquals([b.questions.length, compte(b, "depart_alerts")], [1, 0]);
+});
+
+Deno.test("trajet régulier : annulé, déconnecté ou parti pendant la recherche d'un autre trajet, rien ne recommence", async () => {
+  const actions: [string, (b: ReturnType<typeof banc>) => void][] = [
+    ["annulé", (b) => removeDepart(b.db, 1, listDeparts(b.db, 1, b.tt)[0].id)],
+    ["déconnecté", (b) => detachDevice(b.db, { endpoint: "x" })],
+    [
+      "parti",
+      (b) =>
+        b.db.exec(
+          "UPDATE depart_alerts SET state = json_set(state, '$.left', 1)",
+        ),
+    ],
+  ];
+  for (const [nom, action] of actions) {
+    const b = banc("2026-12-23T07:30");
+    b.appareil("x");
+    b.enregistre();
+    await b.avance("2026-12-23T08:09");
+    // Raté sans que la course disparaisse : l'alerte reste active.
+    b.db.exec(
+      "UPDATE depart_alerts SET state = json_set(state, '$.warned', json('true'))",
+    );
+    b.retouche = (x) => x.filter((y) => y.id !== "a");
+    let fois = 0;
+    b.pendant = () => {
+      if (!fois++) action(b);
+    };
+    const titres = (await b.avance("2026-12-23T12:00")).map((x) => x[2]);
+    assertEquals(fois, 1, nom);
+    assert(
+      !titres.some((x) => /Nouveau|Préparez/.test(x)),
+      `${nom} : ${titres}`,
+    );
+    assertEquals(compte(b, "depart_alerts"), 0, nom);
+  }
+});
+
+Deno.test("trajet régulier : lieu supprimé pendant la recherche, puis remis à temps, l'alerte part le jour même", async () => {
+  const b = banc("2026-12-23T06:00");
+  b.appareil("x");
+  setPlace(b.db, 1, { kind: "maison", ...GARE });
+  b.enregistre({ from: "maison" });
+  b.pendant = () => {
+    b.pendant = () => {};
+    removePlace(b.db, 1, "maison");
+    placeChanged(b.db, 1, "maison", b.at);
+  };
+  assertEquals((await b.avance("2026-12-23T06:35")).map((x) => x[2]), [
+    "Trajet régulier à modifier",
+  ]);
+  setPlace(b.db, 1, { kind: "maison", ...MAIRIE });
+  placeChanged(b.db, 1, "maison", b.at);
+  assertEquals((await b.avance("2026-12-23T12:00")).map(([h]) => h), [
+    "12-23T08:00",
+    "12-23T08:10",
+  ]);
+});
+
+Deno.test("trajet régulier : base en panne pendant la recherche, ni arrêt du serveur ni alerte en double", async () => {
+  const b = banc("2026-12-23T07:41");
+  b.appareil("x");
+  b.enregistre();
+  b.pendant = () =>
+    b.db.exec(
+      "CREATE TRIGGER IF NOT EXISTS panne BEFORE UPDATE ON repeats BEGIN SELECT RAISE(ABORT, 'disque plein'); END",
+    );
+  const journal = console.error, dit: string[] = [];
+  console.error = (...x) => void dit.push(x.join(" "));
+  try {
+    assertEquals(await b.avance("2026-12-23T07:45"), []);
+  } finally {
+    console.error = journal;
+  }
+  assert(dit.length > 0 && dit.every((x) => !/disque|Belfort|47\./.test(x)));
+  assertEquals(compte(b, "depart_alerts"), 0); // l'alerte sans son état est annulée
+  b.pendant = () => {};
+  b.db.exec("DROP TRIGGER panne");
+  assertEquals((await b.avance("2026-12-23T12:00")).length, 2);
+});
+
+Deno.test("trajet régulier : déconnecté puis reconnecté pendant une autre recherche, l'alerte revient", async () => {
+  const b = banc("2026-12-23T07:30");
+  const x = b.appareil("x"), y = b.appareil("y");
+  b.enregistre();
+  b.enregistre({ time: "09:15" }); // cherché à 7 h 45
+  await b.avance("2026-12-23T07:44");
+  removeDepart(b.db, y, listDeparts(b.db, y, b.tt)[0].id); // annulée, elle ne revient pas
+  b.pendant = () => {
+    b.pendant = () => {};
+    detachDevice(b.db, { endpoint: "x" });
+    b.db.exec("UPDATE push_devices SET user_id = 1 WHERE endpoint = 'x'");
+  };
+  const out = await b.avance("2026-12-23T08:20");
+  const departs = out.filter((o) => /Préparez|Partez/.test(o[2]));
+  assertEquals(departs.map(([h, d]) => [h, d]), [
+    ["12-23T08:00", x],
+    ["12-23T08:10", x],
   ]);
 });
 

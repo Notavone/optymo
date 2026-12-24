@@ -167,6 +167,14 @@ export function openDb(path = "data/optymo.db") {
     CREATE TRIGGER IF NOT EXISTS depart_alerts_account AFTER UPDATE OF user_id ON push_devices
     WHEN OLD.user_id IS NOT NEW.user_id
     BEGIN DELETE FROM depart_alerts WHERE device_id = OLD.id AND repeat_id IS NOT NULL; END;
+    -- Et il n'est plus de ceux qui les ont reçues : revenu, il les reçoit de nouveau. Une alerte annulée, elle, ne revient pas.
+    CREATE TRIGGER IF NOT EXISTS repeats_account AFTER UPDATE OF user_id ON push_devices
+    WHEN OLD.user_id IS NOT NEW.user_id
+    BEGIN
+      UPDATE repeats SET state = json_set(state, '$.devices', json((
+        SELECT json_group_array(value) FROM json_each(state, '$.devices') WHERE value <> OLD.id)))
+      WHERE user_id = OLD.user_id;
+    END;
   `);
   // Bases créées avant le recalage des tracés.
   const cols = columns("lines");
