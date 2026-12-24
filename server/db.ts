@@ -126,6 +126,16 @@ export function openDb(path = "data/optymo.db") {
     CREATE INDEX IF NOT EXISTS depart_alerts_start ON depart_alerts (start);
     CREATE TRIGGER IF NOT EXISTS depart_alerts_device AFTER DELETE ON push_devices
     BEGIN DELETE FROM depart_alerts WHERE device_id = OLD.id; END;
+    -- Alertes de descente (getOffAlerts.ts). run : course du GTFS et son jour, vide si elle est inconnue ; board_code : arrêt de
+    -- montée d'un trajet, null depuis le panneau d'un bus ; pupitre et course : bus suivi et sa destination, null avant la montée ;
+    -- due_at : quand sonner, null tant que le bus n'est pas vu ; done = 1 : alerte partie, gardée jusqu'à l'arrêt pour pouvoir
+    -- l'arrêter si l'envoi est encore en attente.
+    CREATE TABLE IF NOT EXISTS getoff_alerts (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, device_id INTEGER NOT NULL, run TEXT NOT NULL, board_code TEXT,
+      stop_code TEXT NOT NULL, prev_code TEXT, body TEXT NOT NULL, pupitre TEXT, course TEXT, due_at TEXT,
+      stop_at TEXT NOT NULL, seen_at TEXT NOT NULL, expires_at TEXT NOT NULL, done INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE INDEX IF NOT EXISTS getoff_alerts_device ON getoff_alerts (device_id);
   `);
   const columns = (table: string) =>
     new Set(
