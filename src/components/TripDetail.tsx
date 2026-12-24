@@ -19,7 +19,7 @@ function Access({ unsure }: { unsure?: Unsure[] }) {
   const names = unsure.flatMap((u) => u === "path" ? [] : [UNSURE[u]]);
   return (
     <Warning>
-      {names.length ? `Accès en fauteuil non garanti : aucune information sur ${new Intl.ListFormat("fr").format(names)}` : "Accès en fauteuil non vérifié : chemin estimé, rues inconnues"}
+      {names.length ? `Accès en fauteuil non garanti : aucune information sur ${new Intl.ListFormat("fr").format(names)}` : "Accès en fauteuil non vérifié sur ce chemin"}
     </Warning>
   );
 }

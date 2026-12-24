@@ -2,7 +2,7 @@ import L from "leaflet";
 import { type RefObject, useEffect, useMemo, useRef, useState } from "react";
 import { CircleMarker, MapContainer, Marker, Pane, TileLayer, Tooltip, useMap, useMapEvents, ZoomControl } from "react-leaflet";
 import { type Arrivals, minutesTo, useArrivals } from "../lib/arrivals.ts";
-import { type BikeStation, type Bus, type Line, type Next, nextUrl, type Stop, time, useNow, usePoll } from "../lib/api.ts";
+import { type BikeStation, type Bus, type Line, type Next, nextUrl, time, useNow, usePoll, useStops } from "../lib/api.ts";
 import BusMarker, { shownAt, useShownAlong } from "../components/BusMarker.tsx";
 import FindBus from "../components/FindBus.tsx";
 import Finder from "../components/Finder.tsx";
@@ -152,7 +152,7 @@ export default function MapView({ lines, colors, parts }: { lines: Line[]; color
   const [kind, id, followed] = parts;
   const stopCode = kind === "arret" ? id ?? null : null;
   const { data: buses, at: busesAt, error } = usePoll<Bus[]>("/api/bus", 15_000);
-  const { data: stops } = usePoll<Stop[]>("/api/stops");
+  const { data: stops } = useStops();
   const { data: bikes } = usePoll<BikeStation[]>("/api/bikes", 60_000);
   const arrivals: Arrivals = useArrivals(stopCode);
   const fav = useFavorites();

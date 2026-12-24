@@ -47,6 +47,7 @@ import {
   type Mode,
   route,
   type Streets,
+  verified,
 } from "./streets.ts";
 import {
   GTFS_FILE,
@@ -71,7 +72,7 @@ const WALK_MAX_M = 5000; // à pied de bout en bout, sauf si c'est le seul mode 
 const WALK_ONLY_MAX_M = 15_000;
 const OWN_MAX_M = 30_000;
 
-type Spot = TripPoint & Record<Mode, Anchor | null>;
+type Spot = TripPoint & Record<Mode, Anchor | null> & { verified: boolean }; // `verified` : voir streets.ts
 type Station = Spot & { code: string; nom: string };
 type Ready = {
   tt: Timetable;
@@ -88,13 +89,18 @@ let timetable: Timetable | null = null; // le dernier reçu
 let ready: Ready | null = null;
 let streets: { key: string; value: Streets } | null = null;
 
-const spot = (s: Streets | null, { lat, lng }: TripPoint): Spot => ({
-  lat,
-  lng,
-  foot: s && anchor(s, "foot", { lat, lng }),
-  wheel: s && anchor(s, "wheel", { lat, lng }),
-  bike: s && anchor(s, "bike", { lat, lng }),
-});
+function spot(s: Streets | null, { lat, lng }: TripPoint): Spot {
+  const at = (mode: Mode) => s && anchor(s, mode, { lat, lng });
+  const wheel = at("wheel");
+  return {
+    lat,
+    lng,
+    foot: at("foot"),
+    wheel,
+    bike: at("bike"),
+    verified: !!s && verified(s, wheel),
+  };
+}
 
 /** Mètres de `from` à chaque lieu par les rues, à vol d'oiseau majoré si elles manquent ; null au-delà de `max`. */
 function metersTo(
@@ -293,6 +299,14 @@ export function trips(
     };
   };
 
+  const spotOf = (p: Place) =>
+    p.kind === "from"
+      ? from
+      : p.kind === "to"
+      ? to
+      : p.kind === "stop"
+      ? stops[p.i]
+      : stations[p.i];
   const journeys = findJourneys({
     runs,
     net: q.wheelchair ? wheelNet : net,
@@ -313,16 +327,9 @@ export function trips(
     bikes: (station, t) => count(station, t).count !== 0,
     places: (station, t) => places(station, t).count !== 0,
     wheelchair: q.wheelchair ? tt.stops.map((x) => x.accessible) : undefined,
+    unverified: q.wheelchair ? (p) => !spotOf(p).verified : undefined,
   });
 
-  const spotOf = (p: Place) =>
-    p.kind === "from"
-      ? from
-      : p.kind === "to"
-      ? to
-      : p.kind === "stop"
-      ? stops[p.i]
-      : stations[p.i];
   const nameOf = (p: Place) =>
     p.kind === "stop"
       ? tt.stops[p.i].nom
@@ -360,13 +367,13 @@ export function trips(
   const legOf = (x: Timed): TripLeg => {
     const times = { start: iso(x.start), end: iso(x.end) };
     if (x.kind === "walk") {
-      const way = draw(onFoot, spotOf(x.from), spotOf(x.to));
+      const [a, b] = [spotOf(x.from), spotOf(x.to)];
       return {
         kind: "walk",
         ...times,
-        ...way,
+        ...draw(onFoot, a, b),
         to: nameOf(x.to),
-        ...doubts({ path: !way.approx }),
+        ...doubts({ path: a.verified && b.verified }),
       };
     }
     if (x.kind === "own") {

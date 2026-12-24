@@ -391,15 +391,64 @@ Deno.test("fauteuil : un accès inconnu est gardé et signalé, après un trajet
       fauteuil(course("a", "1", [[0, 10], [9, 20]]), null),
       fauteuil(course("b", "2", [[0, 10], [9, sur]]), true),
     ], { wheelchair })).map((j) => [j.lines, j.unsure]);
-  assertEquals(essai(25, acces()), [["2>", false], ["1>", true]]);
-  assertEquals(essai(35, acces()), [["1>", true], ["2>", false]]);
-  assertEquals(essai(25), [["1>", false]]); // sans l'option : la 2, plus lente, est inutile
+  assertEquals(essai(25, acces()), [["2>", 0], ["1>", 1]]);
+  assertEquals(essai(35, acces()), [["1>", 1], ["2>", 0]]);
+  assertEquals(essai(25), [["1>", 0]]); // sans l'option : la 2, plus lente, est inutile
   // Même course sûre, mais montée à un arrêt inconnu.
   const [j] = findJourneys(probleme(
     [fauteuil(course("b", "2", [[0, 10], [9, 25]]), true)],
     { wheelchair: acces({ 0: null }) },
   ));
-  assertEquals(j.unsure, true);
+  assertEquals(j.unsure, 1);
+});
+
+Deno.test("fauteuil : une marche non vérifiée ne remplace pas un trajet vérifié un peu plus lent", () => {
+  const foot: [number, number][][] = Array.from({ length: 10 }, () => []);
+  foot[1] = [[2, MIN], [3, 4 * MIN]];
+  foot[2] = [[1, MIN]], foot[3] = [[1, 4 * MIN]];
+  // Correspondance par l'arrêt 2, au pied d'un escalier, ou par le 3, plus loin.
+  const runs = [
+    course("a", "1", [[0, 5], [1, 10]]),
+    course("b", "2", [[2, 20], [9, 30]]),
+    course("c", "3", [[3, 20], [9, 33]]),
+  ].map((run) => fauteuil(run, true));
+  const essai = (p: Partial<Problem>) =>
+    findJourneys(probleme(runs, {
+      net: { foot, docks: [], ride: [] },
+      wheelchair: acces(),
+      ...p,
+    })).map((j) => [j.lines, j.unsure]);
+  const escalier = (...stops: number[]): Problem["unverified"] => (p) =>
+    p.kind === "stop" && stops.includes(p.i);
+  for (const sens of [{}, { at: at(60), arriveBy: true }]) {
+    const [bon, douteux] = [["1>3>", 0], ["1>2>", 1]];
+    assertEquals(essai({ ...sens, unverified: escalier(2) }), [bon, douteux]);
+    // Aucun autre choix : le trajet reste proposé, signalé.
+    const seul = { ...sens, unverified: escalier(2), runs: runs.slice(0, 2) };
+    assertEquals(essai(seul), [douteux]);
+  }
+  // Changer sur place à cet arrêt ne demande aucune marche.
+  const sur = course("d", "4", [[1, 12], [9, 25]]);
+  assertEquals(
+    essai({ runs: [runs[0], fauteuil(sur, true)], unverified: escalier(1) }),
+    [["1>4>", 0]],
+  );
+});
+
+Deno.test("fauteuil : départ non vérifié, les bus connus passent encore devant ; à pied aussi, c'est signalé", () => {
+  const js = findJourneys(probleme([
+    fauteuil(course("a", "1", [[0, 10], [9, 20]]), null),
+    fauteuil(course("b", "2", [[0, 10], [9, 25]]), true),
+  ], {
+    wheelchair: acces(),
+    unverified: (p) => p.kind === "from",
+    walk: 50 * MIN,
+    pied: true,
+  }));
+  assertEquals(js.map((j) => [j.lines, j.unsure]), [["2>", 1], ["1>", 2], [
+    "",
+    1,
+  ]]);
 });
 
 /** Générateur reproductible (mulberry32). */
@@ -416,6 +465,9 @@ function hasard(seed: number) {
 function exhaustif(p: Problem) {
   const goal = new Map(p.to.stops);
   let best = Infinity;
+  // Un arrêt au lieu même du départ ou de l'arrivée (0 ms) ne demande aucune marche.
+  const marche = (stop: number, ms: number) =>
+    !ms || !p.unverified?.({ kind: "stop", i: stop });
   const visit = (stop: number, t: number, buses: number) => {
     if (buses === p.maxBuses) return;
     if (p.wheelchair?.[stop] === false) return;
@@ -426,14 +478,20 @@ function exhaustif(p: Problem) {
           const s = r.stops[k], here = r.arr[k];
           if (here >= best) break;
           if (p.wheelchair?.[s] === false) continue;
-          if (goal.has(s)) best = Math.min(best, here + goal.get(s)!);
+          if (goal.has(s) && marche(s, goal.get(s)!)) {
+            best = Math.min(best, here + goal.get(s)!);
+          }
           visit(s, here, buses + 1);
-          for (const [to, ms] of p.net.foot[s]) visit(to, here + ms, buses + 1);
+          for (const [to, ms] of p.net.foot[s]) {
+            if (marche(s, ms) && marche(to, ms)) {
+              visit(to, here + ms, buses + 1);
+            }
+          }
         }
       }
     }
   };
-  for (const [s, ms] of p.from.stops) visit(s, p.at + ms, 0);
+  for (const [s, ms] of p.from.stops) if (marche(s, ms)) visit(s, p.at + ms, 0);
   return best;
 }
 
@@ -471,11 +529,13 @@ function comparer(enFauteuil: boolean) {
     if (enFauteuil) {
       const tire = () => [true, true, true, true, null, false][n(6)];
       p.wheelchair = Array.from({ length: 10 }, tire);
+      const escaliers = Array.from({ length: 10 }, () => !n(6));
+      p.unverified = ({ kind, i }) => kind === "stop" && escaliers[i];
       p.runs = runs.map((run) => fauteuil(run, tire()));
       // Les courses non accessibles sont retirées avant la recherche (`runsBetween`).
       p.runs = p.runs.filter((run) => run.trip.accessible !== false);
     }
-    const but = exhaustif(p);
+    const but = exhaustif({ ...p, unverified: undefined });
     const js = findJourneys(p);
     // Une minute de plus au pire : la même ligne avec moins de marche passe devant (`beaten`).
     const ecart = Math.min(...js.map((j) => j.end)) - but;

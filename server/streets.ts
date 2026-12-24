@@ -27,7 +27,15 @@ export type Streets = {
 };
 
 const FOOT = 1, BIKE_AB = 2, BIKE_BA = 4, WHEEL = 8; // à vélo : de a vers b, de b vers a
-const MASK = { foot: FOOT, wheel: WHEEL, bike: BIKE_AB | BIKE_BA };
+// Voies ouvertes à pied avant `dropIslands` : toutes, et celles qu'un fauteuil ne peut pas prendre.
+const WAY = 16, BARRED = 32;
+const MASK = {
+  foot: FOOT,
+  wheel: WHEEL,
+  bike: BIKE_AB | BIKE_BA,
+  way: WAY,
+  barred: BARRED,
+};
 const CELL_M = 100;
 const MAX_ANCHOR_M = 300;
 
@@ -49,9 +57,9 @@ function onFoot(t: Record<string, string>) {
   return !FAST.test(t.highway) || /^(yes|both|left|right)$/.test(t.sidewalk);
 }
 
-/** En fauteuil : comme à pied, sans les escaliers ni les voies dites non accessibles. Pente, trottoirs et revêtement sont ignorés. */
+/** Voie piétonne permise en fauteuil : ni un escalier, ni dite non accessible. Pente, trottoirs et revêtement sont ignorés. */
 const byWheel = (t: Record<string, string>) =>
-  onFoot(t) && t.highway !== "steps" && t.wheelchair !== "no";
+  t.highway !== "steps" && t.wheelchair !== "no";
 
 /** Sens permis à vélo sur une rue : [dans l'ordre des nœuds, dans l'autre]. */
 function byBike(t: Record<string, string>) {
@@ -136,8 +144,10 @@ export function buildStreets(ways: Way[]): Streets {
   for (const { nodes, geometry, tags } of ways) {
     if (NOT_STREET.test(tags.highway)) continue;
     const [ab, ba] = byBike(tags);
-    const right = (onFoot(tags) ? FOOT : 0) | (byWheel(tags) ? WHEEL : 0) |
-      (ab ? BIKE_AB : 0) | (ba ? BIKE_BA : 0);
+    const walk = !onFoot(tags)
+      ? 0
+      : FOOT | WAY | (byWheel(tags) ? WHEEL : BARRED);
+    const right = walk | (ab ? BIKE_AB : 0) | (ba ? BIKE_BA : 0);
     if (!right) continue;
     let last = -1;
     nodes.forEach((id, i) => {
@@ -206,7 +216,11 @@ export function buildStreets(ways: Way[]): Streets {
 const nodeAt = (s: Streets, n: number): P => [s.x[n], s.y[n]];
 
 /** Place un point sur la rue la plus proche ouverte à ce mode ; null s'il n'y en a pas à moins de 300 m. */
-export function anchor(s: Streets, mode: Mode, p: Point): Anchor | null {
+export function anchor(
+  s: Streets,
+  mode: keyof typeof MASK,
+  p: Point,
+): Anchor | null {
   const { start, items, x0, y0, cols, rows } = s.grid;
   const from = toXY(p.lat, p.lng);
   const cx = Math.floor(from[0] / CELL_M) - x0;
@@ -241,6 +255,17 @@ export function anchor(s: Streets, mode: Mode, p: Point): Anchor | null {
     }
   }
   return best;
+}
+
+// Écarts tolérés entre la rue où un lieu est placé et une voie plus proche. Un escalier : la précision des coordonnées. Un bout
+// de chemin isolé : souvent un trottoir que la carte ne relie pas à sa rue (jusqu'à 3,1 m aux arrêts, le 24/12/2026).
+const BARRED_GAP_M = 1, ISLAND_GAP_M = 5;
+/** En fauteuil : rien n'indique d'obstacle entre ce lieu et `wheel`, la rue où il est placé. */
+export function verified(s: Streets, wheel: Anchor | null) {
+  if (!wheel) return false;
+  const closer = (mode: "way" | "barred") =>
+    wheel.d - (anchor(s, mode, wheel.p)?.d ?? wheel.d);
+  return closer("barred") <= BARRED_GAP_M && closer("way") <= ISLAND_GAP_M;
 }
 
 type Rights = [ab: number, ba: number]; // droits à avoir pour suivre un tronçon de a vers b, et de b vers a

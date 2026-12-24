@@ -144,6 +144,18 @@ export function usePoll<T>(url: string | null, everyMs = 0, keep = false) {
   return { data: fresh ? state.data : null, at: fresh ? state.at : null, error: fresh ? state.error : null, reload: () => setRev((r) => r + 1) };
 }
 
+/** Arrêts, redemandés tant que le serveur, qui vient de démarrer, n'a pas leur accès en fauteuil. */
+export function useStops() {
+  const { data, error, reload } = usePoll<Stop[]>("/api/stops");
+  const wait = data?.[0] !== undefined && data[0].accessible === undefined;
+  useEffect(() => {
+    if (!wait) return;
+    const id = setInterval(reload, 15_000);
+    return () => clearInterval(id);
+  }, [wait]);
+  return { data, error };
+}
+
 /** L'heure actuelle, rafraîchie toutes les `everyMs` : fait avancer les comptes à rebours entre deux requêtes. */
 export function useNow(everyMs = 10_000) {
   const [now, setNow] = useState(Date.now());
