@@ -93,7 +93,17 @@ export type Live = {
   etas: [string, number][];
 };
 
-const TERMINUS_M = 100; // un bus qui attend son départ est souvent un peu après son premier arrêt
+/** Un bus qui attend son départ est souvent un peu après son premier arrêt. */
+export const TERMINUS_M = 100;
+/** Départ (ms) d'un bus encore au terminus avant l'heure de sa course, 0 sinon. */
+export function departureOf(
+  { midnight, gtfs }: Pick<Trip, "midnight" | "gtfs">,
+  { shape: { stops }, along }: { shape: Shape; along: number },
+  now: number,
+) {
+  const start = midnight + gtfs.dep * 1000;
+  return start > now && along - stops[0].along <= TERMINUS_M ? start : 0;
+}
 /**
  * Prévisions (`eta`, au rang d'un arrêt du tracé) à garder pour la course en cours d'un bus situé à `along`.
  * Encore au terminus : son heure de départ seule, donc toute la course à l'horaire. Sinon le bus, 1 m après l'arrêt, y serait
@@ -104,14 +114,13 @@ const TERMINUS_M = 100; // un bus qui attend son départ est souvent un peu apr�
 export function etasAhead(
   trip: Trip,
   sure: boolean,
-  { shape: { stops }, along }: { shape: Shape; along: number },
+  { shape, along }: { shape: Shape; along: number },
   now: number,
   eta: (rank: number) => number | undefined,
 ): Live["etas"] {
-  const start = trip.midnight + trip.gtfs.dep * 1000;
-  if (start > now && along - stops[0].along <= TERMINUS_M) {
-    return [[stops[0].code, start]];
-  }
+  const { stops } = shape;
+  const start = departureOf(trip, { shape, along }, now);
+  if (start) return [[stops[0].code, start]];
   const out = stops.flatMap((s, k): Live["etas"] => {
     const t = s.along < along ? undefined : eta(k);
     return t === undefined ? [] : [[s.code, t]];
