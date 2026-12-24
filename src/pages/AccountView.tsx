@@ -3,6 +3,7 @@ import { HttpError } from "../lib/api.ts";
 import { signIn, signOut, useFavorites, useUsername } from "../lib/favorites.ts";
 import { href } from "../lib/route.ts";
 import ThemeSettings from "../components/ThemeSettings.tsx";
+import NotificationSettings from "../components/NotificationSettings.tsx";
 import { card, primary, secondary, textLink } from "../components/ui.tsx";
 
 const ERRORS: Record<number, string> = {
@@ -24,6 +25,7 @@ export default function AccountView({ signup }: { signup: boolean }) {
         ? <AuthForm key={String(signup)} signup={signup} />
         : <Profile username={username} />}
       <ThemeSettings />
+      <NotificationSettings />
     </div>
   );
 }

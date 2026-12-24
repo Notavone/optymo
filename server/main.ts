@@ -39,6 +39,17 @@ import {
 import { measure, type Measured, pointAt } from "../shared/geoUtils.ts";
 import { loadModels, type Models } from "./models.ts";
 import {
+  detachDevice,
+  deviceOf,
+  loadVapid,
+  notify,
+  parseSubscription,
+  removeDevice,
+  saveDevice,
+  startNotifications,
+  type Vapid,
+} from "./notifications.ts";
+import {
   type ArrivalRow,
   loadArrivals,
   nextStopIndex,
@@ -85,6 +96,7 @@ const app = express();
 // Derrière Traefik (docker-compose.yml) : vraie IP des visiteurs et HTTPS, lus dans ses en-têtes. En accès direct, un
 // visiteur pourrait les inventer.
 if (Deno.env.get("OPTYMO_HOST")) app.set("trust proxy", 1);
+app.use("/api/push", express.json({ limit: "8kb" }));
 app.use(express.json());
 
 const ISO_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
@@ -1263,6 +1275,7 @@ app.post(
 );
 app.post("/api/auth/logout", (req, res) => {
   closeSession(db, tokenOf(req));
+  detachDevice(db, req.body);
   res.clearCookie(COOKIE);
   res.json({ ok: true });
 });
@@ -1281,6 +1294,58 @@ app.delete("/api/favorites/:kind/:code", (req, res) => {
   if (!user) return void res.status(401).json({ error: "non connecté" });
   removeFavorite(db, user.id, req.params.kind, req.params.code);
   res.json(listFavorites(db, user.id));
+});
+
+// Notifications (notifications.ts), avec ou sans compte. Une route qui en a besoin retrouve l'appareil avec `deviceOf(db, req.body)`.
+let vapid: Vapid | null = null;
+try {
+  vapid = loadVapid();
+  startNotifications(db, vapid, Deno.env.get("OPTYMO_HOST"));
+} catch (e) {
+  console.error("notifications désactivées :", (e as Error).message);
+}
+app.use("/api/push", (_, res, next) => {
+  if (vapid) return next();
+  res.status(503).json({ error: "notifications indisponibles" });
+});
+app.get("/api/push/key", (_, res) => {
+  res.json({ key: vapid!.publicKey });
+});
+// Rappelée à chaque ouverture du site : rattache l'appareil au compte connecté, ou l'en détache. Accepté : après
+// l'expiration d'une session, les alertes du compte continuent tant que le site n'est pas rouvert sur l'appareil.
+app.post("/api/push/subscribe", (req, res) => {
+  const subscription = parseSubscription(req.body);
+  if (!subscription) {
+    return void res.status(400).json({ error: "abonnement invalide" });
+  }
+  if (!deviceOf(db, subscription) && tooManyTries(`appareil|${req.ip}`)) {
+    return void res.status(429).json({ error: "trop d'appareils" });
+  }
+  const userId = userOf(db, tokenOf(req))?.id ?? null;
+  saveDevice(db, vapid!.publicKey, subscription, userId, req.body.previous);
+  res.json({ ok: true });
+});
+app.post("/api/push/unsubscribe", (req, res) => {
+  removeDevice(db, req.body);
+  res.json({ ok: true });
+});
+app.post("/api/push/test", (req, res) => {
+  const device = deviceOf(db, req.body);
+  if (!device) return void res.status(404).json({ error: "appareil inconnu" });
+  if (tooManyTries(`essai|${device.id}`) || tooManyTries(`essai|${req.ip}`)) {
+    return void res.status(429).json({ error: "trop d'essais" });
+  }
+  const now = Date.now();
+  notify(db, { device: device.id }, {
+    key: `essai|${now}`,
+    title: "Notification d'essai",
+    body: "Les notifications fonctionnent sur cet appareil.",
+    url: "#/compte",
+    tag: "essai",
+    expiresAt: now + 5 * 60_000,
+    urgency: "high",
+  });
+  res.json({ ok: true });
 });
 
 // Autorité locale à installer sur l'iPhone (scripts/certificat.ps1). Seul fichier de data/ servi : la clé du serveur est à côté.

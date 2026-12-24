@@ -54,3 +54,53 @@ self.addEventListener("fetch", (e) => {
   if (e.request.mode === "navigate" && pathname === "/") e.respondWith(page(e));
   else if (pathname.startsWith("/assets/")) e.respondWith(asset(e.request));
 });
+
+// Notifications (server/notifications.ts). Toujours en afficher une, même illisible : Safari désabonne un site qui reçoit sans rien montrer.
+async function show(data) {
+  let m = {};
+  try {
+    m = data?.json() ?? {};
+  } catch {
+    // Contenu illisible : texte par défaut.
+  }
+  const { key, title = "Optymouais", body = "Ouvrez l'application pour voir cette alerte.", url, tag = "optymouais" } = m;
+  // Même étiquette, autre alerte : elle remplace l'ancienne et sonne. La même reçue deux fois reste silencieuse.
+  const shown = await self.registration.getNotifications({ tag }).catch(() => []);
+  await self.registration.showNotification(title, {
+    body,
+    tag,
+    renotify: !shown.some((n) => n.data?.key === key),
+    icon: "/icon-192.png",
+    data: { key, url },
+  });
+}
+self.addEventListener("push", (e) => e.waitUntil(show(e.data)));
+
+async function openPage(url) {
+  const page = URL.canParse(url, location.origin) ? new URL(url, location.origin) : null;
+  const target = page?.origin === location.origin ? page.href : "/";
+  // Ouverte en dernier d'abord.
+  const [open] = await self.clients.matchAll({ type: "window" });
+  try {
+    if (open) return await (await open.focus()).navigate(target);
+  } catch {
+    // Fenêtre fermée entre-temps : une nouvelle.
+  }
+  await self.clients.openWindow(target);
+}
+self.addEventListener("notificationclick", (e) => {
+  e.notification.close();
+  e.waitUntil(openPage(e.notification.data?.url ?? "/"));
+});
+
+// Le navigateur a changé l'adresse de l'appareil (Firefox surtout) ; ailleurs, le site s'en aperçoit à l'ouverture.
+async function resubscribe(old) {
+  const { key } = await (await fetch("/api/push/key")).json();
+  const subscription = await self.registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
+  await fetch("/api/push/subscribe", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ ...subscription.toJSON(), previous: old?.endpoint }),
+  });
+}
+self.addEventListener("pushsubscriptionchange", (e) => e.waitUntil(resubscribe(e.oldSubscription)));

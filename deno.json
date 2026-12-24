@@ -6,7 +6,8 @@
   "imports": {
     "@std/assert": "jsr:@std/assert@1",
     "@types/express": "npm:@types/express@^5.0.2",
-    "express": "npm:express@^5.1.0"
+    "express": "npm:express@^5.1.0",
+    "web-push": "npm:web-push@^3.6.7"
   },
   "unstable": ["temporal"],
   "nodeModulesDir": "none",

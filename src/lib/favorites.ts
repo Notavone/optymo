@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { getJson, HttpError, postJson } from "./api.ts";
+import { deviceEndpoint, syncDevice } from "./notifications.ts";
 
 export type FavoriteKind = "stops" | "bikes";
 type Favorites = Record<FavoriteKind, string[]>;
@@ -62,6 +63,7 @@ async function refresh() {
   try {
     const a = await getJson<Account | null>("/api/auth/me");
     if (rev !== before) return;
+    if (username && !a) syncDevice(); // session finie : l'appareil quitte le compte
     username = a?.username ?? null;
     a ? save(a.favorites) : notify();
   } catch {
@@ -81,7 +83,7 @@ export function toggleFavorite(kind: FavoriteKind, code: string) {
       : postJson(`/api/favorites/${kind}/${encodeURIComponent(code)}`, {}, "DELETE")
   ).catch((e) => {
     // Sans compte ou session expirée : le favori reste dans ce navigateur. Sinon, il n'est pas enregistré : on l'annule.
-    if (e instanceof HttpError && e.status === 401) { username = null; notify(); }
+    if (e instanceof HttpError && e.status === 401) { username = null; notify(); syncDevice(); }
     else save(withCode(kind, code, !on));
   });
 }
@@ -92,12 +94,15 @@ export const signIn = (action: "login" | "register", name: string, password: str
     const a = await postJson<Account>(`/api/auth/${action}`, { username: name, password, favorites: current });
     username = a.username;
     save(a.favorites);
+    syncDevice();
   });
 
-/** Déconnexion ; les favoris restent dans le compte et quittent ce navigateur. */
+/** Déconnexion ; les favoris restent dans le compte et quittent ce navigateur, qui n'en reçoit plus les alertes. */
 export const signOut = () =>
   enqueue(async () => {
-    await postJson("/api/auth/logout", {});
+    await postJson("/api/auth/logout", { endpoint: await deviceEndpoint() });
+    // Un abonnement en cours a pu finir juste avant, sur l'ancienne session ; après, elle est fermée et ne rattache plus rien.
+    syncDevice();
     username = null;
     save({ stops: [], bikes: [] });
   });
