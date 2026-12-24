@@ -7,7 +7,7 @@ import { isUrban } from "./LineStops.tsx";
 import { card, type Colors, LineBadge, secondary, Star, textLink } from "./ui.tsx";
 
 /** Ce qui manque pour recevoir les alertes, et de quoi y remédier ; rien si tout est prêt. */
-function MissingForAlerts({ onAccount = false }: { onAccount?: boolean }) {
+function MissingForAlerts() {
   const username = useUsername();
   const state = useNotifications();
   const [busy, setBusy] = useState(false);
@@ -20,19 +20,19 @@ function MissingForAlerts({ onAccount = false }: { onAccount?: boolean }) {
       .catch(() => setError("Cela n'a pas marché. Vérifiez votre connexion, puis réessayez."))
       .finally(() => setBusy(false));
   };
-  const goal = "Pour être alerté des perturbations de vos lignes favorites,";
-  const link = `${textLink} inline-flex min-h-11 items-center`;
+  const goal = "Pour recevoir les alertes de vos lignes favorites,";
+  // Vers la page Compte ; déjà dessus, jusqu'à l'élément `id`.
+  const link = (id: string, label: string) => (
+    <a className={`${textLink} inline-flex min-h-11 items-center`} href={href("compte")}
+      onClick={() => document.getElementById(id)?.scrollIntoView({ block: "center" })}>{label}</a>
+  );
   return (
     <div className="rounded-md bg-brume px-3 py-2 text-sm" role="status">
       {username === null
-        ? onAccount
-          ? <p>{goal} connectez-vous ou créez un compte ci-dessus.</p>
-          : <><p>{goal} il vous faut un compte.</p><a className={link} href={href("compte")}>Se connecter ou créer un compte</a></>
+        ? <><p>{goal} il vous faut un compte.</p>{link("username", "Se connecter ou créer un compte")}</>
         : state === "off"
         ? <><p>{goal} activez les notifications.</p><button type="button" className={`${secondary} my-1`} disabled={busy} onClick={enable}>Activer sur cet appareil</button></>
-        : onAccount
-        ? <p>{goal} il faut des notifications, indisponibles pour l'instant sur cet appareil : voyez « Notifications », plus bas.</p>
-        : <><p>{goal} il faut des notifications, indisponibles pour l'instant sur cet appareil.</p><a className={link} href={href("compte")}>Voir comment faire</a></>}
+        : <><p>{goal} il faut des notifications, indisponibles pour l'instant sur cet appareil.</p>{link("notifications", "Voir pourquoi")}</>}
       {error && <p className="text-vide" role="alert">{error}</p>}
     </div>
   );
@@ -80,10 +80,10 @@ export default function FavoriteLines({ lines, colors, focus }: { lines: Line[];
   return (
     <section ref={box} className={`${card} mt-4 scroll-mt-4`} aria-labelledby="lignes-favorites">
       <h2 id="lignes-favorites" className="text-2xl">Lignes favorites</h2>
-      <p className="mt-1 text-ardoise">Avec un compte et les notifications activées, vous êtes alerté de leurs perturbations, jamais entre 22 h et 6 h.</p>
+      <p className="mt-1 text-ardoise">Avec un compte et les notifications activées, vous recevez une alerte quand l'une d'elles est perturbée, jamais entre 22 h et 6 h.</p>
       {favorites.length > 0 && (
         <div className="mt-4 space-y-3">
-          <MissingForAlerts onAccount />
+          <MissingForAlerts />
           {alerts.map((a, i) => (
             <div key={i} className="rounded-md bg-or/20 px-3 py-2">
               <p className="flex flex-wrap items-center gap-1.5 font-semibold">

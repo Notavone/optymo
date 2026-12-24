@@ -412,7 +412,7 @@ function bikeMlStatus() {
 }
 
 const alertLines = createLineAlerts(db, shapesByLine);
-let lineAlerts: LineAlert[] = [];
+let lineAlerts: LineAlert[] | null = null; // pas encore cherchées
 let mlActive = false, bikeMlActive = false;
 setInterval(() => {
   try {
@@ -1359,7 +1359,8 @@ app.delete("/api/places/:kind", (req, res) => {
 
 // Perturbations confirmées en cours (lineAlerts.ts), celles dont les lignes favorites sont alertées.
 app.get("/api/line-alerts", (_, res) => {
-  res.json(lineAlerts);
+  if (lineAlerts) return void res.json(lineAlerts);
+  res.status(503).json({ error: "perturbations pas encore cherchées" });
 });
 
 // Notifications (notifications.ts), avec ou sans compte. Une route qui en a besoin retrouve l'appareil avec `deviceOf(db, req.body)`.
