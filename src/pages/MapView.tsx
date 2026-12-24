@@ -4,6 +4,7 @@ import { CircleMarker, MapContainer, Marker, Pane, TileLayer, Tooltip, useMap, u
 import { type Arrivals, minutesTo, useArrivals } from "../lib/arrivals.ts";
 import { type BikeStation, type Bus, type Line, type Next, nextUrl, time, useNow, usePoll, useStops } from "../lib/api.ts";
 import BusMarker, { shownAt, useShownAlong } from "../components/BusMarker.tsx";
+import { LineAlertHint } from "../components/FavoriteLines.tsx";
 import FindBus from "../components/FindBus.tsx";
 import Finder from "../components/Finder.tsx";
 import { useFavorites } from "../lib/favorites.ts";
@@ -107,6 +108,7 @@ function BusDetail({ bus, lines, colors }: { bus: Bus; lines: Line[]; colors: Co
   };
   return (
     <div className="space-y-4">
+      <LineAlertHint ligne={bus.ligne} />
       <Updated at={at} />
       {error && <p className="text-vide" role="alert">Prochain arrêt indisponible. Nouvel essai dans 15 s.</p>}
       {!data && !error && <p className="text-ardoise" role="status">Recherche du prochain arrêt…</p>}
@@ -317,7 +319,11 @@ export default function MapView({ lines, colors, parts }: { lines: Line[]; color
       )}
       {kind === "ici" && <Panel title="Je suis dans un bus"><FindBus colors={colors} /></Panel>}
       {kind === "bus" && bus && (
-        <Panel key={bus.pupitre} title={bus.course} badge={<LineBadge ligne={bus.ligne} colors={colors} />}><BusDetail bus={bus} lines={lines} colors={colors} /></Panel>
+        <Panel key={bus.pupitre} title={bus.course} badge={<LineBadge ligne={bus.ligne} colors={colors} />}
+          // Sans tracé (84), le serveur ne connaît pas la ligne : pas de favori.
+          action={lines.some((l) => l.ligne === bus.ligne) && <FavoriteButton kind="lines" code={bus.ligne} name={`la ligne ${bus.ligne}`} />}>
+          <BusDetail bus={bus} lines={lines} colors={colors} />
+        </Panel>
       )}
       {((kind === "bus" && buses && !bus) || (stopCode && stops && !stop) || (kind === "velo" && bikes && !station)) && (
         <Panel title={kind === "bus" ? "Bus introuvable" : "Lieu introuvable"}>
