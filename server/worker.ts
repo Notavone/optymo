@@ -12,7 +12,7 @@ import { trainMl } from "./features.ts";
 import { type Models, saveModels } from "./models.ts";
 import { loadArrivals, trainModel } from "./predictor.ts";
 import { downloadRoads, matchLines, parseRoads, refreshRoads, roadsOnDisk } from "./roadMatch.ts";
-import { type CourseCount, loadTimetable, type Timetable } from "./timetable.ts";
+import { type CourseCount, loadTimetable, type OurStop, type Timetable } from "./timetable.ts";
 
 const db = openDb();
 const minutesAgo = (m: number) => new Date(Date.now() - m * 60_000).toISOString();
@@ -44,7 +44,7 @@ export function train(days: number): Models {
 }
 
 export async function refreshTimetable() {
-  const stops = db.prepare("SELECT code, lat, lng FROM stops").all() as { code: string; lat: number; lng: number }[];
+  const stops = db.prepare("SELECT code, nom, lat, lng FROM stops").all() as OurStop[];
   const courses = db.prepare(
     "SELECT ligne, course, shape_id, COUNT(*) AS n FROM arrivals WHERE arrived_at > ? GROUP BY ligne, course, shape_id",
   ).all(minutesAgo(28 * 1440)) as CourseCount[];

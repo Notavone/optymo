@@ -32,7 +32,8 @@ async function page(e) {
   try {
     const response = await fetch(e.request, { signal: AbortSignal.timeout(4000) });
     if (response.ok) e.waitUntil(savePage(response.clone()).catch(() => {}));
-    return response;
+    // Serveur arrêté derrière Traefik : une page d'erreur arrive quand même.
+    return response.ok ? response : await caches.match("/") ?? response;
   } catch (error) {
     const saved = await caches.match("/");
     if (saved) return saved;

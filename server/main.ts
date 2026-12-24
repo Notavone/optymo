@@ -80,6 +80,7 @@ import {
 } from "../shared/trips.ts";
 import {
   blockTrip,
+  departures,
   findTrip,
   stopAccess,
   type Timetable,
@@ -175,10 +176,10 @@ const retrain = () =>
   }).catch((e) => console.error("entraînement :", e.message));
 setInterval(retrain, 3600_000);
 // Horaires théoriques (GTFS), rechargés après chaque lecture des tracés ; sans eux le modèle ignore seulement les attentes à l'horaire.
-let timetable: Timetable | null = null;
+let timetable: Timetable | null = null, timetableAt = 0;
 const refreshTimetable = () =>
   inWorker<Timetable | null>("refreshTimetable").then((t) => {
-    timetable = t ?? timetable;
+    if (t) [timetable, timetableAt] = [t, Date.now()];
     // Premier démarrage pendant une panne de data.gouv.fr : ni horaires ni trajets, sans attendre demain.
     if (!timetable) setTimeout(refreshTimetable, 10 * 60_000);
     prepareTrips();
@@ -578,6 +579,25 @@ app.get("/api/stops", (_, res) => {
       ? stops.map((s) => ({ ...s, accessible: access.get(s.code) ?? null }))
       : stops,
   );
+});
+
+// Départs prévus des 7 jours qui viennent (`stops=code,code…`), que le site garde pour ses arrêts favoris (src/lib/offline.ts).
+// Redemandés à chaque ouverture, mais renvoyés seulement si le jour ou l'horaire a changé (ETag). Un code inconnu vaut null.
+const MAX_CODES = 20; // comme dans src/lib/offline.ts
+app.get("/api/timetable", (req, res) => {
+  const codes = String(req.query.stops ?? "").split(",");
+  if (codes.length > MAX_CODES || codes.some((c) => !c || c.length > 60)) {
+    return void res.status(400).json({ error: "arrêts invalides" });
+  }
+  if (!timetable) {
+    return void res.status(503).json({ error: "horaires en chargement" });
+  }
+  const now = Date.now();
+  const today = Temporal.Instant.fromEpochMilliseconds(now)
+    .toZonedDateTimeISO("Europe/Paris").toPlainDate();
+  res.set({ ETag: `"${timetableAt}-${today}"`, "Cache-Control": "no-cache" });
+  if (req.fresh) return void res.status(304).end();
+  res.json(departures(timetable, codes, now));
 });
 
 app.get("/api/stops/:code/passages", async (req, res) => {

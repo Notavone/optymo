@@ -1,9 +1,10 @@
-import { useMemo } from "react";
-import { type Line, usePoll } from "./lib/api.ts";
+import { useEffect, useMemo, useState } from "react";
+import { type Line, store, stored, usePoll, useRetry } from "./lib/api.ts";
 import AccountView from "./pages/AccountView.tsx";
 import BikeView from "./pages/BikeView.tsx";
 import DataView from "./pages/DataView.tsx";
 import MapView from "./pages/MapView.tsx";
+import { useKeepTimetable } from "./lib/offline.ts";
 import { href, type Tab, TABS, useRoute } from "./lib/route.ts";
 import StopView from "./pages/StopView.tsx";
 import { type Colors, Icon } from "./components/ui.tsx";
@@ -11,10 +12,14 @@ import { type Colors, Icon } from "./components/ui.tsx";
 export default function App() {
   const { tab, parts } = useRoute();
   // Relus chaque heure : Optymo change parfois leurs numéros dans la nuit, et une page restée ouverte ne placerait plus les bus.
-  const { data } = usePoll<Line[]>("/api/lines", 3600_000);
+  const { data, error, reload } = usePoll<Line[]>("/api/lines", 3600_000);
+  useRetry(error !== null, reload);
   const lines = data ?? [];
-  // Couleur par numéro de ligne, partagée par toutes les vues.
-  const colors: Colors = useMemo(() => Object.fromEntries((data ?? []).map((l) => [l.ligne, `#${l.color}`])), [data]);
+  // Couleur par numéro de ligne, partagée par toutes les vues ; gardées sur l'appareil, pour les horaires hors connexion.
+  const [kept] = useState(() => stored<Colors>("optymo-couleurs"));
+  const colors: Colors = useMemo(() => ({ ...kept, ...Object.fromEntries((data ?? []).map((l) => [l.ligne, `#${l.color}`])) }), [data]);
+  useEffect(() => { if (data) store("optymo-couleurs", colors); }, [data]);
+  useKeepTimetable();
 
   return (
     <div className="flex h-dvh flex-col">

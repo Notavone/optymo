@@ -4,6 +4,7 @@ import { type Arrival, type Arrivals, minutesTo } from "../lib/arrivals.ts";
 import { HttpError, type Line, type Next, nextUrl, postJson, time, useNow, usePoll } from "../lib/api.ts";
 import { useShownAlong } from "./BusMarker.tsx";
 import { StopLine } from "./LineStops.tsx";
+import OfflineStop from "./OfflineStop.tsx";
 import { href } from "../lib/route.ts";
 import { type Colors, Icon, LineBadge, secondary, Updated } from "./ui.tsx";
 
@@ -139,28 +140,28 @@ export default function StopDetail({ code, accessible, arrivals, lines, colors, 
     !onMap && r.ours && !r.ours.after && minutesTo(r.eta!, now) <= 5 &&
     rows.find((x) => x.ours && !x.ours.after && x.ligne === r.ligne && x.ours.course === r.ours!.course) === r;
   const searching = loading && rows.length === 0;
+  const access = accessible !== undefined && (
+    <p className="flex items-start gap-1.5 text-sm text-ardoise">
+      <Icon name="fauteuil" />
+      {accessible ? "Accessible en fauteuil" : accessible === false ? "Non accessible en fauteuil" : "Accès en fauteuil inconnu"} (horaires officiels d'Optymo)
+    </p>
+  );
+  if (arrivals.offline) return <div className="space-y-4"><OfflineStop key={code} code={code} colors={colors} />{access}</div>;
   return (
     <div className="space-y-4">
       <Updated at={at} />
-      {accessible !== undefined && (
-        <p className="flex items-start gap-1.5 text-sm text-ardoise">
-          <Icon name="fauteuil" />
-          {accessible ? "Accessible en fauteuil" : accessible === false ? "Non accessible en fauteuil" : "Accès en fauteuil inconnu"} (horaires officiels d'Optymo)
-        </p>
-      )}
+      {access}
       <StopLine code={code} lines={lines} colors={colors} onMap={onMap} bus={bus} place={next.data?.place ?? null}
         coming={rows.find((r) => r.ours)?.ours?.shape_id} ready={!loading && (!bus || next.data !== null || next.error !== null)} />
       {searching && <p className="py-6 text-ardoise" role="status">Recherche des prochains bus…</p>}
       {(optymoDown || oursDown) && (
         <p className="rounded-md bg-or/20 px-3 py-2 text-sm" role="alert">
-          {optymoDown && oursDown
-            ? "Impossible de charger les passages. Nouvel essai dans 30 s."
-            : optymoDown
+          {optymoDown
             ? "Le site d'Optymo ne répond pas : seuls les bus suivis par GPS sont affichés."
             : "Notre estimation est indisponible : seules les annonces d'Optymo sont affichées."}
         </p>
       )}
-      {rows.length === 0 && !searching && !(optymoDown && oursDown) && <p className="py-4 text-ardoise">Aucun bus annoncé à cet arrêt pour le moment.</p>}
+      {rows.length === 0 && !searching && <p className="py-4 text-ardoise">Aucun bus annoncé à cet arrêt pour le moment.</p>}
       {rows.length > 0 && (
         <>
           {/* Sur la carte d'un téléphone, la place va à la liste : les bus se voient déjà derrière. */}
