@@ -2,6 +2,7 @@ import { type FormEvent, useState } from "react";
 import { HttpError } from "../lib/api.ts";
 import { signIn, signOut, useFavorites, useUsername } from "../lib/favorites.ts";
 import { href } from "../lib/route.ts";
+import PlaceSettings from "../components/PlaceSettings.tsx";
 import ThemeSettings from "../components/ThemeSettings.tsx";
 import NotificationSettings from "../components/NotificationSettings.tsx";
 import { card, primary, secondary, textLink } from "../components/ui.tsx";
@@ -24,6 +25,7 @@ export default function AccountView({ signup }: { signup: boolean }) {
         : username === null
         ? <AuthForm key={String(signup)} signup={signup} />
         : <Profile username={username} />}
+      <PlaceSettings />
       <ThemeSettings />
       <NotificationSettings />
     </div>
