@@ -11,6 +11,7 @@ import { useFavorites } from "../lib/favorites.ts";
 import { BusAlert } from "../components/GetOffAlert.tsx";
 import LineLayer from "../components/LineLayer.tsx";
 import LineStops, { isUrban } from "../components/LineStops.tsx";
+import { isSubStop } from "../../shared/types.ts";
 import MapShortcuts from "../components/MapShortcuts.tsx";
 import { bikeIcon, joinedBikeIcon, stopsByStation, tooClose } from "../lib/mapIcons.ts";
 import Panel from "../components/Panel.tsx";
@@ -133,7 +134,7 @@ function BusDetail({ bus, lines, colors }: { bus: Bus; lines: Line[]; colors: Co
         </>
       )}
       {next && line && isUrban(line) && <BusAlert bus={bus.pupitre} stops={data!.ahead.filter((s) => s.rank > 0 && s.rank >= next.rank).map((s) => s.stop)} />}
-      {line && isUrban(line) && <LineStops line={line} colors={colors} bus={bus.pupitre} place={data!.place!} link={(c) => href("carte", "arret", c, bus.pupitre)} />}
+      {line?.complete && <LineStops line={line} colors={colors} bus={bus.pupitre} place={data!.place!} link={(c) => href("carte", "arret", c, bus.pupitre)} />}
       <p className="text-sm text-ardoise">Véhicule {bus.pupitre}, {bus.estimated ? "position estimée depuis le relevé GPS" : "position"} de {time(bus.horodate)}.</p>
     </div>
   );
@@ -177,7 +178,7 @@ export default function MapView({ lines, colors, parts }: { lines: Line[]; color
   const busId = kind === "bus" ? id : kind === "arret" ? followed : undefined;
   const bus = busId ? buses?.find((b) => b.pupitre === busId) : undefined;
 
-  const nextTo = useMemo(() => stopsByStation(stops ?? [], bikes ?? []), [stops, bikes]);
+  const nextTo = useMemo(() => stopsByStation((stops ?? []).filter((s) => !isSubStop(s.code)), bikes ?? []), [stops, bikes]);
   const stationOfStop = stop && bikes?.find((b) => nextTo.get(b.code)?.stop === stop);
 
   // Une sélection met ses bus et ses lignes en avant, le reste s'efface : les bus attendus à l'arrêt, le bus suivi, ou ceux du
@@ -196,6 +197,9 @@ export default function MapView({ lines, colors, parts }: { lines: Line[]; color
   const inSub = (ligne: string) => lines.length > 0 && !urban.has(ligne);
   const shownLines = lines.filter((l) => (focused && lignes.has(l.ligne)) || layers.sub || !inSub(l.ligne));
   const shownBuses = (buses ?? []).filter((b) => coming.has(b.pupitre) || (layers.bus && (layers.sub || !inSub(b.ligne))));
+  // Arrêts suburbains : avec leur calque, ou s'ils servent à ce qui est affiché (ligne en avant, trajet, choix, favori).
+  const onFront = new Set(focused ? lines.filter((l) => lignes.has(l.ligne)).flatMap((l) => l.stops.map((s) => s.code)) : []);
+  const shownStops = stops?.filter(({ code }) => !isSubStop(code) || layers.sub || code === stopCode || onFront.has(code) || served?.has(code) || fav.stops.includes(code));
   const nSub = buses?.filter((b) => inSub(b.ligne)).length ?? 0;
 
   const layerButton = (k: Layer, label: string, n: number | undefined) => (
@@ -222,7 +226,7 @@ export default function MapView({ lines, colors, parts }: { lines: Line[]; color
         <Pane name="bus" style={{ zIndex: 430 }} />
         <Pane name="velos-joints" style={{ zIndex: 440 }} />
         <Pane name="arrets" style={{ zIndex: 450 }}>
-          {stops?.map((s) => {
+          {shownStops?.map((s) => {
             const on = s.code === stopCode;
             const isFav = fav.stops.includes(s.code);
             const opacity = served && !served.has(s.code) ? 0.25 : 1;

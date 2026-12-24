@@ -9,9 +9,10 @@ import { type Colors, FavoriteButton, Icon, inkOn, isDark, lineColor } from "./u
 // Gardés d'un arrêt à l'autre (la vue est recréée à chaque arrêt) : le dernier tracé parcouru, et le fil ouvert ou fermé.
 const saved: { shape: string; open: boolean | null } = { shape: "", open: null };
 
-/** Tracés "UN…" chez Optymo. Des autres (suburbains), nous ne connaissons que les arrêts urbains : pas de fil. */
+/** Tracés "UN…" chez Optymo ; les autres sont suburbains. */
 export const isUrban = (l: Line) => l.shape_id.startsWith("UN");
-const terminus = (l: Line) => l.stops.at(-1)?.nom ?? "";
+/** Pas le dernier arrêt de la liste : la ligne 9 est une boucle, son retour à République n'y est pas. */
+const terminus = (l: Line) => l.vers;
 
 /** Tous les arrêts d'un tracé, dans l'ordre : l'arrêt `code` en grand, le bus `bus` à sa place et ses heures de passage (`place`). */
 export default function LineStops({ line, colors, code, bus, place, link, startOpen = true }: {
@@ -87,7 +88,7 @@ export function StopLine({ code, lines, colors, onMap, bus, place, coming, ready
   const [picked, setPicked] = useState(saved.shape);
   const [first, setFirst] = useState<string | null>(null);
   if (ready && first === null) setFirst(coming ?? ""); // figé : la liste ne change pas de ligne à chaque bus qui passe
-  const here = lines.filter((l) => isUrban(l) && l.stops.some((s) => s.code === code));
+  const here = lines.filter((l) => l.complete && l.stops.some((s) => s.code === code));
   const find = (id?: string | null) => here.find((l) => l.shape_id === id);
   const wanted = find(place?.shape_id) ?? find(picked) ?? find(first);
   // Une seule variante par ligne et terminus : celle voulue, sinon la plus longue.

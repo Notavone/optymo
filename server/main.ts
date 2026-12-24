@@ -66,6 +66,7 @@ import {
   paceObs,
 } from "./features.ts";
 import { measure, type Measured, pointAt } from "../shared/geoUtils.ts";
+import { isSubStop } from "../shared/types.ts";
 import { loadModels, type Models } from "./models.ts";
 import {
   detachDevice,
@@ -125,17 +126,18 @@ import {
 
 const db = openDb();
 // Tracés de la carte recalés sur les rues à chaque lecture des tracés Optymo (chaque jour, et pour une nouvelle ligne).
-const { recordStop, lastPages, feedReads, shapesByLine } = startCollector(
-  db,
-  () =>
-    inWorker<number>("alignLines").then((n) =>
-      n && console.log(`tracés recalés sur les rues : ${n}`)
-    ).catch((e) => console.error("recalage des tracés :", e.message))
-      .finally(() => {
-        tracks = loadTracks();
-        refreshTimetable(); // chaque nuit, et relié aux tracés du jour
-      }),
-);
+const { recordStop, lastPages, feedReads, shapesByLine, reloadShapes } =
+  startCollector(
+    db,
+    () =>
+      inWorker<number>("alignLines").then((n) =>
+        n && console.log(`tracés recalés sur les rues : ${n}`)
+      ).catch((e) => console.error("recalage des tracés :", e.message))
+        .finally(() => {
+          tracks = loadTracks();
+          refreshTimetable(); // chaque nuit, et relié aux tracés du jour
+        }),
+  );
 const app = express();
 // Derrière Traefik (docker-compose.yml) : vraie IP des visiteurs et HTTPS, lus dans ses en-têtes. En accès direct, un
 // visiteur pourrait les inventer.
@@ -216,6 +218,7 @@ let timetable: Timetable | null = null, timetableAt = 0;
 const refreshTimetable = () =>
   inWorker<Timetable | null>("refreshTimetable").then((t) => {
     if (t) [timetable, timetableAt] = [t, Date.now()];
+    reloadShapes(); // le worker vient de relire les arrêts suburbains
     // Premier démarrage pendant une panne de data.gouv.fr : ni horaires ni trajets, sans attendre demain.
     if (!timetable) setTimeout(refreshTimetable, 10 * 60_000);
     prepareTrips();
@@ -604,6 +607,9 @@ app.get("/api/lines", (_, res) => {
         ligne: l.ligne,
         color: l.color,
         path,
+        complete: isUrban(shapes.get(l.shape_id)) ||
+          !!shapes.get(l.shape_id)?.complete, // tous ses arrêts sont connus
+        vers: shapes.get(l.shape_id)?.ends[1] ?? "",
         // Dans l'ordre de passage. `along` : distance (m) le long de `path`, comme `estimated.points` de /api/bus.
         stops: stops.map(({ code }, i) => ({
           code,
@@ -673,6 +679,9 @@ app.get("/api/stops/:code/passages", async (req, res) => {
   if (!db.prepare("SELECT 1 FROM stops WHERE code = ?").get(code)) {
     res.status(404).json({ error: "arrêt inconnu" });
     return;
+  }
+  if (isSubStop(code)) {
+    return void res.json({ fetched_at: null, passages: [] });
   }
   const last = lastPages.get(code);
   try {
@@ -1566,8 +1575,8 @@ setInterval(() => {
   checkDeparts();
   if (vapid) watchRepeats();
 }, 15_000);
-// Alertes de descente (getOffAlerts.ts), liées à l'appareil. Lignes urbaines seulement : des autres, nous ne connaissons pas tous
-// les arrêts.
+// Alertes de descente (getOffAlerts.ts), liées à l'appareil. Lignes urbaines seulement : les suburbaines passent deux fois à
+// certains arrêts, et leurs alertes n'ont pas été rejouées.
 const isUrban = (shape?: Shape) => shape?.shape_id.startsWith("UN") ?? false;
 /**
  * Un bus sur son tracé, avec nos prévisions brutes : mêlées aux annonces d'Optymo, elles pourraient sonner trop tard. Encore au

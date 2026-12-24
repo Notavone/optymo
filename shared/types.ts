@@ -13,6 +13,9 @@ export type OptmymoItrFullObj = {
   [index: string]: OptymoItrObj;
 };
 
+/** Arrêt suburbain, lu dans l'horaire officiel (server/suburb.ts) : Optymo n'y annonce aucun temps d'attente. */
+export const isSubStop = (code: string) => code.startsWith("sub-");
+
 export type Coords = { lat: string | number; lng: string | number };
 export type Arret = Coords & { nom?: string };
 

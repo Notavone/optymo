@@ -1,5 +1,5 @@
 import type { Shape } from "./collector.ts";
-import type { Coords } from "../shared/types.ts";
+import { type Coords, isSubStop } from "../shared/types.ts";
 import type { Departures, StopDepartures } from "../shared/departures.ts";
 import { haversineDistance } from "../shared/geoUtils.ts";
 
@@ -152,6 +152,10 @@ export type OurStop = { code: string; lat: number; lng: number; nom?: string };
 const plain = (nom = "") =>
   nom.normalize("NFD").toLowerCase().replace(/[^a-z0-9]/g, "");
 
+/** Code d'un arrêt suburbain, le même d'une version du GTFS à l'autre : aucun nom n'y est donné deux fois dans une commune. */
+export const subCode = (nom: string, commune: string) =>
+  `sub-${plain(nom)}-${plain(commune)}`;
+
 /** Passages détectés par ligne, destination affichée et tracé. */
 export type CourseCount = {
   ligne: string;
@@ -170,6 +174,7 @@ export function courseName(
   headsign: string,
   courses: CourseCount[],
 ) {
+  if (shape.complete) return shape.ends.join("/"); // suburbain, comme le flux des bus : "Aéroparc/République"
   const norm = (x: string) =>
     x.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
   const names = [headsign, shape.ends[1]].map(norm).filter(Boolean);
@@ -205,23 +210,14 @@ const sameWay = (a: Coords[], b: Coords[]) =>
     Math.abs(Number(p.lng) - Number(b[i].lng)) < SAME_DEG
   );
 
-/**
- * Relie les courses GTFS à nos arrêts (au plus près) et à nos tracés. Optymo ne publie que les tracés du jour et en change le
- * numéro selon le service, pas le dessin (24 et 31 décembre 2026 : 569 courses) : c'est donc le dessin qui relie, ou le
- * numéro (préfixe UN/UP de période). `shapes` : du plus ancien au dernier publié, celui des bus en direct.
- */
-export async function parseGtfs(
-  zip: Uint8Array,
-  shapes: Map<string, Shape>,
-  ourStops: OurStop[],
-  courses: CourseCount[] = [],
-) {
-  const f = await unzip(zip);
-  const sec = (x: string) =>
-    x.split(":").reduce((s, n) => s * 60 + Number(n), 0);
+/** Arrêts du GTFS (`rows` : `stops.txt`), reliés aux nôtres au plus près. `rank` : stop_id -> rang dans `stops` et `rows`. */
+export function gtfsStops(rows: Record<string, string>[], ourStops: OurStop[]) {
   const stops: GtfsStop[] = [];
-  const stopRank = new Map<string, number>(); // stop_id -> rang dans `stops`
-  const rows = csv(f.get("stops.txt") ?? "");
+  const rank = new Map<string, number>();
+  const [sub, optymo] = [true, false].map((x) =>
+    ourStops.filter((s) => isSubStop(s.code) === x)
+  );
+  const subCodes = new Set(sub.map((s) => s.code));
   const own = new Map(
     rows.map((s) => [s.stop_id, accessible(s.wheelchair_boarding)]),
   );
@@ -229,12 +225,14 @@ export async function parseGtfs(
     let best: string | null = null, bd = STOP_MATCH_M;
     let near: string | undefined, nd = SAME_NAME_M;
     const nom = plain(s.stop_name);
-    for (const o of ourStops) {
+    for (const o of optymo) {
       const d = haversineDistance(s.stop_lat, s.stop_lon, o.lat, o.lng);
       if (d < bd) [best, bd] = [o.code, d];
       if (nom && d < nd && plain(o.nom) === nom) [near, nd] = [o.code, d];
     }
-    stopRank.set(s.stop_id, stops.length);
+    const subbed = subCode(s.stop_name ?? "", s.city_name ?? "");
+    if (!best && !near && subCodes.has(subbed)) best = subbed;
+    rank.set(s.stop_id, stops.length);
     stops.push({
       nom: s.stop_name,
       lat: Number(s.stop_lat),
@@ -247,9 +245,17 @@ export async function parseGtfs(
         : own.get(s.stop_id) ?? own.get(s.parent_station) ?? null,
     });
   }
-  const drawn = gtfsPaths(f.get("shapes.txt") ?? "", () => true);
-  const ours = new Map<string, Shape[]>(); // tracé du GTFS -> les nôtres, sous chacun de leurs numéros
-  const oursOf = (trace: string, ligne: string) => {
+  return { stops, rank };
+}
+
+/**
+ * Nos tracés, sous chacun de leurs numéros, pour un tracé du GTFS (`text` : `shapes.txt`). Optymo ne publie que les tracés du
+ * jour et en change le numéro selon le service, pas le dessin (24 et 31 décembre 2026 : 569 courses) : c'est donc le dessin
+ * qui relie, ou le numéro (préfixe UN/UP de période).
+ */
+export function shapeLinker(text: string, shapes: Map<string, Shape>) {
+  const drawn = gtfsPaths(text, () => true);
+  return (trace: string, ligne: string) => {
     const named = shapes.get(trace) ?? shapes.get(`UN${trace.slice(2)}`);
     const path = drawn.get(trace);
     // Le même numéro compte aussi : Optymo a pu modifier le tracé avant que le GTFS ne suive.
@@ -257,6 +263,26 @@ export async function parseGtfs(
       s === named || (path && s.ligne === ligne && sameWay(s.path, path))
     );
   };
+}
+
+/**
+ * Relie les courses GTFS à nos arrêts et à nos tracés. `shapes` : du plus ancien au dernier publié, celui des bus en direct.
+ */
+export async function parseGtfs(
+  zip: Uint8Array,
+  shapes: Map<string, Shape>,
+  ourStops: OurStop[],
+  courses: CourseCount[] = [],
+) {
+  const f = await unzip(zip);
+  const sec = (x: string) =>
+    x.split(":").reduce((s, n) => s * 60 + Number(n), 0);
+  const { stops, rank: stopRank } = gtfsStops(
+    csv(f.get("stops.txt") ?? ""),
+    ourStops,
+  );
+  const oursOf = shapeLinker(f.get("shapes.txt") ?? "", shapes);
+  const ours = new Map<string, Shape[]>(); // tracé du GTFS -> les nôtres
   const byId = new Map<string, GtfsTrip>();
   const byBlock = new Map<string, GtfsTrip[]>();
   const seqs = new Map<string, { n: number; at: number[] }[]>();
@@ -302,9 +328,12 @@ export async function parseGtfs(
     if (rank === undefined) continue;
     (seqs.get(st.trip_id) ?? seqs.set(st.trip_id, []).get(st.trip_id)!)
       .push({ n: Number(st.stop_sequence), at: [rank, arr, dep] });
-    const { code } = stops[rank];
+    const shape = shapes.get(trip.shape_id);
+    // Suburbain : même règle, et même premier passage, que ses arrêts (suburb.ts).
+    const code = stops[rank].code ?? (shape?.complete && stops[rank].near);
     if (
-      !code || !shapes.get(trip.shape_id)?.stops.some((s) => s.code === code)
+      !code || !shape?.stops.some((s) => s.code === code) ||
+      (shape.complete && trip.times.has(code))
     ) continue;
     trip.times.set(code, { arr, dep, first: st.stop_sequence === "1" });
   }
@@ -350,31 +379,24 @@ export function stopAccess(tt: Timetable) {
 }
 
 /**
- * Télécharge le GTFS (gardé dans data/ pour redémarrer sans réseau) et le relie à nos tracés ; null s'il n'y en a aucun.
- * `shapes` est appelé après le téléchargement : ils ont pu changer pendant ce temps.
+ * Télécharge le GTFS (gardé dans data/ pour redémarrer sans réseau) et le lit avec `parse` ; null s'il n'y en a aucun.
+ * `parse` relit nos tracés en base : ils ont pu changer pendant le téléchargement.
  */
 export async function loadTimetable(
-  shapes: () => Map<string, Shape>,
-  ourStops: OurStop[],
-  courses: CourseCount[],
+  parse: (zip: Uint8Array) => Promise<Timetable>,
 ) {
   try {
     const res = await fetch(GTFS_URL, { signal: AbortSignal.timeout(60_000) });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const zip = new Uint8Array(await res.arrayBuffer());
-    const timetable = await parseGtfs(zip, shapes(), ourStops, courses); // lu avant d'écrire : une page d'erreur n'écrase pas le bon fichier
+    const timetable = await parse(zip); // lu avant d'écrire : une page d'erreur n'écrase pas le bon fichier
     Deno.writeFileSync(GTFS_FILE, zip);
     return timetable;
   } catch (e) {
     console.error("GTFS :", (e as Error).message);
   }
   try {
-    return await parseGtfs(
-      Deno.readFileSync(GTFS_FILE),
-      shapes(),
-      ourStops,
-      courses,
-    );
+    return await parse(Deno.readFileSync(GTFS_FILE));
   } catch {
     return null;
   }

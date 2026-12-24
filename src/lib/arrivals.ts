@@ -68,7 +68,7 @@ export function useSilence(code: string | null, heard: number) {
 
 export function useArrivals(code: string | null) {
   const base = code && `/api/stops/${encodeURIComponent(code)}`;
-  const optymo = usePoll<{ fetched_at: string; passages: Passage[] }>(base && `${base}/passages`, 30_000);
+  const optymo = usePoll<{ fetched_at: string | null; passages: Passage[] }>(base && `${base}/passages`, 30_000);
   const ours = usePoll<{ predictions: Prediction[] }>(base && `${base}/predictions`, 30_000);
   const { silent, old } = useSilence(code, Math.max(ours.at ?? 0, optymo.at ?? 0));
   const offline = silent || (optymo.error !== null && ours.error !== null);

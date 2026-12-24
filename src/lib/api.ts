@@ -2,7 +2,8 @@ import { useEffect, useState } from "react";
 
 export type LatLng = { lat: number | string; lng: number | string };
 /** `along` : distance (m) de l'arrêt le long de `path`. */
-export type Line = { shape_id: string; ligne: string; color: string; path: LatLng[]; stops: { code: string; nom: string; along: number }[] };
+/** `complete` : tous ses arrêts sont connus (faux : services scolaires, ou horaire officiel pas encore lu). */
+export type Line = { shape_id: string; ligne: string; color: string; path: LatLng[]; stops: { code: string; nom: string; along: number }[]; complete?: boolean; vers: string };
 /** `accessible` : en fauteuil, null si inconnu, absent tant que le serveur n'a pas l'horaire officiel. */
 export type Stop = { code: string; nom: string; lat: number; lng: number; accessible?: boolean | null };
 export type Bus = {

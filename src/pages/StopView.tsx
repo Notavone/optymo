@@ -8,6 +8,7 @@ import LineLayer from "../components/LineLayer.tsx";
 import { OSM } from "./MapView.tsx";
 import { go, href } from "../lib/route.ts";
 import StopDetail from "../components/StopDetail.tsx";
+import { isSubStop } from "../../shared/types.ts";
 import { card, type Colors, FavoriteButton, Icon, LineBadge, SearchField, secondary, Star, TwoPanes } from "../components/ui.tsx";
 
 /** Un arrêt favori et ses deux prochains bus. */
@@ -74,8 +75,9 @@ function StopPage({ stop, lines, colors }: { stop: Stop; lines: Line[]; colors: 
         <>
           <MiniMap stop={stop} lines={lines} buses={buses ?? []} coming={coming} colors={colors} />
           <p className="max-w-prose text-sm text-ardoise">
-            Le grand chiffre est notre estimation, calculée d'après la position GPS du bus. Elle couvre les bus en route et leur trajet
-            suivant, après le terminus ; pour les départs d'après, seule l'annonce d'Optymo est connue. Touchez un bus pour le suivre sur la carte.
+            Le grand chiffre est notre estimation, calculée d'après la position GPS du bus. {isSubStop(stop.code)
+              ? "Elle ne couvre que les bus déjà en route."
+              : "Elle couvre les bus en route et leur trajet suivant, après le terminus ; pour les départs d'après, seule l'annonce d'Optymo est connue."} Touchez un bus pour le suivre sur la carte.
           </p>
         </>
       )}

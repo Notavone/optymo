@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { hasPassed } from "../../shared/busTrack.ts";
+import { isSubStop } from "../../shared/types.ts";
 import { type Arrival, type Arrivals, minutesTo } from "../lib/arrivals.ts";
 import { HttpError, type Line, type Next, nextUrl, postJson, time, useNow, usePoll } from "../lib/api.ts";
 import { useShownAlong } from "./BusMarker.tsx";
@@ -167,7 +168,12 @@ export default function StopDetail({ code, accessible, arrivals, lines, colors, 
           Optymo n'affiche aucun bus à cet arrêt en ce moment. Heures calculées d'après le GPS.
         </p>
       )}
-      {rows.length === 0 && !searching && <p className="py-4 text-ardoise">Aucun bus annoncé à cet arrêt pour le moment.</p>}
+      {isSubStop(code) && (
+        <p className="rounded-md bg-azur-50 px-3 py-2 text-sm">
+          Arrêt suburbain : Optymo n'y annonce pas de temps d'attente. Heures calculées d'après le GPS des bus en route.
+        </p>
+      )}
+      {rows.length === 0 && !searching && <p className="py-4 text-ardoise">{isSubStop(code) ? "Aucun bus en route vers cet arrêt pour le moment." : "Aucun bus annoncé à cet arrêt pour le moment."}</p>}
       {rows.length > 0 && (
         <>
           {/* Sur la carte d'un téléphone, la place va à la liste : les bus se voient déjà derrière. */}

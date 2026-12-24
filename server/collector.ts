@@ -21,7 +21,12 @@ import {
   parseBikeStation,
   parsePassages,
 } from "./optymo.ts";
-import type { Coords, OptymoItrObj, Passage } from "../shared/types.ts";
+import {
+  type Coords,
+  isSubStop,
+  type OptymoItrObj,
+  type Passage,
+} from "../shared/types.ts";
 
 const STOP_ON_SHAPE_M = 40; // un arrêt appartient au tracé s'il est à moins de 40 m
 const BUS_ON_SHAPE_M = 50;
@@ -41,6 +46,7 @@ export type Shape = {
   path: Coords[];
   stops: { code: string; along: number }[];
   ends: [string, string];
+  complete?: true; // suburbain : arrêts de l'horaire, tous connus
 };
 export type Sample = { lat: number; lng: number; t: number }; // t en ms epoch
 type Seen = Sample & { fetched: number }; // collectée à `fetched` (ms epoch)
@@ -63,12 +69,18 @@ export const isRepeat = (prev: Seen, cur: Seen) =>
 
 /** 1 si le tracé finit à la destination affichée `course`, -1 s'il en part (sens inverse), 0 si les noms ne le disent pas. */
 function heading(shape: Shape, course: string) {
-  if (course.includes("/")) return 0; // suburbain ("Aéroparc/République") : nos tracés n'en connaissent que les arrêts urbains
-  const c = course.toLowerCase();
-  const [from, to] = shape.ends.map((n) =>
+  const like = (n: string, c: string) =>
     c !== "" && n !== "" &&
-    (n.toLowerCase().includes(c) || c.includes(n.toLowerCase()))
-  );
+    (n.toLowerCase().includes(c) || c.includes(n.toLowerCase()));
+  const c = course.toLowerCase();
+  // Suburbain ("Aéroparc/République") : départ et destination. Sert à préférer un tracé, pas à en écarter.
+  const [a, b] = c.split("/");
+  if (b !== undefined) {
+    return shape.complete && like(shape.ends[0], a) && like(shape.ends[1], b)
+      ? 1
+      : 0;
+  }
+  const [from, to] = shape.ends.map((n) => like(n, c));
   return to ? 1 : from ? -1 : 0;
 }
 
@@ -158,14 +170,32 @@ export function detectArrivals(
     }));
 }
 
-/** Tracé + arrêts qu'il dessert (à moins de 40 m), triés dans l'ordre de passage. */
+/** Tracé + arrêts qu'il dessert, dans l'ordre de passage : `served` (suburb.ts), sinon ceux d'Optymo à moins de 40 m. */
 export function makeShape(
   shape_id: string,
   ligne: string,
   path: Coords[],
   stops: { code: string; nom: string; lat: number; lng: number }[],
+  served?: Shape["stops"],
 ): Shape {
+  if (served) {
+    const nom = (code?: string) =>
+      stops.find((s) => s.code === code)?.nom.replace(/ \([^()]*\)$/, "") ?? ""; // sans la commune
+    return {
+      shape_id,
+      ligne,
+      path,
+      // shortcut: un arrêt desservi deux fois (lignes 9, 25 et 36) ne compte qu'au premier passage, le modèle suit les arrêts par
+      // leur code ; à revoir si l'on veut prévoir le second.
+      stops: served.filter((s, i) =>
+        served.findIndex((x) => x.code === s.code) === i
+      ),
+      ends: [nom(served[0]?.code), nom(served.at(-1)?.code)],
+      complete: true,
+    };
+  }
   const on = stops
+    .filter((s) => !isSubStop(s.code))
     .map((s) => ({ code: s.code, nom: s.nom, ...projectOnPath(path, s) }))
     .filter((s) => s.offset <= STOP_ON_SHAPE_M)
     .sort((a, b) => a.along - b.along);
@@ -178,8 +208,8 @@ export function makeShape(
   };
 }
 
-/** Tous les tracés connus en base, par shape_id, du plus ancien au dernier publié (`parseGtfs` en dépend). */
-export function shapesFromDb(db: Db) {
+/** Tracés connus en base (tous, ou `ids`), par shape_id, du plus ancien au dernier publié (`parseGtfs` en dépend). */
+export function shapesFromDb(db: Db, ids?: string[]) {
   const stops = db.prepare("SELECT code, nom, lat, lng FROM stops").all() as {
     code: string;
     nom: string;
@@ -187,18 +217,25 @@ export function shapesFromDb(db: Db) {
     lng: number;
   }[];
   const rows = db.prepare(
-    "SELECT shape_id, ligne, path FROM lines ORDER BY updated_at, rowid",
+    "SELECT shape_id, ligne, path, stops FROM lines ORDER BY updated_at, rowid",
   ).all() as {
     shape_id: string;
     ligne: string;
     path: string;
+    stops: string | null;
   }[];
   return new Map(
-    rows.map((
+    rows.filter((r) => !ids || ids.includes(r.shape_id)).map((
       r,
     ) => [
       r.shape_id,
-      makeShape(r.shape_id, r.ligne, JSON.parse(r.path), stops),
+      makeShape(
+        r.shape_id,
+        r.ligne,
+        JSON.parse(r.path),
+        stops,
+        r.stops ? JSON.parse(r.stops) : undefined,
+      ),
     ]),
   );
 }
@@ -211,6 +248,7 @@ export const UPSERT_LINE = `
     match_key = CASE WHEN path = excluded.path THEN match_key END,
     match_error = CASE WHEN path = excluded.path THEN match_error END,
     match_at = CASE WHEN path = excluded.path THEN match_at END,
+    stops = CASE WHEN path = excluded.path THEN stops END,
     ligne = excluded.ligne, color = excluded.color, path = excluded.path, updated_at = excluded.updated_at`;
 
 /** Attente (ms) jusqu'aux prochaines 4 h à Paris, avant le premier bus. */
@@ -270,30 +308,27 @@ export function startCollector(db: Db, onLines: () => void = () => {}) {
     `INSERT INTO passages (fetched_at, stop_code, rank, ligne, destination, raw, eta_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
   );
 
-  function loadShapes(
-    ligne: string,
-    shapes: { shape_id: string; path: Coords[] }[],
-  ) {
-    shapesByLine.set(
-      ligne,
-      shapes.map((sh) => makeShape(sh.shape_id, ligne, sh.path, uniqueStops)),
-    );
-  }
+  const loadShapes = (ligne: string, ids: string[]) =>
+    shapesByLine.set(ligne, [...shapesFromDb(db, ids).values()]);
+  /** À appeler quand les arrêts des tracés ont changé en base (suburb.ts). */
+  const reloadShapes = () => {
+    const all = shapesFromDb(db);
+    for (const [ligne, list] of shapesByLine) {
+      shapesByLine.set(ligne, list.map((s) => all.get(s.shape_id) ?? s));
+    }
+  };
 
   // Tracés déjà en base : disponibles même si Optymo ne répond pas au démarrage. Seulement la dernière publication de
   // chaque ligne : sous deux numéros, une même course compterait double (`detectDisruptions`).
   const stored = db.prepare(
-    `SELECT shape_id, ligne, path FROM lines AS l
+    `SELECT shape_id, ligne FROM lines AS l
      WHERE updated_at = (SELECT MAX(updated_at) FROM lines WHERE ligne = l.ligne)`,
   )
-    .all() as { shape_id: string; ligne: string; path: string }[];
+    .all() as { shape_id: string; ligne: string }[];
   for (const ligne of new Set(stored.map((r) => r.ligne))) {
     loadShapes(
       ligne,
-      stored.filter((r) => r.ligne === ligne).map((r) => ({
-        shape_id: r.shape_id,
-        path: JSON.parse(r.path),
-      })),
+      stored.filter((r) => r.ligne === ligne).map((r) => r.shape_id),
     );
   }
 
@@ -312,7 +347,7 @@ export function startCollector(db: Db, onLines: () => void = () => {}) {
           now,
         );
       }
-      loadShapes(ligne, shapes);
+      loadShapes(ligne, shapes.map((sh) => sh.shape_id));
       return true;
     } catch (e) {
       console.error(`ligne ${ligne}:`, (e as Error).message);
@@ -550,5 +585,5 @@ export function startCollector(db: Db, onLines: () => void = () => {}) {
     stopsTick();
   })();
 
-  return { recordStop, lastPages, feedReads, shapesByLine };
+  return { recordStop, lastPages, feedReads, shapesByLine, reloadShapes };
 }

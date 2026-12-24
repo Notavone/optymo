@@ -100,8 +100,15 @@ export function segmentsOf(
   shapes: Map<string, Shape>,
 ): SegmentObs[] {
   const out: SegmentObs[] = [];
-  for (let k = 1; k < arrivals.length; k++) {
-    const a = arrivals[k - 1], b = arrivals[k];
+  // Avant suburb.ts, un bus suburbain « passait » aux arrêts urbains voisins de sa route : ils couperaient un segment en deux.
+  const codes = new Map(
+    [...shapes].map(([id, s]) => [id, new Set(s.stops.map((x) => x.code))]),
+  );
+  const real = arrivals.filter((a) =>
+    codes.get(a.shape_id)?.has(a.stop_code) ?? true
+  );
+  for (let k = 1; k < real.length; k++) {
+    const a = real[k - 1], b = real[k];
     if (
       a.pupitre !== b.pupitre || a.course !== b.course ||
       a.shape_id !== b.shape_id
@@ -358,7 +365,7 @@ const AHEAD_MS = 2 * 60_000; // une position a jusqu'à 75 s quand le site la re
 /**
  * Trajet prévu d'un bus à `along` m le long du tracé à `t`, pour animer la carte : distance le long du tracé et heure (ms) de
  * chaque étape. Il passe à chaque arrêt à l'heure de `predict`, après avoir attendu son départ s'il est au terminus, puis
- * va au bout du tracé à sa vitesse moyenne (un tracé suburbain n'a que des arrêts urbains). Coupé à 2 min : un bus dont on
+ * va au bout du tracé à sa vitesse moyenne. Coupé à 2 min : un bus dont on
  * a perdu le signal ne roule pas sans fin.
  */
 export function timeline(

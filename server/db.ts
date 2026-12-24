@@ -12,7 +12,8 @@ export function openDb(path = "data/optymo.db") {
     CREATE TABLE IF NOT EXISTS lines (
       shape_id TEXT PRIMARY KEY, ligne TEXT NOT NULL, color TEXT, path TEXT NOT NULL, updated_at TEXT NOT NULL,
       -- Recalage sur les rues (roadMatch.ts), pour la carte seulement : tracé recalé, version calculée, raison du repli, date.
-      display_path TEXT, match_key TEXT, match_error TEXT, match_at TEXT
+      display_path TEXT, match_key TEXT, match_error TEXT, match_at TEXT,
+      stops TEXT -- suburbain : ses arrêts d'après l'horaire (suburb.ts), en JSON ; null : ceux d'Optymo proches du tracé
     );
     CREATE TABLE IF NOT EXISTS positions (
       pupitre TEXT NOT NULL, ligne TEXT, course TEXT, horodate TEXT NOT NULL,
@@ -176,9 +177,11 @@ export function openDb(path = "data/optymo.db") {
       WHERE user_id = OLD.user_id;
     END;
   `);
-  // Bases créées avant le recalage des tracés.
+  // Bases créées avant le recalage des tracés, ou avant les arrêts suburbains.
   const cols = columns("lines");
-  for (const c of ["display_path", "match_key", "match_error", "match_at"]) {
+  for (
+    const c of ["display_path", "match_key", "match_error", "match_at", "stops"]
+  ) {
     if (!cols.has(c)) db.exec(`ALTER TABLE lines ADD COLUMN ${c} TEXT`);
   }
   return db;
