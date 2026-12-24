@@ -2,20 +2,20 @@ import { useSyncExternalStore } from "react";
 import { getJson, HttpError, postJson } from "./api.ts";
 import { deviceEndpoint, syncDevice } from "./notifications.ts";
 
-export type FavoriteKind = "stops" | "bikes";
+export type FavoriteKind = "stops" | "bikes" | "lines";
 type Favorites = Record<FavoriteKind, string[]>;
 type Account = { username: string; favorites: Favorites };
 
-// Favoris par code d'arrêt et de station : dans ce navigateur (localStorage) et, une fois connecté, dans le compte.
+// Favoris par code d'arrêt et de station, et par nom de ligne : dans ce navigateur (localStorage) et, une fois connecté, dans le compte.
 const KEY = "optymo-favorites";
 
 const codes = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
 function read(): Favorites {
   try {
     const f = JSON.parse(localStorage.getItem(KEY) ?? "{}");
-    return { stops: codes(f?.stops), bikes: codes(f?.bikes) };
+    return { stops: codes(f?.stops), bikes: codes(f?.bikes), lines: codes(f?.lines) };
   } catch {
-    return { stops: [], bikes: [] };
+    return { stops: [], bikes: [], lines: [] };
   }
 }
 
@@ -104,7 +104,7 @@ export const signOut = () =>
     // Un abonnement en cours a pu finir juste avant, sur l'ancienne session ; après, elle est fermée et ne rattache plus rien.
     syncDevice();
     username = null;
-    save({ stops: [], bikes: [] });
+    save({ stops: [], bikes: [], lines: [] });
   });
 
 export const useFavorites = () => useSyncExternalStore(subscribe, () => current);

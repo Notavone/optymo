@@ -72,6 +72,9 @@ export function openDb(path = "data/optymo.db") {
       lignes TEXT NOT NULL, shape_id TEXT, stop_code TEXT, first_seen TEXT NOT NULL, last_seen TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS disruptions_ref ON disruptions (source, ref, last_seen);
+    -- Perturbations déjà annoncées aux lignes favorites (lineAlerts.ts), vues pour la dernière fois à seen_at ; clé vide :
+    -- premier démarrage.
+    CREATE TABLE IF NOT EXISTS line_alerts (key TEXT PRIMARY KEY, seen_at TEXT NOT NULL);
     -- Comptes (accounts.ts) : password = sel:empreinte scrypt ; token_hash = SHA-256 du jeton du cookie.
     CREATE TABLE IF NOT EXISTS users (
       id INTEGER PRIMARY KEY, username TEXT NOT NULL UNIQUE COLLATE NOCASE, password TEXT NOT NULL, created_at TEXT NOT NULL,

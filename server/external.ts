@@ -181,6 +181,7 @@ export async function refreshTrafficInfos(db: Db) {
  * - ligne sans bus : au moins 2 courses théoriques en cours (GTFS) et aucun bus de la ligne vu depuis 20 min (grève,
  *   interruption), pour une ligne vue dans la semaine, et seulement si son flux a été lu pendant ces 20 min
  *   (`feedReads`) : sinon, c'est notre collecte ou le site d'Optymo qui était en panne.
+ * Rend ce qui est vu à cet instant, avec ce que la base ne garde pas : le bus dévié, les courses sans bus (lineAlerts.ts).
  */
 export function detectDisruptions(
   db: Db,
@@ -197,6 +198,8 @@ export function detectDisruptions(
     lignes: string[];
     shape?: string;
     stop?: string;
+    bus?: string;
+    trips?: string[];
   }[] = [];
 
   const pos = db.prepare(
@@ -228,6 +231,7 @@ export function detectDisruptions(
         kind: "deviation",
         label: `Bus ${last[0].pupitre} hors tracé`,
         lignes: [last[0].ligne],
+        bus: last[0].pupitre,
       });
     }
   }
@@ -294,27 +298,27 @@ export function detectDisruptions(
       if (read.since > now - 20 * 60_000 || read.last < now - 3 * 60_000) {
         continue;
       }
-      const running = list.flatMap((s) =>
-        timetable.trips.get(s.shape_id) ?? []
-      ).filter((t) => {
-        if (!services.has(t.service)) return false;
-        const times = [...t.times.values()];
-        return Math.min(...times.map((x) => x.dep)) <= sec &&
-          sec <= Math.max(...times.map((x) => x.arr));
-      }).length;
-      if (running >= 2) {
+      const running = list.flatMap((s) => timetable.trips.get(s.shape_id) ?? [])
+        .filter((t) => {
+          if (!services.has(t.service)) return false;
+          const times = [...t.times.values()];
+          return Math.min(...times.map((x) => x.dep)) <= sec &&
+            sec <= Math.max(...times.map((x) => x.arr));
+        });
+      if (running.length >= 2) {
         found.push({
           ref: `noservice|${ligne}`,
           kind: "sans_bus",
           label: `Ligne ${ligne} : aucun bus en circulation`,
           lignes: [ligne],
+          trips: running.map((t) => t.id),
         });
       }
     }
   }
 
   for (const f of found) recordDisruption(db, "detected", f.ref, f, now);
-  return found.length;
+  return found;
 }
 
 /** Données externes connues depuis `from` (ms), pour les variables du modèle ML. */

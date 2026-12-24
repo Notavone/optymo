@@ -36,7 +36,7 @@ export default function App() {
         {tab === "arrets" && <StopView code={parts[0] ?? null} lines={lines} colors={colors} />}
         {tab === "velos" && <BikeView parts={parts} />}
         {tab === "donnees" && <DataView />}
-        {tab === "compte" && <AccountView signup={parts[0] === "inscription"} />}
+        {tab === "compte" && <AccountView page={parts[0]} lines={lines} colors={colors} />}
       </main>
     </div>
   );

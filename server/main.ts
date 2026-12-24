@@ -29,6 +29,7 @@ import {
 } from "./collector.ts";
 import { openDb } from "./db.ts";
 import { detectDisruptions, loadExternal } from "./external.ts";
+import { createLineAlerts, type LineAlert } from "./lineAlerts.ts";
 import {
   type Ctx,
   delayIndex,
@@ -408,6 +409,8 @@ function bikeMlStatus() {
   };
 }
 
+const alertLines = createLineAlerts(db, shapesByLine);
+let lineAlerts: LineAlert[] = [];
 let mlActive = false, bikeMlActive = false;
 setInterval(() => {
   try {
@@ -415,7 +418,11 @@ setInterval(() => {
     mlActive = mlStatus().active;
     trackBikes();
     bikeMlActive = bikeMlStatus().active;
-    detectDisruptions(db, shapesByLine, timetable, feedReads, Date.now());
+    const now = Date.now();
+    lineAlerts = alertLines(
+      detectDisruptions(db, shapesByLine, timetable, feedReads, now),
+      now,
+    );
   } catch (e) {
     console.error("suivi ML / perturbations :", (e as Error).message);
   }
@@ -1316,6 +1323,11 @@ app.delete("/api/favorites/:kind/:code", (req, res) => {
   if (!user) return void res.status(401).json({ error: "non connecté" });
   removeFavorite(db, user.id, req.params.kind, req.params.code);
   res.json(listFavorites(db, user.id));
+});
+
+// Perturbations confirmées en cours (lineAlerts.ts), celles dont les lignes favorites sont alertées.
+app.get("/api/line-alerts", (_, res) => {
+  res.json(lineAlerts);
 });
 
 // Notifications (notifications.ts), avec ou sans compte. Une route qui en a besoin retrouve l'appareil avec `deviceOf(db, req.body)`.

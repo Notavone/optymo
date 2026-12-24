@@ -1,10 +1,11 @@
 import { type FormEvent, useState } from "react";
-import { HttpError } from "../lib/api.ts";
+import { HttpError, type Line } from "../lib/api.ts";
 import { signIn, signOut, useFavorites, useUsername } from "../lib/favorites.ts";
 import { href } from "../lib/route.ts";
+import FavoriteLines from "../components/FavoriteLines.tsx";
 import ThemeSettings from "../components/ThemeSettings.tsx";
 import NotificationSettings from "../components/NotificationSettings.tsx";
-import { card, primary, secondary, textLink } from "../components/ui.tsx";
+import { card, type Colors, primary, secondary, textLink } from "../components/ui.tsx";
 
 const ERRORS: Record<number, string> = {
   400: "Pseudo ou mot de passe non accepté : vérifiez leur longueur et les caractères du pseudo.",
@@ -15,7 +16,8 @@ const ERRORS: Record<number, string> = {
 const message = (e: unknown) =>
   (e instanceof HttpError && ERRORS[e.status]) || "Le serveur ne répond pas. Vérifiez votre connexion, puis réessayez.";
 
-export default function AccountView({ signup }: { signup: boolean }) {
+export default function AccountView({ page, lines, colors }: { page?: string; lines: Line[]; colors: Colors }) {
+  const signup = page === "inscription";
   const username = useUsername();
   return (
     <div className="mx-auto max-w-md p-4 lg:py-6">
@@ -24,6 +26,7 @@ export default function AccountView({ signup }: { signup: boolean }) {
         : username === null
         ? <AuthForm key={String(signup)} signup={signup} />
         : <Profile username={username} />}
+      <FavoriteLines lines={lines} colors={colors} focus={page === "lignes"} />
       <ThemeSettings />
       <NotificationSettings />
     </div>
@@ -54,7 +57,7 @@ function AuthForm({ signup }: { signup: boolean }) {
   return (
     <form className={card} onSubmit={submit}>
       <h2 className="text-2xl">{signup ? "Créer un compte" : "Se connecter"}</h2>
-      <p className="mt-1 text-ardoise">Retrouvez vos arrêts et stations favoris sur tous vos appareils. Ceux de ce navigateur seront ajoutés au compte.</p>
+      <p className="mt-1 text-ardoise">Retrouvez vos arrêts, stations et lignes favoris sur tous vos appareils. Ceux de ce navigateur seront ajoutés au compte.</p>
 
       <label htmlFor="username" className="mt-5 mb-1.5 block font-semibold">Pseudo</label>
       <input id="username" value={name} onChange={(e) => setName(e.target.value)} required minLength={3} maxLength={30}
