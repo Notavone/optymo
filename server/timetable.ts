@@ -15,11 +15,16 @@ const LATE_MATCH_MS = 25 * 60_000; // le même pour un bus très en retard, qui 
 const EARLY_MS = 3 * 60_000;
 
 type StopTime = { arr: number; dep: number; first: boolean }; // secondes depuis minuit du jour de service
+/** Accès en fauteuil selon le GTFS ; null : inconnu. */
+export type Accessible = boolean | null;
+const accessible = (v: string): Accessible =>
+  v === "1" ? true : v === "2" ? false : null;
 export type GtfsStop = {
   nom: string;
   lat: number;
   lng: number;
   code: string | null; // le nôtre (`ar=`), null s'il nous est inconnu
+  accessible?: Accessible; // absent pour une station (regroupement de quais) : aucun bus ne s'y arrête
 };
 export type GtfsTrip = {
   id: string;
@@ -33,6 +38,7 @@ export type GtfsTrip = {
   course: string; // destination comme Optymo l'affiche (`courseName`)
   dep: number; // départ et fin de la course, même si nous ne connaissons pas ces arrêts
   end: number;
+  accessible?: Accessible;
   next?: GtfsTrip; // course suivante du même bus, si nous en connaissons le tracé
 };
 export type Timetable = {
@@ -205,7 +211,11 @@ export async function parseGtfs(
     x.split(":").reduce((s, n) => s * 60 + Number(n), 0);
   const stops: GtfsStop[] = [];
   const stopRank = new Map<string, number>(); // stop_id -> rang dans `stops`
-  for (const s of csv(f.get("stops.txt") ?? "")) {
+  const rows = csv(f.get("stops.txt") ?? "");
+  const own = new Map(
+    rows.map((s) => [s.stop_id, accessible(s.wheelchair_boarding)]),
+  );
+  for (const s of rows) {
     let best: string | null = null, bd = STOP_MATCH_M;
     for (const o of ourStops) {
       const d = haversineDistance(s.stop_lat, s.stop_lon, o.lat, o.lng);
@@ -217,6 +227,10 @@ export async function parseGtfs(
       lat: Number(s.stop_lat),
       lng: Number(s.stop_lon),
       code: best,
+      // Sans indication, un quai prend celle de sa station (règle du GTFS).
+      accessible: Number(s.location_type)
+        ? undefined
+        : own.get(s.stop_id) ?? own.get(s.parent_station) ?? null,
     });
   }
   const drawn = gtfsPaths(f.get("shapes.txt") ?? "", () => true);
@@ -257,6 +271,7 @@ export async function parseGtfs(
       course: names.get(nk) ?? t.trip_headsign,
       dep: Infinity,
       end: 0,
+      accessible: accessible(t.wheelchair_accessible),
     };
     byId.set(t.trip_id, trip);
     if (!t.block_id) continue;
@@ -306,6 +321,17 @@ export async function parseGtfs(
     dates: csv(f.get("calendar_dates.txt") ?? ""),
     active: new Map(),
   } as Timetable;
+}
+
+/** Accès en fauteuil à chacun de nos arrêts : null si l'un de ses quais est inconnu ou s'ils ne disent pas tous la même chose. */
+export function stopAccess(tt: Timetable) {
+  const out = new Map<string, Accessible>();
+  for (const { code, accessible } of tt.stops) {
+    if (!code || accessible === undefined) continue;
+    const same = !out.has(code) || out.get(code) === accessible;
+    out.set(code, same ? accessible : null);
+  }
+  return out;
 }
 
 /**

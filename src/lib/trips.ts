@@ -1,23 +1,24 @@
 import { useEffect, useState } from "react";
-import { MAX_TRANSFERS, type Trip, TRIP_MODES, type TripAnswer, type TripLeg, type TripMode } from "../../shared/trips.ts";
+import { MAX_TRANSFERS, modesFor, type Trip, TRIP_MODES, type TripAnswer, type TripLeg, type TripMode } from "../../shared/trips.ts";
 import { HttpError, postJson } from "./api.ts";
 import { locate, locateError } from "./geolocate.ts";
 import { type Place, placeKey, placeOf } from "./places.ts";
 import { href } from "./route.ts";
 
 /** `at` : heure choisie, au format d'un champ datetime-local. */
-export type TripOptions = { when: "now" | "leave" | "arrive"; at: string; modes: TripMode[]; maxTransfers: number };
+export type TripOptions = { when: "now" | "leave" | "arrive"; at: string; modes: TripMode[]; maxTransfers: number; wheelchair: boolean };
 // Gardées d'une recherche à l'autre, comme le cadrage de la carte.
-let saved: TripOptions = { when: "now", at: "", modes: ["bus", "velo", "pied"], maxTransfers: 2 };
+let saved: TripOptions = { when: "now", at: "", modes: ["bus", "velo", "pied"], maxTransfers: 2, wheelchair: false };
 // Le dernier trajet ouvert, avec ses rues. On en a besoin en chemin, quand il n'est plus proposé ou que le réseau manque.
 let opened: { key: string; trip: Trip; paths: TripAnswer["paths"]; at: number } | null = null;
 
 /** Les options dans l'adresse de la page, pour qu'un lien ou un rechargement refasse la même recherche. */
-const optionsKey = ({ when, at, modes, maxTransfers }: TripOptions) => [when, when === "now" ? "" : at, modes.join("-"), maxTransfers].join("_");
+const optionsKey = ({ when, at, modes, maxTransfers, wheelchair }: TripOptions) =>
+  [when, when === "now" ? "" : at, modes.join("-"), maxTransfers, ...(wheelchair ? ["fauteuil"] : [])].join("_");
 function optionsOf(key: string | undefined): TripOptions | null {
-  const [, when, at, modes, n] = key?.match(/^(now|leave|arrive)_([\dT:-]*)_([a-z-]*)_(\d)$/) ?? [];
+  const [, when, at, modes, n, wheelchair] = key?.match(/^(now|leave|arrive)_([\dT:-]*)_([a-z-]*)_(\d)(_fauteuil)?$/) ?? [];
   if (!when || Number(n) > MAX_TRANSFERS || (when !== "now" && isNaN(Date.parse(at)))) return null;
-  return { when: when as TripOptions["when"], at, modes: TRIP_MODES.filter((m) => modes.split("-").includes(m)), maxTransfers: Number(n) };
+  return { when: when as TripOptions["when"], at, modes: TRIP_MODES.filter((m) => modes.split("-").includes(m)), maxTransfers: Number(n), wheelchair: wheelchair !== undefined };
 }
 
 const MIN = 60_000;
@@ -64,7 +65,7 @@ export function useTrips(parts: string[] | null) {
   const [busy, setBusy] = useState(false);
   const [state, setState] = useState<{ key: string; answer: TripAnswer | null; at: number | null; error: string | null }>({ key: "", answer: null, at: null, error: null });
   const same = from !== null && placeKey(from) === placeKey(to);
-  const ask = from && to && !same && options.modes.length > 0;
+  const ask = from && to && !same && modesFor(options.modes, options.wheelchair).length > 0;
   const key = ask ? JSON.stringify([from, to, options]) : "";
   useEffect(() => { if (parts) saved = options; });
   useEffect(() => {
@@ -73,9 +74,9 @@ export function useTrips(parts: string[] | null) {
     setBusy(true);
     (async () => {
       const [a, b] = [await pointOf(from!), await pointOf(to!)];
-      const { when, at, modes, maxTransfers } = options;
+      const { when, at, modes, maxTransfers, wheelchair } = options;
       return postJson<TripAnswer>("/api/trips", {
-        from: a, to: b, modes, maxTransfers, arriveBy: when === "arrive", at: (when === "now" ? new Date() : new Date(at)).toISOString(),
+        from: a, to: b, modes, maxTransfers, wheelchair, arriveBy: when === "arrive", at: (when === "now" ? new Date() : new Date(at)).toISOString(),
       });
     })().then(
       (answer) => { if (!closed) setState({ key, answer, at: Date.now(), error: null }); },
@@ -91,7 +92,7 @@ export function useTrips(parts: string[] | null) {
   const fresh = key !== "" && state.key === key;
   const answer = fresh ? state.answer : null;
   const found = answer?.trips.find((t) => t.id === id);
-  const openKey = JSON.stringify([from, to, id]);
+  const openKey = JSON.stringify([from, to, id, options.wheelchair]);
   if (found) opened = { key: openKey, trip: found, paths: answer!.paths, at: state.at! };
   const shown = opened?.key === openKey ? opened : null;
   /** Départs suivants (1) ou précédents (-1) : juste après ceux de la liste, ou une heure de l'autre côté. */
@@ -131,6 +132,7 @@ export function warnings(trip: Trip): string[] {
       if (l.to.places.count !== null && l.to.places.count <= FEW) out.push("Peu de places pour le vélo");
     }
   }
+  if (trip.legs.some((l) => l.unsure)) out.push("Accès en fauteuil non garanti");
   if (trip.disruptions.length) out.push(`Perturbation ligne ${[...new Set(trip.disruptions.map((d) => d.ligne))].join(", ")}`);
   return out;
 }

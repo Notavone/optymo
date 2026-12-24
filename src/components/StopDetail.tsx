@@ -5,7 +5,7 @@ import { HttpError, type Line, type Next, nextUrl, postJson, time, useNow, usePo
 import { useShownAlong } from "./BusMarker.tsx";
 import { StopLine } from "./LineStops.tsx";
 import { href } from "../lib/route.ts";
-import { type Colors, LineBadge, secondary, Updated } from "./ui.tsx";
+import { type Colors, Icon, LineBadge, secondary, Updated } from "./ui.tsx";
 
 const SPAN = 30; // minutes couvertes par la frise
 
@@ -119,8 +119,8 @@ function Report({ code, pupitre, min, reload }: { code: string; pupitre: string;
 }
 
 /** Prochains passages à un arrêt : la frise puis la liste. Partagé par la carte et la page Arrêts. */
-export default function StopDetail({ code, arrivals, lines, colors, bus, onMap = false }: {
-  code: string; arrivals: Arrivals; lines: Line[]; colors: Colors; bus?: string; onMap?: boolean;
+export default function StopDetail({ code, accessible, arrivals, lines, colors, bus, onMap = false }: {
+  code: string; accessible?: boolean | null; arrivals: Arrivals; lines: Line[]; colors: Colors; bus?: string; onMap?: boolean;
 }) {
   const now = useNow();
   const shownAlong = useShownAlong();
@@ -142,6 +142,12 @@ export default function StopDetail({ code, arrivals, lines, colors, bus, onMap =
   return (
     <div className="space-y-4">
       <Updated at={at} />
+      {accessible !== undefined && (
+        <p className="flex items-start gap-1.5 text-sm text-ardoise">
+          <Icon name="fauteuil" />
+          {accessible ? "Accessible en fauteuil" : accessible === false ? "Non accessible en fauteuil" : "Accès en fauteuil inconnu"} (horaires officiels d'Optymo)
+        </p>
+      )}
       <StopLine code={code} lines={lines} colors={colors} onMap={onMap} bus={bus} place={next.data?.place ?? null}
         coming={rows.find((r) => r.ours)?.ours?.shape_id} ready={!loading && (!bus || next.data !== null || next.error !== null)} />
       {searching && <p className="py-6 text-ardoise" role="status">Recherche des prochains bus…</p>}

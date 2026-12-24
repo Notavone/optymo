@@ -9,6 +9,7 @@ import {
   type Mode,
   route,
   type Streets,
+  verified,
 } from "./streets.ts";
 
 // Repère en mètres autour de Belfort : x vers l'est, y vers le nord.
@@ -68,6 +69,40 @@ Deno.test("sens unique : respecté à vélo dans les deux sens et à rebours, ig
   assertEquals(meters(s, "bike", EAST, [100, 100]), 400);
   assertEquals(meters(s, "bike", [0, 50], EAST), 250);
   assertEquals(meters(s, "bike", EAST, [0, 50]), 550);
+});
+
+Deno.test("fauteuil : ni escaliers ni voie dite non accessible, le reste comme à pied", () => {
+  for (const [tag, value] of [["highway", "steps"], ["wheelchair", "no"]]) {
+    const s = block({ [tag]: value });
+    assertEquals(meters(s, "foot", [0, 0], [300, 0]), 300);
+    assertEquals(meters(s, "wheel", [0, 0], [300, 0]), 500);
+  }
+  for (const wheelchair of ["yes", "limited"]) {
+    assertEquals(meters(block({ wheelchair }), "wheel", WEST, EAST), DIRECT);
+  }
+});
+
+Deno.test("fauteuil : lieu sur un escalier ou un îlot, le bout de chemin jusqu'à la rue n'est pas vérifié", () => {
+  const s = buildStreets([
+    way([[1, 0, 0], [2, 300, 0], [3, 300, 100], [4, 0, 100], [1, 0, 0]]),
+    way([[2, 300, 0], [5, 340, 0]], { highway: "steps" }),
+    way([[5, 340, 0], [6, 380, 0]], { highway: "footway" }), // au bout de l'escalier, sans autre accès
+    way([[4, 0, 100], [7, 0, 140]], { highway: "footway", wheelchair: "no" }),
+    way([[8, 150, 40], [9, 150, 60]], { highway: "steps" }), // relié à rien, même à pied
+    way([[10, 50, 3], [11, 90, 3]], { highway: "footway" }), // trottoir que la carte ne relie pas à la rue
+    way([[12, 50, 20], [13, 90, 20]], { highway: "footway" }), // îlot loin de la rue
+  ]);
+  const sur = (p: XY) => verified(s, anchor(s, "wheel", at(...p)));
+  assertEquals(sur([100, 5]), true);
+  assertEquals(sur([100, -60]), true); // en retrait de la rue, sans rien de plus proche
+  assertEquals(sur([300, 0]), true); // au pied de l'escalier
+  assertEquals(sur([320, 2]), false); // sur l'escalier
+  assertEquals(sur([360, 2]), false); // sur l'îlot
+  assertEquals(sur([2, 130]), false); // voie dite non accessible
+  assertEquals(sur([150, 50]), false);
+  assertEquals(sur([70, 4]), true);
+  assertEquals(sur([70, 20]), false);
+  assertEquals(verified(s, null), false); // aucune rue à moins de 300 m
 });
 
 Deno.test("sens unique : contresens cyclables, sens inversé et ronds-points", () => {

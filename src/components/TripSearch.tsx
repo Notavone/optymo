@@ -1,5 +1,5 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
-import { MAX_TRANSFERS, type Trip, type TripMode } from "../../shared/trips.ts";
+import { MAX_TRANSFERS, modesFor, type Trip, type TripMode } from "../../shared/trips.ts";
 import { type BikeStation, type Stop, time } from "../lib/api.ts";
 import { findPlaces, FOUND_HERE, type Found, type Place, useAddresses } from "../lib/places.ts";
 import { href } from "../lib/route.ts";
@@ -47,9 +47,10 @@ function PlaceField({ label, icon, place, stops, bikes, to, onEditing }: {
   );
 }
 
-const toggleClass = "flex min-h-11 items-center justify-center gap-1.5 rounded-md border border-trait px-2 font-semibold text-ardoise hover:bg-azur-50 aria-pressed:border-azur-600 aria-pressed:bg-azur-50 aria-pressed:text-azur-700";
+const toggleClass = "flex min-h-11 items-center justify-center gap-1.5 rounded-md border border-trait px-2 font-semibold text-ardoise hover:bg-azur-50 aria-pressed:border-azur-600 aria-pressed:bg-azur-50 aria-pressed:text-azur-700 disabled:opacity-50";
 
 function Options({ options, change }: Pick<Trips, "options" | "change">) {
+  const { wheelchair } = options, modes = modesFor(options.modes, wheelchair);
   return (
     <div className="space-y-3">
       <div role="group" aria-label="Quand" className="grid grid-cols-3 gap-2">
@@ -64,16 +65,24 @@ function Options({ options, change }: Pick<Trips, "options" | "change">) {
       )}
       <div role="group" aria-label="Se déplacer avec" className="grid grid-cols-2 gap-2">
         {MODES.map(({ mode, label, icon }) => {
-          const on = options.modes.includes(mode);
+          const on = modes.includes(mode);
           return (
-            <button key={mode} type="button" aria-pressed={on} className={toggleClass}
+            <button key={mode} type="button" aria-pressed={on} disabled={!modesFor([mode], wheelchair).length} className={toggleClass}
               onClick={() => change({ modes: on ? options.modes.filter((m) => m !== mode) : [...options.modes, mode] })}>
               <Icon name={icon} />{label}
             </button>
           );
         })}
       </div>
-      {options.modes.length === 0 && <p role="alert" className="text-vide">Choisissez au moins un mode.</p>}
+      <button type="button" aria-pressed={wheelchair} className={`${toggleClass} w-full`} onClick={() => change({ wheelchair: !wheelchair })}>
+        <Icon name="fauteuil" />Accessible en fauteuil
+      </button>
+      {wheelchair && (
+        <p className="text-sm text-ardoise">
+          Vélos non proposés. Accès des arrêts et des bus d'après les horaires officiels d'Optymo, escaliers évités d'après OpenStreetMap.
+        </p>
+      )}
+      {modes.length === 0 && <p role="alert" className="text-vide">Choisissez au moins un mode.</p>}
       {options.modes.includes("bus") && (
         <select aria-label="Correspondances" value={options.maxTransfers} onChange={(e) => change({ maxTransfers: Number(e.target.value) })}
           className="h-11 w-full rounded-md border border-trait bg-surface px-3">
@@ -84,10 +93,11 @@ function Options({ options, change }: Pick<Trips, "options" | "change">) {
   );
 }
 
-const summary = ({ when, at, modes, maxTransfers }: TripOptions) => [
+const summary = ({ when, at, modes, maxTransfers, wheelchair }: TripOptions) => [
   when === "now" ? "Maintenant" : `${when === "leave" ? "Partir" : "Arriver"} ${[dayOf(at), time(at)].filter(Boolean).join(" ")}`,
-  MODES.filter((m) => modes.includes(m.mode)).map((m) => m.label).join(", ") || "Aucun mode",
+  MODES.filter((m) => modesFor(modes, wheelchair).includes(m.mode)).map((m) => m.label).join(", ") || "Aucun mode",
   ...(modes.includes("bus") ? [transfers(maxTransfers)] : []),
+  ...(wheelchair ? ["Accessible en fauteuil"] : []),
 ].join(" · ");
 
 function Result({ trip, to, colors }: { trip: Trip; to: string; colors: Colors }) {

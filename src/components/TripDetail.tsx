@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import type { BusLeg, Expected, Trip, TripLeg } from "../../shared/trips.ts";
+import type { BusLeg, Expected, Trip, TripLeg, Unsure } from "../../shared/trips.ts";
 import { time } from "../lib/api.ts";
 import { href } from "../lib/route.ts";
 import { dayOf, duration, FEW, minutes } from "../lib/trips.ts";
@@ -10,6 +10,18 @@ const meters = (m: number) => m < 1000 ? `${Math.round(m / 10) * 10} m` : `${(m 
 
 function Warning({ children }: { children: ReactNode }) {
   return <p className="mt-1 flex items-start gap-1.5 text-sm font-semibold text-vide"><Icon name="attention" className="mt-0.5 size-4" /><span>{children}</span></p>;
+}
+
+const UNSURE: Record<Exclude<Unsure, "path">, string> = { bus: "ce bus", on: "l'arrêt de montée", off: "l'arrêt de descente" };
+/** En fauteuil : ce dont l'accès est inconnu à cette étape. */
+function Access({ unsure }: { unsure?: Unsure[] }) {
+  if (!unsure) return null;
+  const names = unsure.flatMap((u) => u === "path" ? [] : [UNSURE[u]]);
+  return (
+    <Warning>
+      {names.length ? `Accès en fauteuil non garanti : aucune information sur ${new Intl.ListFormat("fr").format(names)}` : "Accès en fauteuil non vérifié sur ce chemin"}
+    </Warning>
+  );
 }
 
 /** « 4 vélos prévus », « d'habitude 4 vélos »… En rouge s'il en reste peu. */
@@ -28,9 +40,10 @@ function Bus({ leg, first, colors }: { leg: BusLeg; first: boolean; colors: Colo
       <p className="flex items-center gap-2"><LineBadge ligne={leg.ligne} colors={colors} className="size-8" /><b className="leading-tight">vers {leg.course}</b></p>
       <p className="mt-1">Monter à {name(on)}</p>
       <p className="text-sm text-ardoise">{leg.pupitre ? "Notre prévision, bus suivi en direct" : "Horaire théorique"}</p>
+      <Access unsure={leg.unsure} />
       {leg.tight && <Warning>{first ? "Départ juste" : "Correspondance serrée"} : {minutes(leg.margin)} min</Warning>}
       {leg.next && (
-        <p className="text-sm text-ardoise">Si vous le ratez : ligne {leg.next.ligne}, {when(leg.next.at)}</p>
+        <p className="text-sm text-ardoise">Si vous le ratez : ligne {leg.next.ligne}, {when(leg.next.at)}{leg.next.unsure && " (accès en fauteuil non garanti)"}</p>
       )}
       {leg.stops.length > 2 ? (
         <details className="my-1">
@@ -67,6 +80,7 @@ function Step({ leg, first, colors }: { leg: TripLeg; first: boolean; colors: Co
         <span>{leg.kind === "walk" ? "Marcher" : "Rouler avec votre vélo"} jusqu'à <b>{leg.to ?? "l'arrivée"}</b></span>
       </p>
       <p className="text-sm text-ardoise">{length}</p>
+      <Access unsure={leg.unsure} />
     </>
   );
 }

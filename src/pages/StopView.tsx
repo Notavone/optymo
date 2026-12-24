@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { MapContainer, CircleMarker, TileLayer } from "react-leaflet";
 import { minutesTo, useArrivals } from "../lib/arrivals.ts";
-import { type Bus, type Line, norm, type Prediction, type Stop, useNow, usePoll } from "../lib/api.ts";
+import { type Bus, type Line, norm, type Prediction, type Stop, useNow, usePoll, useStops } from "../lib/api.ts";
 import BusMarker from "../components/BusMarker.tsx";
 import { useFavorites } from "../lib/favorites.ts";
 import LineLayer from "../components/LineLayer.tsx";
@@ -64,7 +64,7 @@ function StopPage({ stop, lines, colors }: { stop: Stop; lines: Line[]; colors: 
           <h2 className="pt-1 text-3xl leading-tight">{stop.nom}</h2>
           <FavoriteButton kind="stops" code={stop.code} name={stop.nom} />
         </header>
-        <StopDetail code={stop.code} arrivals={arrivals} lines={lines} colors={colors} />
+        <StopDetail code={stop.code} accessible={stop.accessible} arrivals={arrivals} lines={lines} colors={colors} />
       </div>
       <MiniMap stop={stop} lines={lines} buses={buses ?? []} coming={coming} colors={colors} />
       <p className="max-w-prose text-sm text-ardoise">
@@ -77,7 +77,7 @@ function StopPage({ stop, lines, colors }: { stop: Stop; lines: Line[]; colors: 
 
 export default function StopView({ code, lines, colors }: { code: string | null; lines: Line[]; colors: Colors }) {
   const [q, setQ] = useState("");
-  const { data: stops, error } = usePoll<Stop[]>("/api/stops");
+  const { data: stops, error } = useStops();
   const favorites = useFavorites().stops;
   const current = stops?.find((s) => s.code === code);
   const favStops = favorites.flatMap((c) => stops?.find((s) => s.code === c) ?? []);

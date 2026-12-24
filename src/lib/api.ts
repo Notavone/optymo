@@ -3,7 +3,8 @@ import { useEffect, useState } from "react";
 export type LatLng = { lat: number | string; lng: number | string };
 /** `along` : distance (m) de l'arrêt le long de `path`. */
 export type Line = { shape_id: string; ligne: string; color: string; path: LatLng[]; stops: { code: string; nom: string; along: number }[] };
-export type Stop = { code: string; nom: string; lat: number; lng: number };
+/** `accessible` : en fauteuil, null si inconnu, absent tant que le serveur n'a pas l'horaire officiel. */
+export type Stop = { code: string; nom: string; lat: number; lng: number; accessible?: boolean | null };
 export type Bus = {
   pupitre: string; ligne: string; course: string; horodate: string;
   lat: number; lng: number; icone: string; prev: { lat: number; lng: number; horodate: string } | null;
@@ -141,6 +142,18 @@ export function usePoll<T>(url: string | null, everyMs = 0, keep = false) {
   }, [url, everyMs, keep, rev]);
   const fresh = state.url === url || (keep && url !== null);
   return { data: fresh ? state.data : null, at: fresh ? state.at : null, error: fresh ? state.error : null, reload: () => setRev((r) => r + 1) };
+}
+
+/** Arrêts, redemandés tant que le serveur, qui vient de démarrer, n'a pas leur accès en fauteuil. */
+export function useStops() {
+  const { data, error, reload } = usePoll<Stop[]>("/api/stops");
+  const wait = data?.[0] !== undefined && data[0].accessible === undefined;
+  useEffect(() => {
+    if (!wait) return;
+    const id = setInterval(reload, 15_000);
+    return () => clearInterval(id);
+  }, [wait]);
+  return { data, error };
 }
 
 /** L'heure actuelle, rafraîchie toutes les `everyMs` : fait avancer les comptes à rebours entre deux requêtes. */

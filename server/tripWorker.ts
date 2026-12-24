@@ -7,13 +7,15 @@ import {
   measure,
   type Measured,
 } from "../shared/geoUtils.ts";
-import type {
-  Expected,
-  Trip,
-  TripAnswer,
-  TripLeg,
-  TripPoint,
-  TripQuery,
+import {
+  type Expected,
+  modesFor,
+  type Trip,
+  type TripAnswer,
+  type TripLeg,
+  type TripPoint,
+  type TripQuery,
+  type Unsure,
 } from "../shared/trips.ts";
 import { openDb } from "./db.ts";
 import {
@@ -45,6 +47,7 @@ import {
   type Mode,
   route,
   type Streets,
+  verified,
 } from "./streets.ts";
 import {
   GTFS_FILE,
@@ -55,7 +58,7 @@ import {
 } from "./timetable.ts";
 
 // Supposées, pas mesurées : un marcheur moyen, un vélo électrique en ville avec ses arrêts aux feux.
-const SPEED = { foot: 4.5 / 3.6, bike: 15 / 3.6 }; // m/s
+const SPEED = { foot: 4.5 / 3.6, wheel: 4.5 / 3.6, bike: 15 / 3.6 }; // m/s
 const TAKE_MS = 2 * 60_000; // décrocher un vélo Optymo
 const DOCK_MS = 60_000; // et le raccrocher
 const DETOUR = 1.3; // chemin réel / vol d'oiseau, quand les rues manquent
@@ -69,7 +72,7 @@ const WALK_MAX_M = 5000; // à pied de bout en bout, sauf si c'est le seul mode 
 const WALK_ONLY_MAX_M = 15_000;
 const OWN_MAX_M = 30_000;
 
-type Spot = TripPoint & { foot: Anchor | null; bike: Anchor | null };
+type Spot = TripPoint & Record<Mode, Anchor | null> & { verified: boolean }; // `verified` : voir streets.ts
 type Station = Spot & { code: string; nom: string };
 type Ready = {
   tt: Timetable;
@@ -77,6 +80,7 @@ type Ready = {
   stops: Spot[];
   stations: Station[];
   net: Net;
+  wheelNet: Net; // en fauteuil
   paths: Map<string, Measured>; // tracé à dessiner, par `shape_id` (le nôtre), sinon par tracé du GTFS
 };
 
@@ -85,12 +89,18 @@ let timetable: Timetable | null = null; // le dernier reçu
 let ready: Ready | null = null;
 let streets: { key: string; value: Streets } | null = null;
 
-const spot = (s: Streets | null, { lat, lng }: TripPoint): Spot => ({
-  lat,
-  lng,
-  foot: s && anchor(s, "foot", { lat, lng }),
-  bike: s && anchor(s, "bike", { lat, lng }),
-});
+function spot(s: Streets | null, { lat, lng }: TripPoint): Spot {
+  const at = (mode: Mode) => s && anchor(s, mode, { lat, lng });
+  const wheel = at("wheel");
+  return {
+    lat,
+    lng,
+    foot: at("foot"),
+    wheel,
+    bike: at("bike"),
+    verified: !!s && verified(s, wheel),
+  };
+}
 
 /** Mètres de `from` à chaque lieu par les rues, à vol d'oiseau majoré si elles manquent ; null au-delà de `max`. */
 function metersTo(
@@ -111,15 +121,16 @@ function metersTo(
 // Arrondie : des fractions de ms, additionnées dans un autre ordre, faisaient arriver un trajet trop tard d'un cheveu.
 const ms = (mode: Mode, meters: number) =>
   Math.round(meters / SPEED[mode] * 1000);
-/** [rang, durée] des lieux à moins de `max` m à pied. */
+/** [rang, durée] des lieux à moins de `max` m à pied ou en fauteuil. */
 const around = (
   s: Streets | null,
   from: Spot,
   to: Spot[],
   max: number,
+  mode: Mode = "foot",
 ): [number, number][] =>
-  metersTo(s, "foot", from, to, max).flatMap((m, i) =>
-    m === null ? [] : [[i, ms("foot", m)]]
+  metersTo(s, mode, from, to, max).flatMap((m, i) =>
+    m === null ? [] : [[i, ms(mode, m)]]
   );
 
 /** Rues sur le disque, relues si l'un des deux fichiers a changé. Sans les chemins, les rues seules. */
@@ -187,6 +198,14 @@ async function build() {
   for (const { seq } of trips) {
     for (let i = 0; i < seq.length; i += 3) used.add(seq[i]);
   }
+  const between = (mode: Mode) =>
+    stops.map((a, i) =>
+      used.has(i)
+        ? around(s, a, stops, BETWEEN_M, mode).filter(([j]) =>
+          j !== i && used.has(j)
+        )
+        : []
+    );
   ready = {
     tt,
     streets: s,
@@ -194,13 +213,7 @@ async function build() {
     stations,
     paths,
     net: {
-      foot: stops.map((a, i) =>
-        used.has(i)
-          ? around(s, a, stops, BETWEEN_M).filter(([j]) =>
-            j !== i && used.has(j)
-          )
-          : []
-      ),
+      foot: between("foot"),
       docks: stations.map((a) =>
         around(s, a, stops, BETWEEN_M).filter(([j]) => used.has(j))
       ),
@@ -212,6 +225,7 @@ async function build() {
         )
       ),
     },
+    wheelNet: { foot: between("wheel"), docks: [], ride: [] },
   };
 }
 
@@ -237,8 +251,9 @@ export function trips(
   now: number,
 ): TripAnswer | null {
   if (!ready) return null;
-  const { tt, streets: s, stops, stations, net, paths } = ready;
-  const has = new Set(q.modes);
+  const { tt, streets: s, stops, stations, net, wheelNet, paths } = ready;
+  const modes = modesFor(q.modes, q.wheelchair), has = new Set(modes);
+  const onFoot: Mode = q.wheelchair ? "wheel" : "foot";
   // « Partir à » une heure passée : maintenant.
   const at = q.arriveBy ? Date.parse(q.at) : Math.max(Date.parse(q.at), now);
 
@@ -248,14 +263,16 @@ export function trips(
   // Un bus en retard peut encore passer après la fin prévue de sa course.
   const runs = !has.has("bus")
     ? []
-    : runsBetween(tt, span[0] - 3600_000, span[1]).map((run) => {
-      const l = byTrip.get(`${run.trip.id}|${run.midnight}`);
-      return l ? withLive(run, l, codes, now) : run;
-    });
+    : runsBetween(tt, span[0] - 3600_000, span[1], q.wheelchair).map(
+      (run) => {
+        const l = byTrip.get(`${run.trip.id}|${run.midnight}`);
+        return l ? withLive(run, l, codes, now) : run;
+      },
+    );
 
   const from = spot(s, q.from), to = spot(s, q.to);
   const access = (p: Spot): Access => ({
-    stops: has.has("bus") ? around(s, p, stops, TO_STOP_M) : [],
+    stops: has.has("bus") ? around(s, p, stops, TO_STOP_M, onFoot) : [],
     stations: has.has("velo") ? around(s, p, stations, TO_STATION_M) : [],
   });
   const direct = (mode: Mode, max: number) => {
@@ -282,14 +299,22 @@ export function trips(
     };
   };
 
+  const spotOf = (p: Place) =>
+    p.kind === "from"
+      ? from
+      : p.kind === "to"
+      ? to
+      : p.kind === "stop"
+      ? stops[p.i]
+      : stations[p.i];
   const journeys = findJourneys({
     runs,
-    net,
+    net: q.wheelchair ? wheelNet : net,
     from: access(from),
     to: access(to),
     walk: direct(
-      "foot",
-      q.modes.join() === "pied" ? WALK_ONLY_MAX_M : WALK_MAX_M,
+      onFoot,
+      modes.join() === "pied" ? WALK_ONLY_MAX_M : WALK_MAX_M,
     ),
     own: has.has("monvelo") ? direct("bike", OWN_MAX_M) : null,
     at,
@@ -301,16 +326,10 @@ export function trips(
     maxBuses: q.maxTransfers + 1,
     bikes: (station, t) => count(station, t).count !== 0,
     places: (station, t) => places(station, t).count !== 0,
+    wheelchair: q.wheelchair ? tt.stops.map((x) => x.accessible) : undefined,
+    unverified: q.wheelchair ? (p) => !spotOf(p).verified : undefined,
   });
 
-  const spotOf = (p: Place) =>
-    p.kind === "from"
-      ? from
-      : p.kind === "to"
-      ? to
-      : p.kind === "stop"
-      ? stops[p.i]
-      : stations[p.i];
   const nameOf = (p: Place) =>
     p.kind === "stop"
       ? tt.stops[p.i].nom
@@ -340,14 +359,21 @@ export function trips(
     return drawn.get(key) ?? drawn.set(key, street(mode, a, b)).get(key)!;
   };
 
+  /** `unsure` : ce dont l'accès en fauteuil est inconnu, absent sans l'option. */
+  const doubts = (known: Partial<Record<Unsure, boolean>>) => {
+    const unsure = (Object.keys(known) as Unsure[]).filter((k) => !known[k]);
+    return q.wheelchair && unsure.length ? { unsure } : {};
+  };
   const legOf = (x: Timed): TripLeg => {
     const times = { start: iso(x.start), end: iso(x.end) };
     if (x.kind === "walk") {
+      const [a, b] = [spotOf(x.from), spotOf(x.to)];
       return {
         kind: "walk",
         ...times,
-        ...draw("foot", spotOf(x.from), spotOf(x.to)),
+        ...draw(onFoot, a, b),
         to: nameOf(x.to),
+        ...doubts({ path: a.verified && b.verified }),
       };
     }
     if (x.kind === "own") {
@@ -386,7 +412,13 @@ export function trips(
           ligne: next.run.trip.ligne,
           course: next.run.trip.course,
           at: iso(next.at),
+          ...(q.wheelchair && !next.run.trip.accessible && { unsure: true }),
         },
+      ...doubts({
+        bus: !!run.trip.accessible,
+        on: !!tt.stops[run.stops[i]].accessible,
+        off: !!tt.stops[run.stops[j]].accessible,
+      }),
     };
   };
   // La date en fait partie : le même bus passe tous les jours, et l'adresse d'un trajet s'envoie.

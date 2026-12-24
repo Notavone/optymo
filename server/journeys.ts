@@ -1,5 +1,6 @@
 import type { Shape } from "./collector.ts";
 import {
+  type Accessible,
   type GtfsTrip,
   serviceDays,
   type Timetable,
@@ -25,6 +26,7 @@ const ENOUGH = 6; // ... ou plus tard, tant qu'il y a moins de trajets en bus qu
 const MAX_WAIT_MS = 6 * 60 * MIN;
 const LONG_MS = 60 * MIN; // entre deux bus : proposé seulement s'il n'y a rien d'autre (la nuit entière, sinon)
 const STEP_MS = 4 * MIN; // au plus une recherche toutes les 4 min de départ : les lignes du centre passent sans arrêt
+const UNSURE_MS = 10 * MIN; // en fauteuil, retard compté (supposé) à un trajet dont un accès est inconnu : un trajet sûr passe devant
 const REACH_MS = 4 * 60 * MIN; // courses examinées d'abord : celles des 4 heures suivantes
 const HORIZON_MS = 12 * 60 * MIN; // puis, s'il n'y a rien (nuit, dimanche), des 12 heures suivantes
 /** Période où chercher des bus et des vélos. */
@@ -43,15 +45,21 @@ export type Run = {
   pupitre: string | null; // bus qui la fait, si nos prévisions remplacent l'horaire
 };
 
-/** Courses qui roulent entre `from` et `until`, à l'horaire théorique. */
-export function runsBetween(tt: Timetable, from: number, until: number) {
+/** Courses qui roulent entre `from` et `until`, à l'horaire théorique ; en fauteuil, sans celles dites non accessibles. */
+export function runsBetween(
+  tt: Timetable,
+  from: number,
+  until: number,
+  wheelchair = false,
+) {
   const trips = new Set([...tt.trips.values(), ...tt.blocks].flat());
   const out: Run[] = [];
   for (const { midnight, services } of serviceDays(tt, from, until)) {
     for (const trip of trips) {
       if (
         !services.has(trip.service) || midnight + trip.end * 1000 < from ||
-        midnight + trip.dep * 1000 > until
+        midnight + trip.dep * 1000 > until ||
+        (wheelchair && trip.accessible === false)
       ) continue;
       const run: Run = {
         trip,
@@ -173,6 +181,8 @@ export type Problem = {
   maxBuses: number;
   bikes: (station: number, t: number) => boolean; // reste-t-il un vélo ?
   places: (station: number, t: number) => boolean; // et une place ?
+  wheelchair?: (Accessible | undefined)[]; // en fauteuil seulement : accès de chaque arrêt
+  unverified?: (p: Place) => boolean; // et lieux d'où l'on ne sait pas si un fauteuil rejoint la rue
 };
 
 export type Place = { kind: "from" | "to" | "stop" | "station"; i: number };
@@ -236,7 +246,8 @@ const START: Place = { kind: "from", i: 0 }, GOAL: Place = { kind: "to", i: 0 };
 /**
  * Façons d'atteindre l'arrivée en partant à `t0`, avec au plus `maxBuses` bus et un vélo Optymo. À chaque arrêt on garde la
  * meilleure : la plus tôt, une minute de marche comptant `effort` minutes de plus. Elle se cherche à part selon que le vélo
- * a déjà servi ou non.
+ * a déjà servi ou non. En fauteuil, ni montée ni descente à un arrêt non accessible ; `sure` écarte aussi les
+ * accès inconnus et les marches non vérifiées, sauf celles des deux bouts du trajet, que rien n'évite.
  */
 function search(
   sp: Space,
@@ -245,7 +256,12 @@ function search(
   p: Problem,
   effort: number,
   banned?: string,
+  sure = false,
 ): Label[] {
+  const access = p.wheelchair;
+  // Un lieu à l'arrêt même (0 ms) ne demande aucune marche.
+  const avoid = (stop: number, ms: number) =>
+    sure && ms > 0 && !!p.unverified?.({ kind: "stop", i: stop });
   const cost = (l: Label) => l.t + effort * l.walk;
   const ends: Label[] = [];
   const best = () => [new Map<number, number>(), new Map<number, number>()];
@@ -315,6 +331,7 @@ function search(
   let fresh: Fresh = [new Map(), new Map()];
   if (p.bus) {
     for (const [stop, ms] of sp.from.stops) {
+      if (avoid(stop, ms)) continue;
       reach(fresh, 0, stop, walk(origin, START, { kind: "stop", i: stop }, ms));
     }
   }
@@ -327,9 +344,13 @@ function search(
       if (!fresh[b].size) continue;
       for (const { run, stops, arr, dep } of runs) {
         if (run.trip.ligne === banned) continue;
+        if (sure && !run.trip.accessible) continue;
         let on: Label | null = null, i = 0;
         for (let k = 0; k < stops.length; k++) {
           const stop = stops[k];
+          if (access && (sure ? !access[stop] : access[stop] === false)) {
+            continue;
+          }
           if (on) { // NaN (arrêt passé) : comparaison fausse
             const t: number = arr[k] + sp.alight, c = t + effort * on.walk;
             if (beats(off, b, stop, c)) {
@@ -350,9 +371,12 @@ function search(
       for (const [stop, l] of downs[b]) {
         const place: Place = { kind: "stop", i: stop };
         const ms = goal.get(stop);
-        if (ms !== undefined) ends.push(walk(l, place, GOAL, ms));
+        if (ms !== undefined && !avoid(stop, ms)) {
+          ends.push(walk(l, place, GOAL, ms));
+        }
         reach(next, b, stop, l);
         for (const [to, ms] of sp.net.foot[stop]) {
+          if (avoid(stop, ms) || avoid(to, ms)) continue;
           reach(next, b, to, walk(l, place, { kind: "stop", i: to }, ms));
         }
       }
@@ -405,6 +429,7 @@ export type Journey = {
   bike: number;
   buses: number;
   tight: boolean;
+  unsure: number; // en fauteuil : 1 si l'accès d'une course ou d'un arrêt est inconnu, 1 de plus si une marche n'est pas vérifiée
   lines: string;
 };
 
@@ -436,6 +461,7 @@ function schedule(steps: Step[], p: Problem): Journey | null {
 
 function timed(steps: Step[], start: number, p: Problem): Journey | null {
   let t = start, last: Run | null = null;
+  let unknown = false, unverified = false;
   const j: Journey = {
     key: "",
     steps: [],
@@ -445,6 +471,7 @@ function timed(steps: Step[], start: number, p: Problem): Journey | null {
     bike: 0,
     buses: 0,
     tight: false,
+    unsure: 0,
     lines: "",
   };
   for (const s of steps) {
@@ -462,10 +489,15 @@ function timed(steps: Step[], start: number, p: Problem): Journey | null {
       last = s.run;
       j.buses++;
       j.tight ||= tight;
+      unknown ||= !!p.wheelchair &&
+        !(s.run.trip.accessible && p.wheelchair[s.run.stops[s.i]] &&
+          p.wheelchair[s.run.stops[s.j]]);
       j.lines += `${s.run.trip.ligne}>`;
       j.key += `${s.run.trip.id}@${s.i}-${s.j}|`;
-    } else if (s.kind === "walk") j.walk += s.ms;
-    else {
+    } else if (s.kind === "walk") {
+      j.walk += s.ms;
+      unverified ||= !!p.unverified?.(s.from) || !!p.unverified?.(s.to);
+    } else {
       j.bike += s.ms;
       j.lines += `${s.kind}>`;
       j.key += s.kind === "bike" ? `velo@${s.from}-${s.to}|` : "monvelo|";
@@ -478,14 +510,16 @@ function timed(steps: Step[], start: number, p: Problem): Journey | null {
     j.steps.push({ ...s, start: from, end: t, margin, tight });
   }
   j.end = t;
+  j.unsure = Number(unknown) + Number(unverified);
   j.key ||= "pied";
   return p.arriveBy && t > p.at ? null : j;
 }
 
+const doubt = (j: Journey) => j.unsure * UNSURE_MS;
 /** Classement (ms) : arriver tôt, ou partir tard ; puis durer peu, marcher peu, changer peu, sans correspondance serrée. */
 const scoreOf = (j: Journey, p: Problem) =>
   (p.arriveBy ? -j.start : j.end) + 0.2 * (j.end - j.start) + 0.5 * j.walk +
-  5 * MIN * j.buses + (j.tight ? 3 * MIN : 0);
+  5 * MIN * j.buses + (j.tight ? 3 * MIN : 0) + doubt(j);
 
 const rides = (j: Journey) => j.buses + (j.bike ? 1 : 0);
 /**
@@ -494,7 +528,7 @@ const rides = (j: Journey) => j.buses + (j.bike ? 1 : 0);
  * pour revenir, n'aide pas. Marcher une minute de plus se justifie dès 10 min gagnées. Avec les mêmes lignes, à une minute
  * d'arrivée (« arriver à » : de départ), trois de l'autre bout et deux de marche près : la même course prise un arrêt plus
  * loin n'est pas une autre proposition. Pédaler plus longtemps ne compte pas si cela épargne autant de marche : rendre le vélo
- * tôt pour finir à pied n'aide pas.
+ * tôt pour finir à pied n'aide pas. En fauteuil, un trajet à l'accès incertain n'en écarte pas un sûr.
  */
 function beaten(a: Journey, b: Journey, arriveBy: boolean) {
   const same = a.lines === b.lines, more = rides(a) - rides(b);
@@ -510,10 +544,10 @@ function beaten(a: Journey, b: Journey, arriveBy: boolean) {
   return inTime && b.buses <= a.buses && !b.lines.includes("own") &&
     (!b.bike || a.bike > 0) && b.walk <= a.walk + effort &&
     b.bike <= a.bike + effort + Math.max(0, a.walk - b.walk) &&
-    (!b.tight || a.tight);
+    (!b.tight || a.tight) && b.unsure <= a.unsure;
 }
 
-/** Trajets proposés, le plus tôt arrivé d'abord (« arriver à » : le plus tard parti). */
+/** Trajets proposés, le plus tôt arrivé d'abord (« arriver à » : le plus tard parti) ; en fauteuil, les sûrs avec de l'avance. */
 export function findJourneys(p: Problem): Journey[] {
   const sp = spaceOf(p), found = new Map<string, Journey>();
   const t0 = p.arriveBy ? -p.at : p.at;
@@ -549,7 +583,9 @@ export function findJourneys(p: Problem): Journey[] {
       !(arr.at(-1)! < t || dep[0] > t + REACH_MS)
     );
     const go = (runs: Space["runs"]) =>
-      [0, 1].flatMap((effort) => search(sp, runs, t, p, effort, banned))
+      (p.wheelchair ? [false, true] : [false]).flatMap((sure) =>
+        [0, 1].flatMap((effort) => search(sp, runs, t, p, effort, banned, sure))
+      )
         .flatMap((end) => add(stepsOf(end, p.arriveBy)))
         .filter((j) => j.buses);
     const js = go(soon);
@@ -602,8 +638,8 @@ export function findJourneys(p: Problem): Journey[] {
   }
   return [...chosen].sort((a, b) =>
     p.arriveBy
-      ? b.start - a.start || a.end - b.end
-      : a.end - b.end || b.start - a.start
+      ? b.start - doubt(b) - a.start + doubt(a) || a.end - b.end
+      : a.end + doubt(a) - b.end - doubt(b) || b.start - a.start
   );
 }
 
