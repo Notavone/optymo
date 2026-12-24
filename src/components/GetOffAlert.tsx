@@ -5,7 +5,7 @@ import { deviceEndpoint, ensureDevice, useNotifications } from "../lib/notificat
 import { href } from "../lib/route.ts";
 import { secondary, textLink } from "./ui.tsx";
 
-/** `run` vide : posée depuis le panneau d'un bus. `pupitre` null : bus pas encore trouvé, ou l'usager pas encore monté. */
+/** `run` : la course du bus, vide si elle est inconnue. `pupitre` : le bus qui la fait, null s'il n'est pas encore trouvé. */
 type Alert = { id: number; run: string; pupitre: string | null; stop: { code: string; nom: string }; state: "waiting" | "following" | "lost" };
 
 const STATE: Record<Alert["state"], string> = {
@@ -85,9 +85,10 @@ const blocked = (state: ReturnType<typeof useNotifications>) => state === "unsup
 export function LegAlert({ leg }: { leg: BusLeg }) {
   const state = useNotifications();
   const { alerts, busy, message, add, cancel } = useAlerts();
-  if (Date.parse(leg.end) < useNow()) return null;
+  const over = Date.parse(leg.end) < useNow();
   const mine = (a: Alert) => a.run === `${leg.run.id}|${leg.run.midnight}`;
   const alert = alerts?.find(mine);
+  if (over && !alert) return null; // bus en retard : l'alerte en cours reste visible, et annulable
   return (
     <div className="mt-2 rounded-md bg-brume p-3">
       {alert ? <Active alert={alert} busy={busy} cancel={cancel} /> : blocked(state) ? <Blocked /> : (

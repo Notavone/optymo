@@ -80,7 +80,7 @@ import {
   recentReports,
 } from "./reports.ts";
 import { currentLines, matchStats } from "./roadMatch.ts";
-import { etasAhead, type Live, tripWindow } from "./journeys.ts";
+import { departureOf, etasAhead, type Live, tripWindow } from "./journeys.ts";
 import type { BikeTable } from "./tripWorker.ts";
 import {
   inZone,
@@ -1449,40 +1449,75 @@ app.post("/api/push/test", (req, res) => {
 // Alertes de descente (getOffAlerts.ts), liées à l'appareil. Lignes urbaines seulement : des autres, nous ne connaissons pas tous
 // les arrêts.
 const isUrban = (shape?: Shape) => shape?.shape_id.startsWith("UN") ?? false;
-/** Un bus sur son tracé, avec nos prévisions brutes : mêlées aux annonces d'Optymo, elles pourraient sonner trop tard. */
+/**
+ * Un bus sur son tracé, avec nos prévisions brutes : mêlées aux annonces d'Optymo, elles pourraient sonner trop tard. Encore au
+ * terminus, il en part à l'heure de sa course (`predict` seul ne l'y retient que dans les 30 premiers mètres).
+ */
 function rideOf(me: Seen): Ride {
   const { b, shape, along } = me, at = Date.parse(b.horodate);
   const trip = tripOf(me), factor = activeFactor(me);
-  const eta = (rank: number, held = me.trip) =>
-    predict(model, shape, along, at, rank, held, factor)?.eta ?? null;
-  const next = nextStopIndex(shape, along);
-  const wait = next < 0 ? 0 : eta(next)! - eta(next, null)!;
+  const leaves = trip ? departureOf(trip, me, at) : 0;
+  const from = leaves ? shape.stops[0].along : along;
+  const etas = new Map<number, number | null>(); // plusieurs alertes pour un même bus
+  const eta = (rank: number) => {
+    if (shape.stops[rank]?.along < along) return null;
+    if (!etas.has(rank)) {
+      const p = predict(
+        model,
+        shape,
+        from,
+        leaves || at,
+        rank,
+        me.trip,
+        factor,
+      );
+      etas.set(rank, p?.eta ?? null);
+    }
+    return etas.get(rank)!;
+  };
   return {
     pupitre: b.pupitre,
     course: b.course,
     run: trip ? runKey(trip.gtfs.id, trip.midnight) : null,
+    sure: !!trip && trip === me.run,
     shape,
     along,
     at,
-    eta: (rank) => eta(rank),
-    leaves: wait > 0 ? at + wait : 0,
+    eta,
+    leaves,
   };
 }
 const liveRides = () => {
   const buses = liveBuses(), passes = recentPasses();
+  let runs: Map<string, string> | undefined;
   return {
-    ride: (pupitre: string) =>
-      seenBuses(buses.filter((b) => b.pupitre === pupitre), passes)
-        .map(rideOf)[0],
+    ride: (pupitre: string) => {
+      const [me] = seenBuses(
+        buses.filter((b) => b.pupitre === pupitre),
+        passes,
+      );
+      return me && rideOf(me);
+    },
     busOf: (run: string) =>
-      liveTrips().find((l) => runKey(l.id, l.midnight) === run)?.pupitre,
+      (runs ??= new Map(
+        liveTrips().map((l) => [runKey(l.id, l.midnight), l.pupitre]),
+      )).get(run),
   };
 };
 const startedAt = Date.now();
+/** Une seule transaction : 300 alertes mises à jour une à une bloquaient le serveur 500 ms. */
+function runAlerts() {
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    checkAlerts(db, liveRides, startedAt);
+  } finally {
+    db.exec("COMMIT"); // même après une erreur : ce qui est fait reste juste
+  }
+}
 if (vapid) {
   setInterval(() => {
     try {
-      checkAlerts(db, liveRides, startedAt);
+      runAlerts();
     } catch (e) {
       console.error("alertes de descente :", (e as Error).message);
     }
@@ -1517,7 +1552,7 @@ function runAsked(run: unknown) {
 }
 app.post("/api/push/descente/liste", (req, res) => {
   const device = deviceOf(db, req.body);
-  res.json(device ? listAlerts(db, device.id) : []);
+  res.json(device ? listAlerts(db, device.id, liveRides) : []);
 });
 app.post("/api/push/descente/annuler", (req, res) => {
   const device = deviceOf(db, req.body);
@@ -1526,7 +1561,7 @@ app.post("/api/push/descente/annuler", (req, res) => {
     return void res.status(400).json({ error: "id attendu" });
   }
   cancelAlert(db, device.id, req.body.id);
-  res.json(listAlerts(db, device.id));
+  res.json(listAlerts(db, device.id, liveRides));
 });
 // `{ pupitre, stop }` depuis un bus, `{ run }` depuis un trajet (`BusLeg.run`).
 app.post("/api/push/descente", (req, res) => {
@@ -1561,8 +1596,8 @@ app.post("/api/push/descente", (req, res) => {
       error: refusal === "limit" ? "trop d'alertes" : "arrêt ou bus non suivi",
     });
   }
-  checkAlerts(db, liveRides, startedAt); // déjà entre les deux derniers arrêts : tout de suite
-  res.json(listAlerts(db, device.id));
+  runAlerts(); // déjà entre les deux derniers arrêts : tout de suite
+  res.json(listAlerts(db, device.id, liveRides));
 });
 
 // Autorité locale à installer sur l'iPhone (scripts/certificat.ps1). Seul fichier de data/ servi : la clé du serveur est à côté.
