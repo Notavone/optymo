@@ -74,6 +74,8 @@ export type Stats = {
     fallbacks: { shape_id: string; ligne: string; reason: string }[];
   };
 };
+/** Perturbation confirmée en cours ; `link` : l'info sur le site d'Optymo, null pour une détection à nous. */
+export type LineAlert = { lignes: string[]; title: string; body: string; link: string | null };
 export type BikeSummary = { n: number; median: number; p90: number; bias: number; mae: number } | null;
 export type BikeRowStats = { key: string; persistence: BikeSummary; model: BikeSummary; ml: BikeSummary };
 export type BikeWindow = { split: string; to: string; ml: { trees: number; samples: number }; overall: BikeRowStats; byHorizon: BikeRowStats[] };

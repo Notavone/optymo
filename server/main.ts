@@ -4,6 +4,7 @@ import express from "express";
 import {
   addFavorites,
   closeSession,
+  isFor,
   listFavorites,
   login,
   openSession,
@@ -28,8 +29,9 @@ import {
   waitingAt,
 } from "./collector.ts";
 import { openDb } from "./db.ts";
-import { isFor, listPlaces, removePlace, setPlace } from "./places.ts";
+import { listPlaces, removePlace, setPlace } from "./places.ts";
 import { detectDisruptions, loadExternal } from "./external.ts";
+import { createLineAlerts, type LineAlert } from "./lineAlerts.ts";
 import {
   type Ctx,
   delayIndex,
@@ -410,6 +412,8 @@ function bikeMlStatus() {
   };
 }
 
+const alertLines = createLineAlerts(db, shapesByLine);
+let lineAlerts: LineAlert[] | null = null; // pas encore cherchées
 let mlActive = false, bikeMlActive = false;
 setInterval(() => {
   try {
@@ -417,7 +421,11 @@ setInterval(() => {
     mlActive = mlStatus().active;
     trackBikes();
     bikeMlActive = bikeMlStatus().active;
-    detectDisruptions(db, shapesByLine, timetable, feedReads, Date.now());
+    const now = Date.now();
+    lineAlerts = alertLines(
+      detectDisruptions(db, shapesByLine, timetable, feedReads, now),
+      now,
+    );
   } catch (e) {
     console.error("suivi ML / perturbations :", (e as Error).message);
   }
@@ -1328,28 +1336,34 @@ app.get("/api/auth/me", (req, res) => {
   // Sinon le navigateur garderait une copie des lieux privés après la déconnexion.
   res.set("Cache-Control", "no-store").json(user && accountOf(user));
 });
-app.post("/api/favorites", (req, res) => {
+// Compte où écrire, ou réponse 401 ou 409 (`isFor`).
+const ownerOf = (
+  req: express.Request,
+  res: express.Response,
+  orMissing = false,
+) => {
   const user = userOf(db, tokenOf(req));
-  if (!user) return void res.status(401).json({ error: "non connecté" });
-  addFavorites(db, user.id, req.body);
-  res.json(listFavorites(db, user.id));
-});
-app.delete("/api/favorites/:kind/:code", (req, res) => {
-  const user = userOf(db, tokenOf(req));
-  if (!user) return void res.status(401).json({ error: "non connecté" });
-  removeFavorite(db, user.id, req.params.kind, req.params.code);
-  res.json(listFavorites(db, user.id));
-});
-// Maison et Travail : le lieu est dans le corps, jamais dans l'adresse.
-const placesOwner = (req: express.Request, res: express.Response) => {
-  const user = userOf(db, tokenOf(req));
-  if (user && isFor(user, req.body)) return user;
+  if (user && isFor(user, req.body, orMissing)) return user;
   if (user) res.status(409).json({ error: "autre compte connecté" });
   else res.status(401).json({ error: "non connecté" });
   return null;
 };
+// Sans `username` : page ouverte avant qu'il soit envoyé.
+app.post("/api/favorites", (req, res) => {
+  const user = ownerOf(req, res, true);
+  if (!user) return;
+  addFavorites(db, user.id, req.body);
+  res.json(listFavorites(db, user.id));
+});
+app.delete("/api/favorites/:kind/:code", (req, res) => {
+  const user = ownerOf(req, res, true);
+  if (!user) return;
+  removeFavorite(db, user.id, req.params.kind, req.params.code);
+  res.json(listFavorites(db, user.id));
+});
+// Maison et Travail : le lieu est dans le corps, jamais dans l'adresse.
 app.post("/api/places", (req, res) => {
-  const user = placesOwner(req, res);
+  const user = ownerOf(req, res);
   if (!user) return;
   if (!setPlace(db, user.id, req.body)) {
     return void res.status(400).json({ error: "lieu invalide ou hors zone" });
@@ -1357,10 +1371,16 @@ app.post("/api/places", (req, res) => {
   res.json(listPlaces(db, user.id));
 });
 app.delete("/api/places/:kind", (req, res) => {
-  const user = placesOwner(req, res);
+  const user = ownerOf(req, res);
   if (!user) return;
   removePlace(db, user.id, req.params.kind);
   res.json(listPlaces(db, user.id));
+});
+
+// Perturbations confirmées en cours (lineAlerts.ts), celles dont les lignes favorites sont alertées.
+app.get("/api/line-alerts", (_, res) => {
+  if (lineAlerts) return void res.json(lineAlerts);
+  res.status(503).json({ error: "perturbations pas encore cherchées" });
 });
 
 // Notifications (notifications.ts), avec ou sans compte. Une route qui en a besoin retrouve l'appareil avec `deviceOf(db, req.body)`.

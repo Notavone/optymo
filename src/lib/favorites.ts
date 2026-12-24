@@ -3,20 +3,20 @@ import type { PlaceKind, SavedPlaces } from "../../shared/trips.ts";
 import { getJson, HttpError, postJson } from "./api.ts";
 import { deviceEndpoint, syncDevice } from "./notifications.ts";
 
-export type FavoriteKind = "stops" | "bikes";
+export type FavoriteKind = "stops" | "bikes" | "lines";
 type Favorites = Record<FavoriteKind, string[]>;
 type Account = { username: string; favorites: Favorites; places: SavedPlaces };
 
-// Favoris par code d'arrêt et de station : dans ce navigateur (localStorage) et, une fois connecté, dans le compte.
+// Favoris par code d'arrêt et de station, et par nom de ligne : dans ce navigateur (localStorage) et, une fois connecté, dans le compte.
 const KEY = "optymo-favorites";
 
 const codes = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
 function read(): Favorites {
   try {
     const f = JSON.parse(localStorage.getItem(KEY) ?? "{}");
-    return { stops: codes(f?.stops), bikes: codes(f?.bikes) };
+    return { stops: codes(f?.stops), bikes: codes(f?.bikes), lines: codes(f?.lines) };
   } catch {
-    return { stops: [], bikes: [] };
+    return { stops: [], bikes: [], lines: [] };
   }
 }
 
@@ -109,18 +109,29 @@ function accountChanged() {
   refresh();
 }
 
+// Dernier favori refusé parce que le compte a changé dans un autre onglet : à dire, l'étoile est revenue en arrière.
+let refused = false;
+export const useRefused = () => useSyncExternalStore(subscribe, () => refused);
+export function dismissRefused() { refused = false; notify(); }
+
 export function toggleFavorite(kind: FavoriteKind, code: string) {
+  const owner = username; // celui affiché au moment du clic
   const on = !current[kind].includes(code);
+  refused = false;
   save(withCode(kind, code, on));
-  if (username === null) return;
+  if (owner === null) return;
+  // Comme pour les lieux (`savePlace`), le serveur compare `username` à la session. Pas encore su : non envoyé.
   enqueue(() =>
     on
-      ? postJson("/api/favorites", { [kind]: [code] })
-      : postJson(`/api/favorites/${kind}/${encodeURIComponent(code)}`, {}, "DELETE")
+      ? postJson("/api/favorites", { username: owner, [kind]: [code] })
+      : postJson(`/api/favorites/${kind}/${encodeURIComponent(code)}`, { username: owner }, "DELETE")
   ).catch((e) => {
+    const status = e instanceof HttpError ? e.status : 0;
     // Sans compte ou session expirée : le favori reste dans ce navigateur. Sinon, il n'est pas enregistré : on l'annule.
-    if (e instanceof HttpError && e.status === 401) expired();
-    else save(withCode(kind, code, !on));
+    if (status === 401) return expired();
+    refused = status === 409;
+    save(withCode(kind, code, !on));
+    if (refused) accountChanged();
   });
 }
 
@@ -141,7 +152,7 @@ export const signOut = () =>
     // Un abonnement en cours a pu finir juste avant, sur l'ancienne session ; après, elle est fermée et ne rattache plus rien.
     syncDevice();
     setAccount(null);
-    save({ stops: [], bikes: [] });
+    save({ stops: [], bikes: [], lines: [] });
     tabs?.postMessage("compte");
   });
 

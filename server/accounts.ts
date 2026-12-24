@@ -1,7 +1,7 @@
 import { createHash, randomBytes, scrypt, timingSafeEqual } from "node:crypto";
 import type { Db } from "./db.ts";
 
-export type Favorites = { stops: string[]; bikes: string[] };
+export type Favorites = { stops: string[]; bikes: string[]; lines: string[] };
 export type User = { id: number; username: string };
 
 const USERNAME_RE = /^[\w.-]{3,30}$/;
@@ -85,6 +85,16 @@ export function closeSession(db: Db, token: string) {
   db.prepare("DELETE FROM sessions WHERE token_hash = ?").run(tokenHash(token));
 }
 
+/**
+ * La page (`username` dans le corps) croit-elle écrire dans ce compte ? Non si un autre onglet en a changé depuis : le cookie est
+ * commun, et le favori ou le lieu de l'un irait dans le compte de l'autre. `orMissing` : accepter une page qui ne le dit pas.
+ */
+export function isFor(user: User, body: unknown, orMissing = false) {
+  const username = (body as { username?: unknown } | null | undefined)
+    ?.username;
+  return username === user.username || (orMissing && username === undefined);
+}
+
 /** Codes favoris du compte, dans l'ordre d'ajout. */
 export function listFavorites(db: Db, userId: number): Favorites {
   const rows = db.prepare(
@@ -92,19 +102,23 @@ export function listFavorites(db: Db, userId: number): Favorites {
   ).all(userId) as { kind: string; code: string }[];
   const of = (kind: string) =>
     rows.filter((r) => r.kind === kind).map((r) => r.code);
-  return { stops: of("stops"), bikes: of("bikes") };
+  return { stops: of("stops"), bikes: of("bikes"), lines: of("lines") };
 }
 
-/** Ajoute des favoris reçus du navigateur (`{ stops, bikes }`, non vérifié) ; les codes inconnus sont ignorés. */
+/** Ajoute des favoris reçus du navigateur (`{ stops, bikes, lines }`, non vérifié) ; les codes inconnus sont ignorés. */
 export function addFavorites(db: Db, userId: number, favorites: unknown) {
   const f = favorites as Partial<Record<string, unknown>> | null | undefined;
   for (
-    const [kind, table] of [["stops", "stops"], ["bikes", "bike_stations"]]
+    const [kind, table, column] of [
+      ["stops", "stops", "code"],
+      ["bikes", "bike_stations", "code"],
+      ["lines", "lines", "ligne"],
+    ]
   ) {
     const codes = f?.[kind];
     if (!Array.isArray(codes)) continue;
     const add = db.prepare(
-      `INSERT OR IGNORE INTO favorites (user_id, kind, code) SELECT ?, ?, code FROM ${table} WHERE code = ?`,
+      `INSERT OR IGNORE INTO favorites (user_id, kind, code) SELECT ?, ?, ${column} FROM ${table} WHERE ${column} = ?`,
     );
     for (const c of codes) if (typeof c === "string") add.run(userId, kind, c);
   }

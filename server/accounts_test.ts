@@ -64,10 +64,16 @@ Deno.test("comptes : favoris fusionnés, dans l'ordre, séparés par compte", ()
   db.prepare(
     "INSERT INTO bike_stations (code, nom, lat, lng) VALUES ('st_1', 'S', 0, 0)",
   ).run();
+  for (const id of ["UN1", "UN2"]) { // deux tracés, une ligne
+    db.prepare(
+      "INSERT INTO lines (shape_id, ligne, path, updated_at) VALUES (?, '1', '[]', '')",
+    ).run(id);
+  }
   addFavorites(db, 1, { stops: ["c", "a"] });
   addFavorites(db, 1, {
     stops: ["a", "b", "inconnu", 3, null],
     bikes: ["st_1", "a"],
+    lines: ["1", "UN1", "99"],
   });
   addFavorites(db, 2, { stops: ["a"] });
   for (const bad of [undefined, null, "x", { stops: "a" }]) {
@@ -76,10 +82,11 @@ Deno.test("comptes : favoris fusionnés, dans l'ordre, séparés par compte", ()
   assertEquals(listFavorites(db, 1), {
     stops: ["c", "a", "b"],
     bikes: ["st_1"],
+    lines: ["1"],
   });
   removeFavorite(db, 1, "stops", "a");
   assertEquals(listFavorites(db, 1).stops, ["c", "b"]);
-  assertEquals(listFavorites(db, 2), { stops: ["a"], bikes: [] });
+  assertEquals(listFavorites(db, 2), { stops: ["a"], bikes: [], lines: [] });
 });
 
 Deno.test("comptes : essais limités par IP", () => {
