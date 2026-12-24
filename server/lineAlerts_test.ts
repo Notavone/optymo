@@ -1,7 +1,7 @@
 import { assertEquals } from "@std/assert";
 import type { Shape } from "./collector.ts";
 import { type Db, openDb } from "./db.ts";
-import { detectDisruptions, recordDisruption } from "./external.ts";
+import { detectDisruptions } from "./external.ts";
 import { createLineAlerts } from "./lineAlerts.ts";
 
 const MIN = 60_000, HOUR = 60 * MIN;
@@ -52,24 +52,33 @@ const sent = (db: Db) => {
   db.exec("DELETE FROM notifications");
   return rows;
 };
-const info = (
-  db: Db,
-  now: number,
-  ref = "https://www.optymo.fr/?p=1",
-  lignes = ["1"],
-  label = "Travaux",
-) => recordDisruption(db, "optymo", ref, { kind: "info", label, lignes }, now);
+/** Le flux d'Optymo lu à `at`, avec ces infos : [numéro, lignes, titre]. */
+const feed = (at: number, ...infos: [number, string[], string?][]) => ({
+  at,
+  items: infos.map(([n, lignes, label = "Travaux"]) => ({
+    ref: `https://www.optymo.fr/?p=${n}`,
+    label,
+    lignes,
+  })),
+});
 
 const off = (bus: string): Found => [
-  { ref: "deviation|1", kind: "deviation", label: "", lignes: ["1"], bus },
+  {
+    ref: "deviation|1",
+    kind: "deviation",
+    label: "",
+    lignes: ["1"],
+    buses: [bus],
+  },
 ];
-const skip = (ligne = "1"): Found => [{
+const skip = (ligne = "1", buses = ["10", "11", "10"]): Found => [{
   ref: `skip|UN${ligne}|c`,
   kind: "arret_saute",
   label: "",
   lignes: [ligne],
   shape: `UN${ligne}`,
   stop: "c",
+  buses,
 }];
 const passage = (db: Db, bus: string, stop: string, t: number, course = "E") =>
   db.prepare("INSERT INTO arrivals VALUES (?, '1', ?, 'UN1', ?, ?)")
@@ -128,45 +137,117 @@ Deno.test("alertes : bus qui sortent du dépôt ou y rentrent, jamais déviés",
   assertEquals(sent(db), []);
 });
 
-Deno.test("alertes : arrêt sauté annoncé une fois, encore le lendemain matin, puis de nouveau après une vraie interruption", () => {
+Deno.test("alertes : un bus hors tracé une heure compte une fois, son second détour aussi", () => {
+  const db = base(), tick = createLineAlerts(db, SHAPES);
+  // Longue sortie du bus 10, vue à chaque tour, sans retour sur le tracé avant 28 min.
+  passage(db, "10", "a", T0 - MIN);
+  for (let m = 0; m <= 24; m += 2) tick(off("10"), T0 + m * MIN);
+  passage(db, "10", "d", T0 + 27 * MIN);
+  tick([], T0 + 28 * MIN);
+  // Puis un autre détour, sur d'autres arrêts : c'est lui que le bus 11 confirme.
+  passage(db, "10", "c", T0 + 30 * MIN);
+  tick(off("10"), T0 + 32 * MIN);
+  passage(db, "10", "e", T0 + 34 * MIN);
+  passage(db, "11", "c", T0 + 36 * MIN);
+  tick(off("11"), T0 + 38 * MIN);
+  passage(db, "11", "e", T0 + 40 * MIN);
+  tick([], T0 + 42 * MIN);
+  assertEquals(sent(db), ["1 Ligne 1 : déviation entre C et E"]);
+});
+
+Deno.test("alertes : arrêt sauté annoncé une fois, malgré un long week-end sans détection, puis de nouveau après une vraie interruption", () => {
   const db = base(), tick = createLineAlerts(db, SHAPES);
   tick(skip(), T0);
   assertEquals(sent(db), ["1 Ligne 1 : arrêt C non desservi"]);
   tick([], T0 + 20 * MIN);
   tick(skip(), T0 + 40 * MIN);
-  tick(skip(), T0 + 10 * HOUR); // 21 h
   tick(skip(), T0 + 20 * HOUR); // 7 h
+  tick(skip(), T0 + 92 * HOUR); // trois jours plus tard
   assertEquals(sent(db), []);
-  tick(skip(), T0 + 48 * HOUR);
+  tick(skip(), T0 + 192 * HOUR);
   assertEquals(sent(db), ["1 Ligne 1 : arrêt C non desservi"]);
+});
+
+Deno.test("alertes : arrêt sauté trois fois par le même bus, pas d'alerte avant un deuxième bus", () => {
+  const db = base(), tick = createLineAlerts(db, SHAPES);
+  const none = { since: 0, last: 0 };
+  const round = (bus: string, t: number) => {
+    passage(db, bus, "a", t);
+    passage(db, bus, "c", t + 2 * MIN);
+    const now = t + 5 * MIN;
+    const found = detectDisruptions(
+      db,
+      SHAPES,
+      null,
+      { urb: none, sub: none },
+      now,
+    );
+    tick(found, now);
+    return [found.length, ...sent(db)];
+  };
+  assertEquals(round("10", T0), [0]);
+  assertEquals(round("10", T0 + 20 * MIN), [0]);
+  assertEquals(round("10", T0 + 40 * MIN), [1]); // vu, sans alerte
+  assertEquals(round("11", T0 + 50 * MIN), [
+    1,
+    "1 Ligne 1 : arrêt B non desservi",
+  ]);
 });
 
 Deno.test("alertes : info d'Optymo prolongée, scintillante ou republiée, une seule alerte", () => {
   const db = base(), tick = createLineAlerts(db, SHAPES);
-  info(db, T0);
-  assertEquals(tick([], T0), [{
+  assertEquals(tick([], T0, feed(T0, [1, ["1"]])), [{
     lignes: ["1"],
     title: "info trafic d'Optymo",
     body: "Travaux",
     link: "https://www.optymo.fr/?p=1",
   }]);
   assertEquals(sent(db), ["1 Ligne 1 : info trafic d'Optymo"]);
-  info(db, T0 + 10 * MIN);
-  tick([], T0 + 10 * MIN);
-  info(db, T0 + 2 * HOUR); // nouvelle ligne de `disruptions`
-  tick([], T0 + 2 * HOUR);
-  info(db, T0 + 3 * HOUR, "https://www.optymo.fr/?p=2");
-  tick([], T0 + 3 * HOUR);
-  assertEquals(sent(db), []);
-  info(db, T0 + 4 * HOUR, "https://www.optymo.fr/?p=3", ["1"], "Grève");
-  tick([], T0 + 4 * HOUR);
+  const read = (t: number, ...infos: Parameters<typeof feed>[1][]) => {
+    tick([], t, feed(t, ...infos));
+    return sent(db);
+  };
+  assertEquals(read(T0 + 10 * MIN, [1, ["1"]]), []);
+  assertEquals(read(T0 + HOUR), []);
+  assertEquals(read(T0 + 2 * HOUR, [1, ["1"]]), []);
+  // L'ancien numéro a quitté le flux : republiée.
+  assertEquals(read(T0 + 3 * HOUR, [2, ["1"]]), []);
+  assertEquals(read(T0 + 4 * HOUR, [2, ["1"]], [3, ["1"], "Grève"]), [
+    "1 Ligne 1 : info trafic d'Optymo",
+  ]);
+  // Flux plus lu depuis 26 min : on ne sait plus.
+  assertEquals(tick([], T0 + 40 * MIN, feed(T0 + 14 * MIN, [1, ["1"]])), []);
+});
+
+Deno.test("alertes : deux infos d'Optymo au même titre, ensemble dans le flux, alertent chacune", () => {
+  const db = base(), tick = createLineAlerts(db, SHAPES);
+  tick([], T0, feed(T0, [1, ["1"]]));
+  sent(db);
+  const both = feed(T0 + HOUR, [2, ["1"]], [1, ["1"]]);
+  tick([], T0 + HOUR, both);
   assertEquals(sent(db), ["1 Ligne 1 : info trafic d'Optymo"]);
+  tick([], T0 + HOUR + 2 * MIN, both);
+  tick([], T0 + 2 * HOUR, feed(T0 + 2 * HOUR, [2, ["1"]]));
+  assertEquals(sent(db), []);
+});
+
+Deno.test("alertes : une ligne ajoutée à une info d'Optymo alerte ses seuls abonnés, une fois", () => {
+  const db = base(), tick = createLineAlerts(db, SHAPES);
+  tick([], T0, feed(T0, [1, ["1"]]));
+  assertEquals(sent(db), ["1 Ligne 1 : info trafic d'Optymo"]);
+  tick([], T0 + HOUR, feed(T0 + HOUR, [1, ["1", "2"]]));
+  assertEquals(sent(db), [
+    "1 Ligne 2 : info trafic d'Optymo",
+    "2 Ligne 2 : info trafic d'Optymo",
+  ]);
+  tick([], T0 + 2 * HOUR, feed(T0 + 2 * HOUR, [1, ["1"]]));
+  tick([], T0 + 3 * HOUR, feed(T0 + 3 * HOUR, [1, ["1", "2"]]));
+  assertEquals(sent(db), []);
 });
 
 Deno.test("alertes : une info sur deux lignes, une seule notification par compte", () => {
   const db = base(), tick = createLineAlerts(db, SHAPES);
-  info(db, T0, undefined, ["2", "1", "9"]);
-  tick([], T0);
+  tick([], T0, feed(T0, [1, ["2", "1", "9"]]));
   assertEquals(sent(db), [
     "1 Lignes 1 et 2 : info trafic d'Optymo",
     "2 Ligne 2 : info trafic d'Optymo",
@@ -175,36 +256,28 @@ Deno.test("alertes : une info sur deux lignes, une seule notification par compte
 
 Deno.test("alertes : rien au premier démarrage, ni après un redémarrage pour ce qui était en cours", () => {
   const db = base(false);
-  info(db, T0);
-  createLineAlerts(db, SHAPES)(skip(), T0);
+  const start = (found: Found, t: number) =>
+    createLineAlerts(db, SHAPES)(found, t, feed(t, [1, ["1"]]));
+  start(skip(), T0);
   assertEquals(sent(db), []);
-  // Redémarrages : 5 min après, puis après 3 jours d'arrêt pour l'info d'Optymo.
-  info(db, T0 + 3 * HOUR);
-  createLineAlerts(db, SHAPES)(skip(), T0 + 3 * HOUR);
-  info(db, T0 + 72 * HOUR);
-  createLineAlerts(db, SHAPES)([], T0 + 72 * HOUR);
+  // Redémarrages : 3 h après, puis après 3 jours d'arrêt.
+  start(skip(), T0 + 3 * HOUR);
+  start([], T0 + 72 * HOUR);
   assertEquals(sent(db), []);
-  createLineAlerts(db, SHAPES)(skip("2"), T0 + 72 * HOUR); // nouvelle
+  start(skip("2"), T0 + 72 * HOUR); // nouvelle
   assertEquals(sent(db).length, 2);
 });
 
 Deno.test("alertes : rien entre 22 h et 6 h, envoi à 6 h si toujours en cours", () => {
   const db = base(), tick = createLineAlerts(db, SHAPES);
   const at = (h: string) => Date.parse(`2026-12-${h}:00.000Z`); // UTC : Paris moins une heure
-  info(db, at("22T21:00"));
-  tick([], at("22T21:00"));
-  info(
-    db,
-    at("22T23:00"),
-    "https://www.optymo.fr/?p=2",
-    ["1"],
-    "Résolue la nuit",
-  );
-  tick([], at("22T23:00"));
-  info(db, at("23T04:58"));
-  tick([], at("23T04:58"));
+  const read = (h: string, ...infos: Parameters<typeof feed>[1][]) =>
+    tick([], at(h), feed(at(h), ...infos));
+  read("22T21:00", [1, ["1"]]);
+  read("22T23:00", [1, ["1"]], [2, ["1"], "Résolue la nuit"]);
+  read("23T04:58", [1, ["1"]]);
   assertEquals(sent(db), []);
-  tick([], at("23T05:00"));
+  read("23T05:00", [1, ["1"]]);
   assertEquals(
     db.prepare("SELECT body, expires_at FROM notifications").all().map((n) =>
       `${n.body} ${n.expires_at}`
@@ -212,8 +285,7 @@ Deno.test("alertes : rien entre 22 h et 6 h, envoi à 6 h si toujours en cours",
     ["Travaux 2026-12-23T17:00:00.000Z"],
   );
   sent(db);
-  info(db, at("23T20:50"), "https://www.optymo.fr/?p=3", ["1"], "Le soir");
-  tick([], at("23T20:50"));
+  read("23T20:50", [3, ["1"], "Le soir"]);
   assertEquals(
     db.prepare("SELECT expires_at FROM notifications").get()!.expires_at,
     "2026-12-23T21:00:00.000Z", // 22 h
@@ -245,4 +317,32 @@ Deno.test("alertes : ligne sans bus, si cela dure, sur assez de courses, et que 
   assertEquals(run(18, four, true), []);
   assertEquals(run(40, ["t1", "t2"], true), []);
   assertEquals(run(40, four, false), []); // panne du flux ?
+});
+
+Deno.test("alertes : flux figé, puis lignes qui reviennent une à une, personne n'est alerté", () => {
+  const lignes = ["1", "2", "3", "4"], db = base();
+  const tick = createLineAlerts(
+    db,
+    new Map(lignes.map((l) => [l, [shape(l)]])),
+  );
+  for (let m = 0; m <= 120; m += 2) {
+    const now = T0 + m * MIN;
+    // Plus rien pendant 60 min ; puis la ligne 4 revient, 10 min après la 3, 10 min après la 2, et la 1 encore après.
+    const back = lignes.filter((l) => m >= 100 - 10 * Number(l));
+    for (const l of back) {
+      db.prepare("INSERT INTO positions VALUES (?, ?, 'E', ?, 0, 0, '', ?)")
+        .run(l, l, iso(now), iso(now));
+    }
+    tick(
+      lignes.filter((l) => !back.includes(l)).map((l) => ({
+        ref: `noservice|${l}`,
+        kind: "sans_bus",
+        label: "",
+        lignes: [l],
+        trips: ["t1", "t2", "t3", "t4"],
+      })),
+      now,
+    );
+  }
+  assertEquals(sent(db), []);
 });
