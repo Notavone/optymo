@@ -223,7 +223,7 @@ export default function MapView({ lines, colors, parts }: { lines: Line[]; color
             const opacity = served && !served.has(s.code) ? 0.25 : 1;
             return (
               <CircleMarker key={s.code} center={[s.lat, s.lng]} radius={on ? 10 : (zoom >= 15 ? 7 : zoom >= 14 ? 5.5 : 4) + (isFav ? 2 : 0)}
-                pathOptions={{ color: "#15233b", weight: on ? 5 : 1.5, fillColor: isFav ? "#f5b921" : "#fff", opacity, fillOpacity: opacity }}
+                pathOptions={{ color: "var(--color-encre)", weight: on ? 5 : 1.5, fillColor: isFav ? "var(--color-or)" : "var(--color-surface)", opacity, fillOpacity: opacity }}
                 eventHandlers={{ click: () => go("carte", "arret", s.code) }}>
                 {/* Clé : Leaflet ne sait pas rendre permanente une étiquette déjà créée. */}
                 <Tooltip key={String(on)} pane="tooltipPane" className="nom" direction="top" offset={[0, on ? -12 : -6]} permanent={on}>{s.nom}</Tooltip>
@@ -255,7 +255,7 @@ export default function MapView({ lines, colors, parts }: { lines: Line[]; color
 
       {/* Sous les boutons de zoom ; sur téléphone, où ils sont masqués, sous la recherche. */}
       <button type="button" aria-label="Recentrer la carte" title="Recentrer la carte" onClick={() => recenter.current()}
-        className="absolute top-16 right-3 z-20 grid size-11 place-items-center rounded-md bg-white shadow-flottant hover:bg-azur-50 md:top-[5.5rem] md:right-2.5">
+        className="absolute top-16 right-3 z-20 grid size-11 place-items-center rounded-md bg-surface shadow-flottant hover:bg-azur-50 md:top-[5.5rem] md:right-2.5">
         <Icon name="recentrer" />
       </button>
       {/* Le vide à côté des raccourcis laisse passer les clics, vers la carte et le bouton de recentrage. */}
@@ -265,7 +265,7 @@ export default function MapView({ lines, colors, parts }: { lines: Line[]; color
         {!searching && !kind && <MapShortcuts stops={stops ?? []} bikes={bikes ?? []} />}
         {/* À la suite, sans passer sous le bouton de recentrage ; sur grand écran, à droite de la recherche, hors du panneau. */}
         {error !== null && (
-          <p role="alert" className="mt-2 mr-14 w-fit rounded-md bg-white px-4 py-2 text-vide shadow-flottant md:absolute md:top-0 md:left-full md:mt-0 md:mr-0 md:ml-4 md:w-64">
+          <p role="alert" className="mt-2 mr-14 w-fit rounded-md bg-surface px-4 py-2 text-vide shadow-flottant md:absolute md:top-0 md:left-full md:mt-0 md:mr-0 md:ml-4 md:w-64">
             Position des bus indisponible. Nouvel essai dans 15 s.
           </p>
         )}
@@ -320,7 +320,7 @@ export default function MapView({ lines, colors, parts }: { lines: Line[]; color
       )}
 
       <div role="group" aria-label="Afficher sur la carte"
-        className={`absolute bottom-7 left-3 z-10 flex flex-wrap overflow-hidden rounded-md bg-white shadow-flottant md:right-4 md:left-auto ${kind ? "max-md:hidden" : ""}`}>
+        className={`absolute bottom-7 left-3 z-10 flex flex-wrap overflow-hidden rounded-md bg-surface shadow-flottant md:right-4 md:left-auto ${kind ? "max-md:hidden" : ""}`}>
         {layerButton("bus", "Bus", buses ? buses.length - nSub : undefined)}
         {layerButton("sub", "Suburbain", buses ? nSub : undefined)}
         {layerButton("bikes", "Vélos", undefined)}

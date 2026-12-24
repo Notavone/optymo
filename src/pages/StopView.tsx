@@ -16,7 +16,7 @@ function FavoriteStop({ stop, colors, current }: { stop: Stop; colors: Colors; c
   const now = useNow();
   return (
     <a href={href("arrets", stop.code)} aria-current={current || undefined}
-      className="block rounded-md bg-white px-3 py-2.5 hover:bg-azur-50 aria-current:ring-2 aria-current:ring-azur-600">
+      className="block rounded-md bg-surface px-3 py-2.5 hover:bg-azur-50 aria-current:ring-2 aria-current:ring-azur-600">
       <span className="flex items-center gap-2 font-semibold"><Star on className="size-4" />{stop.nom}</span>
       <span className="mt-1.5 flex min-h-6 flex-wrap items-center gap-x-4 gap-y-1 text-sm">
         {data?.predictions.slice(0, 3).map((p) => (
@@ -42,7 +42,7 @@ function MiniMap({ stop, lines, buses, coming, colors }: { stop: Stop; lines: Li
         <TileLayer {...OSM} />
         <LineLayer lines={lines.filter((l) => lignes.has(l.ligne))} colors={colors} front={null} width={4} />
         <CircleMarker center={[stop.lat, stop.lng]} radius={9} interactive={false}
-          pathOptions={{ color: "#15233b", weight: 4, fillColor: "#fff", fillOpacity: 1 }} />
+          pathOptions={{ color: "var(--color-encre)", weight: 4, fillColor: "var(--color-surface)", fillOpacity: 1 }} />
         {shown.map((b) => <BusMarker key={b.pupitre} bus={b} lines={lines} colors={colors} interactive={false} />)}
       </MapContainer>
       <a href={href("carte", "arret", stop.code)} className="group absolute inset-0 flex items-end p-3">
@@ -100,7 +100,7 @@ export default function StopView({ code, lines, colors }: { code: string | null;
         <h3 className="mb-2 text-lg">{q ? `${matches.length} arrêt${matches.length > 1 ? "s" : ""}` : "Tous les arrêts"}</h3>
         {error && <p className="text-vide" role="alert">Impossible de charger la liste des arrêts. Rechargez la page.</p>}
         {stops && matches.length === 0 && <p className="text-ardoise">Aucun arrêt ne porte ce nom. Essayez avec moins de lettres.</p>}
-        <ul className="divide-y divide-trait overflow-y-auto rounded-md bg-white lg:max-h-[55vh]">
+        <ul className="divide-y divide-trait overflow-y-auto rounded-md bg-surface lg:max-h-[55vh]">
           {matches.map((s) => (
             <li key={s.code}>
               <a href={href("arrets", s.code)} aria-current={s.code === code || undefined}

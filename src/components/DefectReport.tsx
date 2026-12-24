@@ -146,7 +146,7 @@ function Defects({ bike }: { bike: string }) {
           <li key={d.id} id={`defect-${d.id}`} className={`${card} ${notice?.id === d.id ? "ring-2 ring-azur-600" : ""}`}>
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
               <b className="text-lg font-semibold">{d.label}</b>
-              <span className={`rounded px-2 py-0.5 text-sm font-semibold ${d.isFixed ? "bg-bien/15 text-[#0e5c2a]" : "bg-or/30 text-[#5e4300]"}`}>{d.isFixed ? "Réparé" : "À réparer"}</span>
+              <span className={`rounded px-2 py-0.5 text-sm font-semibold ${d.isFixed ? "bg-bien/15 text-bien-900" : "bg-or/30 text-or-900"}`}>{d.isFixed ? "Réparé" : "À réparer"}</span>
             </div>
             <p className="mt-0.5 text-sm text-ardoise">
               Signalé le {dateTime(d.created_at)}. Toujours là : {d.present}, réparé : {d.fixed}.
@@ -247,7 +247,7 @@ function AddDefect({ busy, open, votes, error, onReport, onCancel }: AddProps) {
             return (
               <button key={x} className={choice} disabled={mine} onClick={() => setCommon(x)}>
                 {x}
-                {dup && <span className="block text-sm text-[#7a5700]">{mine ? "Déjà signalé par vous" : "Déjà signalé"}</span>}
+                {dup && <span className="block text-sm text-or-700">{mine ? "Déjà signalé par vous" : "Déjà signalé"}</span>}
               </button>
             );
           })}

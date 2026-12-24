@@ -7,7 +7,7 @@ const fmt = (n: number) => n.toLocaleString("fr-FR", { maximumFractionDigits: 1 
 const signed = (n: number) => (Math.abs(n) < 0.05 ? "0" : `${n > 0 ? "+" : ""}${fmt(n)}`);
 // Optymo, la référence, en gris ; nos deux modèles en couleur (bleu et orange, distincts aussi pour les daltoniens).
 const OPTYMO = "#8d99ab";
-const OURS = "#1c62c4";
+const OURS = "var(--color-courbe)";
 const ML = "#e8742c";
 type SeriesKey = "optymo" | "ours" | "ml";
 type Series = { key: SeriesKey; label: string; color: string };
@@ -99,9 +99,9 @@ function CompareSection({ title, note, keyLabel, label, rows, metric, series, lo
           <ResponsiveContainer width="100%" height={240} className="mt-3">
             <BarChart data={chart} barGap={2} barCategoryGap="22%" margin={{ top: 4, right: 0, bottom: 0, left: 0 }}>
               <CartesianGrid vertical={false} stroke="var(--color-trait)" />
-              <XAxis dataKey="key" tickLine={false} axisLine={{ stroke: "#b7c1d0" }} tick={tick} />
+              <XAxis dataKey="key" tickLine={false} axisLine={{ stroke: "var(--color-axe)" }} tick={tick} />
               <YAxis width={58} tickLine={false} axisLine={false} tick={tick} tickFormatter={(v: number) => `${v.toLocaleString("fr-FR", { maximumFractionDigits: 2 })} ${unit(metric)}`} />
-              {metric === "bias" && <ReferenceLine y={0} stroke="#55637a" />}
+              {metric === "bias" && <ReferenceLine y={0} stroke="var(--color-ardoise)" />}
               <Tooltip cursor={{ fill: "var(--color-azur-50)" }} separator=" : "
                 formatter={(v, k) => [show(Number(v), metric), SERIES.find((x) => x.key === k)?.label]} />
               {series.map((x) => <Bar key={x.key} dataKey={x.key} fill={x.color} maxBarSize={24} radius={[4, 4, 0, 0]} isAnimationActive={false} />)}
@@ -444,7 +444,7 @@ export default function DataView() {
         <label className="flex items-center gap-2 text-sm text-ardoise">
           Données des
           <select value={days} onChange={(e) => setDays(Number(e.target.value))}
-            className="h-11 rounded-md border border-trait bg-white px-3 text-base font-semibold text-encre">
+            className="h-11 rounded-md border border-trait bg-surface px-3 text-base font-semibold text-encre">
             {[1, 7, 14, 30].map((d) => <option key={d} value={d}>{d === 1 ? "24 dernières heures" : `${d} derniers jours`}</option>)}
           </select>
         </label>

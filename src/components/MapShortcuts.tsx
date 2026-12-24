@@ -6,7 +6,7 @@ import { Icon, Star } from "./ui.tsx";
 /** « Je suis dans un bus » et les favoris. Sans conteneur, comme `Finder` : la colonne de la carte place chaque élément. */
 export default function MapShortcuts({ stops, bikes }: { stops: Stop[]; bikes: BikeStation[] }) {
   const fav = useFavorites();
-  const chip = "flex min-h-11 shrink-0 items-center gap-1.5 rounded-md bg-white px-3 font-semibold shadow-flottant hover:bg-azur-50";
+  const chip = "flex min-h-11 shrink-0 items-center gap-1.5 rounded-md bg-surface px-3 font-semibold shadow-flottant hover:bg-azur-50";
   const favStops = fav.stops.flatMap((c) => stops.find((s) => s.code === c) ?? []);
   const favBikes = fav.bikes.flatMap((c) => bikes.find((s) => s.code === c) ?? []);
   return (

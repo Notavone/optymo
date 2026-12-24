@@ -89,7 +89,7 @@ export default function StationDetail({ s }: { s: BikeStation }) {
                   <CartesianGrid vertical={false} stroke="var(--color-trait)" />
                   <XAxis
                     dataKey="t" type="number" domain={[now - DAY, now + DAY]} allowDataOverflow ticks={ticks}
-                    tickFormatter={(t) => `${new Date(t).getHours()} h`} tickLine={false} axisLine={{ stroke: "#b7c1d0" }}
+                    tickFormatter={(t) => `${new Date(t).getHours()} h`} tickLine={false} axisLine={{ stroke: "var(--color-axe)" }}
                     tick={{ fontSize: 13, fill: "var(--color-ardoise)" }}
                   />
                   <YAxis width={28} allowDecimals={false} tickLine={false} axisLine={false} tick={{ fontSize: 13, fill: "var(--color-ardoise)" }} />
@@ -98,8 +98,8 @@ export default function StationDetail({ s }: { s: BikeStation }) {
                     formatter={(v, name) => [bikes(Math.round(Number(v))), name]} separator=" : "
                   />
                   <ReferenceLine x={now} stroke="var(--color-ardoise)" label={{ value: "maintenant", position: "top", fontSize: 13, fill: "var(--color-ardoise)" }} />
-                  <Line dataKey="real" name="Relevé" type="stepAfter" stroke="var(--color-azur-600)" strokeWidth={2} dot={false} isAnimationActive={false} />
-                  <Line dataKey="usual" name="D'habitude" type="monotone" stroke="var(--color-azur-600)" strokeWidth={2} strokeDasharray="4 4" dot={false} isAnimationActive={false} />
+                  <Line dataKey="real" name="Relevé" type="stepAfter" stroke="var(--color-courbe)" strokeWidth={2} dot={false} isAnimationActive={false} />
+                  <Line dataKey="usual" name="D'habitude" type="monotone" stroke="var(--color-courbe)" strokeWidth={2} strokeDasharray="4 4" dot={false} isAnimationActive={false} />
                 </LineChart>
               </ResponsiveContainer>
             )

@@ -34,7 +34,7 @@ function Stations({ code }: { code: string | null }) {
   const empty = all.filter((s) => s.available === 0).map((s) => s.nom);
 
   const rows = (list: BikeStation[]) => (
-    <ul className="divide-y divide-trait overflow-hidden rounded-md bg-white">
+    <ul className="divide-y divide-trait overflow-hidden rounded-md bg-surface">
       {list.map((s) => <li key={s.code}><StationRow s={s} fav={favorites.includes(s.code)} current={s.code === code} /></li>)}
     </ul>
   );
@@ -87,7 +87,7 @@ export default function BikeView({ parts }: { parts: string[] }) {
   );
   return (
     <>
-      <nav aria-label="Vélos" className="border-b border-trait bg-white">
+      <nav aria-label="Vélos" className="border-b border-trait bg-surface">
         <div className="mx-auto flex max-w-6xl gap-6 px-4">
           {tab(href("velos"), "Trouver un vélo", !reporting)}
           {tab(href("velos", "signaler"), "Signaler un problème", reporting)}

@@ -5,11 +5,11 @@ import { type FavoriteKind, toggleFavorite, useFavorites } from "../lib/favorite
 export const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 /* Classes partagées. */
-export const card = "rounded-lg bg-white p-4 sm:p-5";
+export const card = "rounded-lg bg-surface p-4 sm:p-5";
 export const primary =
-  "inline-flex min-h-11 items-center justify-center gap-2 rounded-md bg-azur-600 px-4 font-semibold text-white hover:bg-azur-700 disabled:opacity-50 disabled:hover:bg-azur-600";
+  "inline-flex min-h-11 items-center justify-center gap-2 rounded-md bg-azur-600 px-4 font-semibold text-white hover:bg-azur-survol disabled:opacity-50 disabled:hover:bg-azur-600";
 export const secondary =
-  "inline-flex min-h-11 items-center justify-center gap-2 rounded-md border border-trait bg-white px-4 font-semibold text-azur-700 hover:border-azur-600 hover:bg-azur-50 disabled:opacity-50";
+  "inline-flex min-h-11 items-center justify-center gap-2 rounded-md border border-trait bg-surface px-4 font-semibold text-azur-700 hover:border-azur-600 hover:bg-azur-50 disabled:opacity-50";
 export const textLink = "font-semibold text-azur-700 underline decoration-azur-200 underline-offset-4 hover:decoration-azur-600";
 
 const PATHS = {
@@ -49,6 +49,9 @@ const luminance = (hex: string) => {
 };
 /** Blanc ou encre, selon la couleur de la ligne : certaines (24, 26, 30…) sont trop claires pour du blanc. */
 export const inkOn = (hex: string) => (1.05 / (luminance(hex) + 0.05) >= 3 ? "#ffffff" : "#15233b");
+
+/** Couleur de ligne trop sombre pour le thème sombre (la 4) : lui ajouter le liseré `--color-lisere`, transparent en thème clair. */
+export const isDark = (hex: string) => luminance(hex) < 0.15;
 
 export type Colors = Record<string, string>;
 export const lineColor = (colors: Colors, ligne: string) => colors[ligne] ?? "#6b7890";
@@ -104,7 +107,7 @@ export function SearchField({ value, onChange, label, placeholder, onEnter }: {
       <input type="search" value={value} onChange={(e) => onChange(e.target.value)} aria-label={label} placeholder={placeholder}
         autoComplete="off"
         onKeyDown={(e) => { if (e.key === "Enter") onEnter?.(); if (e.key === "Escape") onChange(""); }}
-        className="h-11 w-full rounded-md border border-trait bg-white pr-3 pl-10 placeholder:text-ardoise" />
+        className="h-11 w-full rounded-md border border-trait bg-surface pr-3 pl-10 placeholder:text-ardoise" />
     </div>
   );
 }
