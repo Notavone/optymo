@@ -29,6 +29,13 @@ import {
   waitingAt,
 } from "./collector.ts";
 import { openDb } from "./db.ts";
+import {
+  addDepart,
+  createDepartWatch,
+  listDeparts,
+  planOf,
+  removeDepart,
+} from "./departAlerts.ts";
 import { listPlaces, removePlace, setPlace } from "./places.ts";
 import { detectDisruptions, loadExternal } from "./external.ts";
 import { createLineAlerts, type LineAlert } from "./lineAlerts.ts";
@@ -1450,6 +1457,44 @@ app.post("/api/push/test", (req, res) => {
   });
   res.json({ ok: true });
 });
+
+// Alertes de départ d'un trajet (departAlerts.ts), avec ou sans compte. En POST, même pour les lire : l'adresse de l'appareil est
+// secrète. Chaque route rend les alertes actives de l'appareil.
+const departRoute =
+  (change: (device: number, req: express.Request) => number | void) =>
+  (req: express.Request, res: express.Response) => {
+    const device = deviceOf(db, req.body);
+    const error = device ? change(device.id, req) : 404;
+    if (error) {
+      return void res.status(error).json({ error: "alerte impossible" });
+    }
+    res.json(listDeparts(db, device!.id, timetable));
+  };
+app.post("/api/depart-alerts/list", departRoute(() => {}));
+app.post(
+  "/api/depart-alerts",
+  departRoute((device, req) => {
+    if (!vapid || !timetable) return 503;
+    const now = Date.now(), plan = planOf(timetable, req.body, now);
+    if (!plan) return 400;
+    if (Date.parse(plan.start) <= now) return 409; // déjà parti
+    if (!addDepart(db, device, plan, now, timetable, req.body.seen)) return 429;
+    checkDeparts(); // tant que nos prévisions sont celles que montrait le site
+  }),
+);
+app.delete(
+  "/api/depart-alerts",
+  departRoute((device, req) => removeDepart(db, device, req.body.id)),
+);
+const watchDeparts = createDepartWatch(db);
+function checkDeparts() {
+  try {
+    watchDeparts(timetable, liveTrips, feedReads);
+  } catch (e) {
+    console.error("alertes de départ :", (e as Error).message);
+  }
+}
+setInterval(checkDeparts, 15_000);
 
 // Autorité locale à installer sur l'iPhone (scripts/certificat.ps1). Seul fichier de data/ servi : la clé du serveur est à côté.
 app.get("/certificat.crt", (_req, res) => {

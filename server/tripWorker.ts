@@ -410,6 +410,7 @@ export function trips(
       ligne: run.trip.ligne,
       course: run.trip.course,
       pupitre: run.pupitre,
+      run: { id: run.trip.id, midnight: run.midnight, on: i, off: j },
       stops: served,
       path: share(line ? cutPath(line, served) : served),
       margin: Math.round(x.margin / 1000),

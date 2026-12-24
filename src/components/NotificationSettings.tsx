@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { HttpError } from "../lib/api.ts";
 import { disableDevice, ensureDevice, isIos, testDevice, useNotifications } from "../lib/notifications.ts";
+import { DepartList } from "./DepartAlert.tsx";
 import { card, primary, secondary } from "./ui.tsx";
 
 const failure = (e: unknown) =>
@@ -77,6 +78,7 @@ export default function NotificationSettings() {
           </>
         )}
       </div>
+      <DepartList />
       <p className="mt-3 text-ardoise empty:hidden" role="status">{info}</p>
       {error && <p className="mt-3 text-vide" role="alert">{error}</p>}
     </section>
