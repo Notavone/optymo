@@ -15,7 +15,7 @@ export default function Panel({ title, badge, action, footer, close = href("cart
         {action}
         <a href={close} aria-label="Fermer" title="Fermer" className="grid size-11 place-items-center rounded-md hover:bg-azur-50"><Icon name="close" /></a>
       </header>
-      <div className="min-h-0 flex-1 overflow-y-auto p-4">{children}</div>
+      <div className="relative min-h-0 flex-1 overflow-y-auto p-4">{/* relative : retient les sr-only, sinon ils débordent sous la carte */}{children}</div>
       {footer && <footer className="border-t border-trait p-3">{footer}</footer>}
     </section>
   );

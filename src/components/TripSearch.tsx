@@ -179,7 +179,7 @@ export default function TripSearch({ trips, stops, bikes, colors }: { trips: Tri
         )}
       </div>
       {!editing && (
-        <div className="min-h-0 overflow-y-auto border-t border-trait p-3 empty:hidden">
+        <div className="relative min-h-0 overflow-y-auto border-t border-trait p-3 empty:hidden">
           {trips.same && <p className="text-ardoise">Le départ et l'arrivée sont au même endroit.</p>}
           {!to && !trips.same && <p className="text-ardoise">Choisissez une arrivée.</p>}
           {!from && to && <p className="text-ardoise">Choisissez un départ.</p>}

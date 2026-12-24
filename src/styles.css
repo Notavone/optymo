@@ -66,6 +66,8 @@
 
 @layer base {
   html, body, #root { height: 100%; }
+  /* Seules les zones intérieures défilent : sans ça, le rebond du téléphone entraîne toute l'appli. */
+  html { overflow: hidden; overscroll-behavior: none; }
   body { @apply bg-brume font-sans text-encre antialiased; }
   /* Encoche de l'iPhone en paysage. */
   #root { padding-inline: env(safe-area-inset-left) env(safe-area-inset-right); }
