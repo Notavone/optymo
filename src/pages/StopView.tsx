@@ -12,20 +12,21 @@ import { card, type Colors, FavoriteButton, Icon, LineBadge, SearchField, second
 
 /** Un arrêt favori et ses deux prochains bus. */
 function FavoriteStop({ stop, colors, current }: { stop: Stop; colors: Colors; current: boolean }) {
-  const { data } = usePoll<{ predictions: Prediction[] }>(`/api/stops/${encodeURIComponent(stop.code)}/predictions`, 30_000);
+  const { data, error } = usePoll<{ predictions: Prediction[] }>(`/api/stops/${encodeURIComponent(stop.code)}/predictions`, 30_000);
   const now = useNow();
   return (
     <a href={href("arrets", stop.code)} aria-current={current || undefined}
       className="block rounded-md bg-surface px-3 py-2.5 hover:bg-azur-50 aria-current:ring-2 aria-current:ring-azur-600">
       <span className="flex items-center gap-2 font-semibold"><Star on className="size-4" />{stop.nom}</span>
       <span className="mt-1.5 flex min-h-6 flex-wrap items-center gap-x-4 gap-y-1 text-sm">
-        {data?.predictions.slice(0, 3).map((p) => (
+        {error && <span className="text-ardoise">Hors connexion : voir les horaires prévus</span>}
+        {!error && data?.predictions.slice(0, 3).map((p) => (
           <span key={`${p.pupitre}|${p.course}`} className="flex items-center gap-1.5">
             <LineBadge ligne={p.ligne} colors={colors} className="size-6 text-sm" />
             {minutesTo(Date.parse(p.eta_at), now) || "< 1"} min
           </span>
         ))}
-        {data?.predictions.length === 0 && <span className="text-ardoise">Aucun bus en route</span>}
+        {!error && data?.predictions.length === 0 && <span className="text-ardoise">Aucun bus en route</span>}
       </span>
     </a>
   );
@@ -66,11 +67,15 @@ function StopPage({ stop, lines, colors }: { stop: Stop; lines: Line[]; colors: 
         </header>
         <StopDetail code={stop.code} accessible={stop.accessible} arrivals={arrivals} lines={lines} colors={colors} />
       </div>
-      <MiniMap stop={stop} lines={lines} buses={buses ?? []} coming={coming} colors={colors} />
-      <p className="max-w-prose text-sm text-ardoise">
-        Le grand chiffre est notre estimation, calculée d'après la position GPS du bus. Elle couvre les bus en route et leur trajet
-        suivant, après le terminus ; pour les départs d'après, seule l'annonce d'Optymo est connue. Touchez un bus pour le suivre sur la carte.
-      </p>
+      {!arrivals.offline && (
+        <>
+          <MiniMap stop={stop} lines={lines} buses={buses ?? []} coming={coming} colors={colors} />
+          <p className="max-w-prose text-sm text-ardoise">
+            Le grand chiffre est notre estimation, calculée d'après la position GPS du bus. Elle couvre les bus en route et leur trajet
+            suivant, après le terminus ; pour les départs d'après, seule l'annonce d'Optymo est connue. Touchez un bus pour le suivre sur la carte.
+          </p>
+        </>
+      )}
     </article>
   );
 }

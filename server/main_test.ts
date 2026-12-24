@@ -24,6 +24,7 @@ import {
 } from "./collector.ts";
 import { horodateToIso, parseBikeStation, parsePassages } from "./optymo.ts";
 import { stopPosition } from "../shared/busTrack.ts";
+import { serviceDate, upcoming } from "../shared/departures.ts";
 import { cutPath, measure, passesOnPath } from "../shared/geoUtils.ts";
 import { forecastBikes, profileAt, trainBikeModel } from "./bikePredictor.ts";
 import {
@@ -42,6 +43,7 @@ import { detectDisruptions } from "./external.ts";
 import {
   blockTrip,
   courseName,
+  departures,
   findTrip,
   nextTrip,
   parseGtfs,
@@ -984,6 +986,114 @@ Deno.test("accès en fauteuil : hérité de la station, inconnu si les quais d'u
     ["e", null],
   ]);
   assertEquals(tt.blocks.flat().map((x) => x.accessible), [null, true, false]);
+});
+
+/** Semaine de Noël : SEM du lundi au vendredi, DIM les dimanches et le 25, SOIR le 24, qui finit plus tôt et change de tracé. */
+const noel = () =>
+  parseGtfs(
+    zipOf({
+      // "d" a deux quais ; Z, à plus de 50 m de tout, n'a pas de code et ne se rattache que par son nom.
+      "stops.txt":
+        "stop_id,stop_lat,stop_lon,stop_name\nA,47.63,6.85,\nB,47.635,6.85,\nC,47.64,6.85,\nD1,47.65,6.85,\nD2,47.6501,6.85,\nZ,47.7,6.85,L'Étang\nZ2,47.72,6.85,L'Étang",
+      "trips.txt":
+        "route_id,service_id,trip_id,trip_headsign,block_id,shape_id\n1,SEM,s1,Cité,V1,UN1\n1,SEM,s2,Cité,V1,UN1\n1,SEM,nuit,Cité,V1,UN1\n1,DIM,d1,Cité,V2,UN1\n1,SOIR,n1,Cité,V3,UN777\n2,SEM,q1,Quais,V4,UN778",
+      "stop_times.txt":
+        `trip_id,arrival_time,departure_time,stop_id,stop_sequence
+s1,08:00:00,08:00:00,A,1
+s1,08:01:50,08:02:50,B,2
+s1,08:05:00,08:05:00,C,3
+s2,21:00:00,21:00:00,A,1
+s2,21:02:00,21:02:00,B,2
+s2,21:05:00,21:05:00,C,3
+nuit,24:20:00,24:20:00,A,1
+nuit,24:25:00,24:25:00,C,2
+d1,10:00:00,10:00:00,A,1
+d1,10:05:00,10:05:00,C,2
+n1,18:00:00,18:00:00,A,1
+n1,18:05:00,18:05:00,C,2
+q1,12:00:00,12:00:00,D1,1
+q1,12:01:00,12:01:00,D2,2
+q1,12:05:00,12:05:00,Z,3
+q1,12:06:00,12:06:00,Z2,4`,
+      "calendar.txt":
+        "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\nSEM,1,1,1,1,1,0,0,20261001,20270105\nDIM,0,0,0,0,0,0,1,20261001,20270105",
+      "calendar_dates.txt":
+        "service_id,date,exception_type\nSEM,20261224,2\nSEM,20261225,2\nDIM,20261225,1\nSOIR,20261224,1",
+    }),
+    TRACES,
+    [
+      { code: "a", lat: 47.63, lng: 6.85 },
+      { code: "b", lat: 47.635, lng: 6.85 },
+      { code: "c", lat: 47.64, lng: 6.85 },
+      { code: "d", lat: 47.65, lng: 6.85 },
+      { code: "etang", nom: "l'etang", lat: 47.701, lng: 6.85 }, // à 111 m du quai Z, à 2 km de Z2
+      { code: "sans", nom: "Etang", lat: 47.7, lng: 6.8508 }, // à 60 m de Z, mais un autre nom
+    ],
+  );
+const paris = (ms: number) =>
+  new Date(ms).toLocaleString("sv-SE", { timeZone: "Europe/Paris" })
+    .slice(5, 16);
+
+Deno.test("departures : semaine, 24 décembre, jour férié, samedi sans bus, dimanche et après minuit", async () => {
+  const now = Date.parse("2026-12-23T00:10:00+01:00");
+  const { last, stops } = departures(await noel(), ["a"], now);
+  assertEquals(last, "2026-12-29");
+  const next = upcoming(stops.a!, now);
+  assertEquals(next.map((d) => paris(d.at)), [
+    "12-23 00:20", // service du mardi
+    "12-23 08:00",
+    "12-23 21:00",
+    "12-24 00:20",
+    "12-24 18:00", // tracé inconnu de nous, mais vrai départ
+    "12-25 10:00",
+    "12-27 10:00",
+    "12-28 08:00",
+    "12-28 21:00",
+    "12-29 00:20",
+    "12-29 08:00",
+    "12-29 21:00",
+    "12-30 00:20", // fin du service du 29
+  ]);
+  // La nuit se lit avec la veille : le dernier jour gardé est complet.
+  assertEquals(serviceDate(next[0].at), "2026-12-22");
+  assertEquals(serviceDate(next.at(-1)!.at), last);
+});
+
+Deno.test("departures : sans l'arrivée au terminus, un seul départ pour deux quais, quai éloigné de même nom, null sans horaire", async () => {
+  const now = Date.parse("2026-12-23T07:00:00+01:00");
+  const codes = ["b", "c", "d", "etang", "sans", "inconnu", "__proto__"];
+  const { stops } = departures(await noel(), codes, now);
+  assertEquals(Object.keys(stops), codes);
+  const first = upcoming(stops.b!, now)[0];
+  assertEquals([first.ligne, paris(first.at)], ["1", "12-23 08:02"]); // le départ, pas l'arrivée ; minute entamée
+  assertEquals(paris(upcoming(stops.d!, now)[0].at), "12-23 12:01");
+  assertEquals(paris(upcoming(stops.etang!, now)[0].at), "12-23 12:05");
+  assertEquals(
+    ["c", "sans", "inconnu", "__proto__"].map((c) =>
+      Object.getOwnPropertyDescriptor(stops, c)!.value
+    ),
+    [null, null, null, null],
+  );
+});
+
+Deno.test("departures : s'arrête au dernier jour connu de l'horaire", async () => {
+  const tt = await noel();
+  const last = (day: string) =>
+    departures(tt, ["a"], Date.parse(`${day}T12:00:00+01:00`)).last;
+  assertEquals(last("2027-01-03"), "2027-01-05");
+  assertEquals(last("2027-02-01"), "2027-01-05"); // horaire périmé : le site dit qu'il n'a rien de plus
+});
+
+Deno.test("departures : heure de Paris juste après un changement d'heure, 7 jours même la veille", async () => {
+  const tt = await noel();
+  // Dimanche 25 octobre 2026, 25 heures ; demandé le 24 à 0 h 30, puis le 25 à 0 h 30.
+  for (const day of ["2026-10-24", "2026-10-25"]) {
+    const now = Date.parse(`${day}T00:30:00+02:00`);
+    const { last, stops } = departures(tt, ["a"], now);
+    assertEquals(last, day === "2026-10-24" ? "2026-10-30" : "2026-10-31");
+    const at = upcoming(stops.a!, now).map((d) => paris(d.at));
+    assertEquals(at.slice(0, 2), ["10-25 10:00", "10-26 08:00"]);
+  }
 });
 
 Deno.test("parseGtfs relie par le dessin un tracé qui change de numéro, au dernier publié", async () => {
