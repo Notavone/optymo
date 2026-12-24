@@ -7,9 +7,10 @@ export type Tab = keyof typeof TABS;
  * La page affichée est dans l'adresse : le bouton Retour marche et un lien s'envoie.
  *   #/carte, #/carte/arret/<code>[/<bus suivi>], #/carte/bus/<véhicule>, #/carte/velo/<station>
  *   #/carte/ici (trouver le bus où l'on est)
- *   #/carte/trajet/<départ>/<arrivée>[/<options>[/<trajet>]] (lieux : voir places.ts, options : voir trips.ts)
+ *   #/carte/trajet/<départ>/<arrivée>[/<options>[/<trajet>[/<clé>]]] (lieux : voir places.ts, options et clé, celle d'un
+ *     trajet partagé : voir trips.ts)
  *   #/arrets[/<code>]   #/velos[/station/<code>]   #/velos/signaler[/<numéro>]   #/donnees
- *   #/compte[/inscription]
+ *   #/compte[/inscription]   #/compte/lignes (section des lignes favorites, ouverte par leurs alertes)
  */
 export const href = (tab: Tab, ...parts: string[]) => `#/${[tab, ...parts].map(encodeURIComponent).join("/")}`;
 export const go = (tab: Tab, ...parts: string[]) => { location.hash = href(tab, ...parts); };

@@ -3,7 +3,8 @@ import { stopPosition } from "../../shared/busTrack.ts";
 import { type Line, type Place, time } from "../lib/api.ts";
 import { go, href } from "../lib/route.ts";
 import { useShownAlong } from "./BusMarker.tsx";
-import { type Colors, Icon, inkOn, isDark, lineColor } from "./ui.tsx";
+import { LineAlertHint } from "./FavoriteLines.tsx";
+import { type Colors, FavoriteButton, Icon, inkOn, isDark, lineColor } from "./ui.tsx";
 
 // Gardés d'un arrêt à l'autre (la vue est recréée à chaque arrêt) : le dernier tracé parcouru, et le fil ouvert ou fermé.
 const saved: { shape: string; open: boolean | null } = { shape: "", open: null };
@@ -34,7 +35,7 @@ export default function LineStops({ line, colors, code, bus, place, link, startO
   useEffect(center, [line.shape_id, code]); // pas `pos` : la liste ne doit pas bouger sous le doigt à chaque relevé
   return (
     <details open={open} onToggle={center} className="rounded-md bg-brume">
-      <summary className="min-h-11 cursor-pointer px-3 py-2.5 font-semibold"
+      <summary className="min-h-11 cursor-pointer py-2.5 pr-12 pl-3 font-semibold"
         onClick={(e) => { saved.open = !(e.currentTarget.parentElement as HTMLDetailsElement).open; }}>
         Arrêts de la ligne {line.ligne} vers {terminus(line)}
       </summary>
@@ -111,9 +112,13 @@ export function StopLine({ code, lines, colors, onMap, bus, place, coming, ready
           {options.map((l) => <option key={l.shape_id} value={l.shape_id}>Ligne {l.ligne} vers {terminus(l)}</option>)}
         </select>
       )}
-      <LineStops line={line} colors={colors} code={code} bus={bus} place={line.shape_id === place?.shape_id ? place : undefined}
-        startOpen={!onMap || matchMedia("(min-width: 768px)").matches}
-        link={(c) => onMap ? href("carte", "arret", c, ...(bus ? [bus] : [])) : href("arrets", c)} />
+      <div className="relative">
+        <LineStops line={line} colors={colors} code={code} bus={bus} place={line.shape_id === place?.shape_id ? place : undefined}
+          startOpen={!onMap || matchMedia("(min-width: 768px)").matches}
+          link={(c) => onMap ? href("carte", "arret", c, ...(bus ? [bus] : [])) : href("arrets", c)} />
+        <div className="absolute top-0 right-0"><FavoriteButton kind="lines" code={line.ligne} name={`la ligne ${line.ligne}`} /></div>
+      </div>
+      <LineAlertHint ligne={line.ligne} />
     </div>
   );
 }

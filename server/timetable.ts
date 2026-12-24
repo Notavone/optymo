@@ -1,5 +1,6 @@
 import type { Shape } from "./collector.ts";
 import type { Coords } from "../shared/types.ts";
+import type { Departures, StopDepartures } from "../shared/departures.ts";
 import { haversineDistance } from "../shared/geoUtils.ts";
 
 // Horaires théoriques Optymo (GTFS publié sur transport.data.gouv.fr). Le modèle de temps de parcours ignore l'horaire :
@@ -9,6 +10,7 @@ const GTFS_URL =
   "https://www.data.gouv.fr/api/1/datasets/r/797c424e-7d28-4e65-84f6-6677e47d8a6e";
 export const GTFS_FILE = "data/gtfs.zip";
 const STOP_MATCH_M = 50; // arrêt GTFS -> notre arrêt (code `ar=`) le plus proche
+const SAME_NAME_M = 200; // quai plus loin mais de même nom : le même arrêt pour un voyageur
 export const TRIP_MATCH_MS = 15 * 60_000; // écart maximal entre la position du bus et l'horaire de sa course
 const BLOCK_MATCH_MS = 8 * 60_000; // écart moyen maximal entre les passages d'un bus et son service voiture
 const LATE_MATCH_MS = 25 * 60_000; // le même pour un bus très en retard, qui n'est jamais en avance de plus de EARLY_MS
@@ -24,6 +26,9 @@ export type GtfsStop = {
   lat: number;
   lng: number;
   code: string | null; // le nôtre (`ar=`), null s'il nous est inconnu
+  // Notre arrêt de même nom à moins de SAME_NAME_M. Pour ce que lit un voyageur (`departures`, `stopAccess`), pas pour suivre les
+  // bus : sans lui, République perdrait les lignes 1 et 2, dont le quai est à 89 m du point que nous lui connaissons.
+  near?: string;
   accessible?: Accessible; // absent pour une station (regroupement de quais) : aucun bus ne s'y arrête
 };
 export type GtfsTrip = {
@@ -142,6 +147,11 @@ export function csv(text: string) {
   });
 }
 
+export type OurStop = { code: string; lat: number; lng: number; nom?: string };
+/** Nom réduit à ses lettres et chiffres : "Techn'Hom 1/UTBM" et "Techn'hom 1/UTBM" sont le même arrêt. */
+const plain = (nom = "") =>
+  nom.normalize("NFD").toLowerCase().replace(/[^a-z0-9]/g, "");
+
 /** Passages détectés par ligne, destination affichée et tracé. */
 export type CourseCount = {
   ligne: string;
@@ -203,7 +213,7 @@ const sameWay = (a: Coords[], b: Coords[]) =>
 export async function parseGtfs(
   zip: Uint8Array,
   shapes: Map<string, Shape>,
-  ourStops: { code: string; lat: number; lng: number }[],
+  ourStops: OurStop[],
   courses: CourseCount[] = [],
 ) {
   const f = await unzip(zip);
@@ -217,9 +227,12 @@ export async function parseGtfs(
   );
   for (const s of rows) {
     let best: string | null = null, bd = STOP_MATCH_M;
+    let near: string | undefined, nd = SAME_NAME_M;
+    const nom = plain(s.stop_name);
     for (const o of ourStops) {
       const d = haversineDistance(s.stop_lat, s.stop_lon, o.lat, o.lng);
       if (d < bd) [best, bd] = [o.code, d];
+      if (nom && d < nd && plain(o.nom) === nom) [near, nd] = [o.code, d];
     }
     stopRank.set(s.stop_id, stops.length);
     stops.push({
@@ -227,6 +240,7 @@ export async function parseGtfs(
       lat: Number(s.stop_lat),
       lng: Number(s.stop_lon),
       code: best,
+      near,
       // Sans indication, un quai prend celle de sa station (règle du GTFS).
       accessible: Number(s.location_type)
         ? undefined
@@ -326,7 +340,8 @@ export async function parseGtfs(
 /** Accès en fauteuil à chacun de nos arrêts : null si l'un de ses quais est inconnu ou s'ils ne disent pas tous la même chose. */
 export function stopAccess(tt: Timetable) {
   const out = new Map<string, Accessible>();
-  for (const { code, accessible } of tt.stops) {
+  for (const { code: close, near, accessible } of tt.stops) {
+    const code = close ?? near;
     if (!code || accessible === undefined) continue;
     const same = !out.has(code) || out.get(code) === accessible;
     out.set(code, same ? accessible : null);
@@ -340,7 +355,7 @@ export function stopAccess(tt: Timetable) {
  */
 export async function loadTimetable(
   shapes: () => Map<string, Shape>,
-  ourStops: { code: string; lat: number; lng: number }[],
+  ourStops: OurStop[],
   courses: CourseCount[],
 ) {
   try {
@@ -412,6 +427,78 @@ export function serviceDays(tt: Timetable, t: number, until = t) {
         .epochMilliseconds - 12 * 3600_000,
     services: activeServices(tt, day),
   }));
+}
+
+const DEPARTURE_DAYS = 7;
+/**
+ * Départs prévus aux arrêts de `codes`, d'aujourd'hui 0 h (fin du service de la veille comprise) au 7e jour, ou au dernier jour
+ * que l'horaire connaît : au-delà, l'absence de bus ne voudrait rien dire. Sans l'arrivée au terminus, où l'on ne monte pas.
+ * `pickup_type` n'est pas lu : Optymo ne marque aucun arrêt où l'on ne peut que descendre.
+ */
+export function departures(
+  tt: Timetable,
+  codes: string[],
+  now: number,
+): Departures {
+  const until = Temporal.Instant.fromEpochMilliseconds(now)
+    .toZonedDateTimeISO("Europe/Paris").add({ days: DEPARTURE_DAYS - 1 });
+  // Dernier jour publié de chaque réseau, urbain (services "U…") ou non : le premier fini arrête tout.
+  const ends: Record<string, string> = {};
+  for (
+    const [id, day] of [
+      ...tt.calendar.map((c) => [c.service_id, c.end_date]),
+      ...tt.dates.filter((d) => d.exception_type === "1")
+        .map((d) => [d.service_id, d.date]),
+    ]
+  ) {
+    const urban = String(id.startsWith("U"));
+    if (day > (ends[urban] ?? "")) ends[urban] = day;
+  }
+  const known = Object.values(ends).sort()[0] ?? "";
+  const days = serviceDays(tt, now, until.epochMilliseconds);
+  const wanted = new Set(codes);
+  // Le nom d'abord : le quai Liberté Follereau (ligne 8) est à 33 m de Liberté Madrid et à 34 m de Liberté Follereau.
+  const codeOf = tt.stops.map((s) => s.near ?? s.code);
+  const found = new Map<string, Map<string, StopDepartures[number]>>();
+  for (const trip of new Set([...tt.trips.values(), ...tt.blocks].flat())) {
+    const { ligne, course: destination, seq } = trip;
+    for (let i = 0; i + 3 < seq.length; i += 3) {
+      const code = codeOf[seq[i]];
+      // Deux quais du même arrêt à la suite : un seul départ, le dernier.
+      if (
+        !code || !wanted.has(code) || codeOf[seq[i + 3]] === code
+      ) continue;
+      const rows = found.get(code) ?? found.set(code, new Map()).get(code)!;
+      for (const { midnight, services } of days) {
+        const at = midnight + seq[i + 2] * 1000;
+        if (!services.has(trip.service) || at < days[1].midnight) continue;
+        const key = `${ligne}|${destination}`;
+        (rows.get(key) ??
+          rows.set(key, { ligne, destination, at: [] }).get(key)!)
+          .at.push(Math.floor(at / 60_000));
+      }
+    }
+  }
+  return {
+    last: [
+      until.toPlainDate().toString(),
+      known.replace(/^(\d{4})(\d\d)/, "$1-$2-"),
+    ].sort()[0],
+    stops: Object.fromEntries([...wanted].map((code) => {
+      const rows = found.get(code);
+      return [
+        code,
+        rows
+          ? [...rows.values()].map((r) => ({
+            ...r,
+            // Deux bus de même destination dans la même minute : une seule ligne.
+            at: [...new Set(r.at)].sort((a, b) => a - b)
+              .map((m, i, all) => m - (all[i - 1] ?? 0)),
+          }))
+          : null,
+      ];
+    })),
+  };
 }
 
 /**
