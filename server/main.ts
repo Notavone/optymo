@@ -95,6 +95,7 @@ import {
   recentReports,
 } from "./reports.ts";
 import { currentLines, matchStats } from "./roadMatch.ts";
+import { totalBy } from "./punctuality.ts";
 import { loadPois, parsePois } from "./pois.ts";
 import {
   departureOf,
@@ -224,7 +225,10 @@ const prepareTrips = () =>
   inTripWorker("prepare", timetable)
     .catch((e) => console.error("trajets :", e.message));
 // Entraînement après les horaires : sans eux, le ML n'aurait pas la variable de retard pendant toute une heure.
-refreshTimetable().then(retrain);
+refreshTimetable().then(() => {
+  refreshCounts(); // la ponctualité a besoin des horaires
+  retrain();
+});
 
 // Correction ML (features.ts) : servie en direct seulement si elle bat le modèle de médianes à la fois sur les 3 fenêtres
 // du backtest (`validateMl`, chaque heure) et sur les arrivées réelles de la dernière heure (`trackLive`).
@@ -1253,15 +1257,16 @@ app.get("/api/model/backtest", async (req, res) => {
   }
 });
 
-// Volumes collectés sur `days` jours, état des modèles et perturbations.
+// Volumes collectés, ponctualité et stations vides ou pleines sur `days` jours, état des modèles et perturbations.
 app.get("/api/stats", (req, res) => {
   if (!counts) {
     return void res.status(503).json({ error: "volumes en cours de calcul" });
   }
   const since = minutesAgo(Number(req.query.days ?? 14) * 1440);
   const { totals, gaps, perDay } = counts;
-  const recent = (rows: { day: string; n: number }[]) =>
+  const recent = <T extends { day: string }>(rows: T[]) =>
     rows.filter((r) => r.day >= since.slice(0, 10));
+  const passes = recent(counts.punctuality);
   const { last } = db.prepare("SELECT MAX(fetched_at) AS last FROM positions")
     .get() as { last: string | null };
   const disruptions = loadExternal(db, Date.now()).disruptions.filter((d) =>
@@ -1281,6 +1286,11 @@ app.get("/api/stats", (req, res) => {
       passages: recent(perDay.passages),
       arrivals: recent(perDay.arrivals),
     },
+    punctuality: {
+      byLigne: totalBy(passes, "ligne", ["early", "ok", "late"]),
+      byHour: totalBy(passes, "hour", ["early", "ok", "late"]),
+    },
+    bikes: totalBy(recent(counts.bikes), "nom", ["n", "empty", "full"]),
   });
 });
 

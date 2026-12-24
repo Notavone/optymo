@@ -1,6 +1,6 @@
 import { type ReactNode, useState } from "react";
 import { Bar, BarChart, CartesianGrid, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { type Accuracy, type Backtest, type BacktestRow, type BikeRowStats, dateTime, type Group, type Stats, type Summary, usePoll } from "../lib/api.ts";
+import { type Accuracy, type Backtest, type BacktestRow, type BikeRowStats, dateTime, type Group, type Punctuality, type Stats, type Summary, usePoll } from "../lib/api.ts";
 import { card, Icon } from "../components/ui.tsx";
 import { VERSIONS } from "../../shared/versions.ts";
 
@@ -183,6 +183,127 @@ function Overview({ row, baseline, metric, onMetric, series }: {
           );
         })}
       </div>
+    </section>
+  );
+}
+
+// Du plus tôt au plus tard. Rouge et orange restent séparés par le gris : ils se ressemblent en thème sombre.
+const PUNCTUALITY = [
+  { key: "early", label: "En avance", help: "Plus d'une minute avant l'horaire : en venant à l'heure, on rate le bus.", color: "var(--color-vide)" },
+  { key: "ok", label: "À l'heure", help: "D'une minute avant à 5 min après l'horaire.", color: "var(--color-axe)" },
+  { key: "late", label: "En retard", help: "Plus de 5 min après l'horaire.", color: "var(--color-peu)" },
+] as const;
+const passesOf = (r: Punctuality) => r.early + r.ok + r.late;
+const percent = (n: number, total: number) => `${fmt(100 * n / total)}\u00a0%`;
+
+function PunctualityTable({ keyLabel, label, rows }: { keyLabel: string; label: (k: string) => string; rows: Punctuality[] }) {
+  return (
+    <div className="overflow-x-auto">
+      <table className="w-full">
+        <thead>
+          <tr><th className={th}>{keyLabel}</th>{PUNCTUALITY.map((x) => <th key={x.key} className={th}>{x.label}</th>)}<th className={th}>Passages</th></tr>
+        </thead>
+        <tbody>
+          {rows.map((r) => (
+            <tr key={r.key}>
+              <td className={td}>{label(r.key)}</td>
+              {PUNCTUALITY.map((x) => <td key={x.key} className={td}>{percent(r[x.key], passesOf(r))}</td>)}
+              <td className={`${td} text-ardoise`}>{fmt(passesOf(r))}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+/** Les bus face à l'horaire officiel : au total, par heure et par ligne. */
+function PunctualitySection({ byLigne, byHour }: Stats["punctuality"]) {
+  const sum = (k: "early" | "ok" | "late") => byLigne.reduce((s, r) => s + r[k], 0);
+  const all: Punctuality = { key: "all", early: sum("early"), ok: sum("ok"), late: sum("late") };
+  const hour = (k: string) => `${Number(k)} h`;
+  const tick = { fontSize: 13, fill: "var(--color-ardoise)" };
+  return (
+    <section className={card}>
+      <h3 className="text-xl">Les bus sont-ils à l'heure ?</h3>
+      <p className="max-w-prose text-sm text-ardoise">Passages réels aux arrêts, comparés à l'horaire officiel d'Optymo.</p>
+      {byLigne.length === 0 ? <p className="mt-3 text-ardoise">Pas encore de données.</p> : (
+        <>
+          <dl className="mt-4 grid gap-4 sm:grid-cols-3">
+            {PUNCTUALITY.map((x) => (
+              <div key={x.key}>
+                <dt className="flex items-center gap-2 text-sm text-ardoise"><span className="size-3 rounded-[3px]" style={{ background: x.color }} />{x.label}</dt>
+                <dd className="font-display text-2xl font-bold">{percent(all[x.key], passesOf(all))}</dd>
+                <dd className="text-sm text-pretty text-ardoise">{x.help}</dd>
+              </div>
+            ))}
+          </dl>
+          <h4 className="mt-6 font-semibold">Selon l'heure</h4>
+          <ResponsiveContainer width="100%" height={240} className="mt-3">
+            <BarChart data={byHour} stackOffset="expand" barCategoryGap="22%" margin={{ top: 8, right: 0, bottom: 0, left: 0 }}>
+              <CartesianGrid vertical={false} stroke="var(--color-trait)" />
+              <XAxis dataKey="key" tickFormatter={hour} tickLine={false} axisLine={{ stroke: "var(--color-axe)" }} tick={tick} />
+              <YAxis width={58} ticks={[0, 0.25, 0.5, 0.75, 1]} tickLine={false} axisLine={false} tick={tick} tickFormatter={(v: number) => percent(v, 1)} />
+              <Tooltip cursor={{ fill: "var(--color-azur-50)" }} separator=" : " itemSorter={(x) => PUNCTUALITY.findIndex((p) => p.key === x.dataKey)} itemStyle={{ color: "var(--color-encre)" }}
+                labelFormatter={(k, [bar]) => `${hour(String(k))}${bar ? `, ${fmt(passesOf(bar.payload))} passages` : ""}`}
+                formatter={(v, k, bar) => [percent(Number(v), passesOf(bar.payload)), PUNCTUALITY.find((x) => x.key === k)?.label]} />
+              {PUNCTUALITY.map((x) => (
+                <Bar key={x.key} dataKey={x.key} stackId="passages" fill={x.color} stroke="var(--color-surface)" strokeWidth={2} maxBarSize={28} isAnimationActive={false} />
+              ))}
+            </BarChart>
+          </ResponsiveContainer>
+          <details className="mt-2">
+            <summary className={summary}>Voir les chiffres</summary>
+            <PunctualityTable keyLabel="Heure" label={hour} rows={byHour} />
+          </details>
+          <h4 className="mt-4 font-semibold">Selon la ligne</h4>
+          <PunctualityTable keyLabel="Ligne" label={(k) => k} rows={byLigne} />
+          <p className="mt-3 max-w-prose text-sm text-ardoise">
+            {fmt(passesOf(all))} passages des lignes urbaines, sans le premier ni le dernier arrêt. Un bus sans GPS, ou à plus de
+            20 min de son horaire, n'est pas compté.
+          </p>
+        </>
+      )}
+    </section>
+  );
+}
+
+const OFTEN = 0.05; // part du temps au-delà de laquelle une station vide ou pleine se remarque
+
+/** Stations de vélos vides (rien à prendre) ou pleines (nulle part où rendre), en part des relevés. */
+function StationsSection({ stations }: { stations: Stats["bikes"] }) {
+  const sorted = stations.toSorted((a, b) => (b.empty + b.full) / b.n - (a.empty + a.full) / a.n);
+  const often = sorted.filter((s) => s.empty / s.n > OFTEN || s.full / s.n > OFTEN);
+  const others = sorted.filter((s) => !often.includes(s));
+  const table = (rows: Stats["bikes"]) => (
+    <div className="overflow-x-auto">
+      <table className="w-full">
+        <thead><tr><th className={th}>Station</th><th className={th}>Vide</th><th className={th}>Pleine</th></tr></thead>
+        <tbody>
+          {rows.map((s) => (
+            <tr key={s.key}><td className={td}>{s.key}</td><td className={td}>{percent(s.empty, s.n)}</td><td className={td}>{percent(s.full, s.n)}</td></tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+  return (
+    <section className={card}>
+      <h3 className="text-xl">Stations de vélos vides ou pleines</h3>
+      <p className="mb-3 max-w-prose text-sm text-ardoise">
+        Part du temps, nuit comprise, sans aucun vélo à prendre ou sans aucune place pour en rendre un.
+      </p>
+      {stations.length === 0 ? <p className="text-ardoise">Pas encore de données.</p> : (
+        <>
+          {often.length > 0 ? table(often) : <p>Aucune station n'est vide ou pleine plus de 5 % du temps.</p>}
+          {others.length > 0 && (
+            <details className="mt-2">
+              <summary className={summary}>Voir les autres stations ({others.length})</summary>
+              {table(others)}
+            </details>
+          )}
+        </>
+      )}
     </section>
   );
 }
@@ -481,7 +602,9 @@ export default function DataView() {
       )}
       <BusComparison key={days} days={days} stats={stats} />
       {error && <p className="text-vide" role="alert">Statistiques indisponibles. Nouvel essai dans une minute.</p>}
+      {stats && <PunctualitySection {...stats.punctuality} />}
       {stats?.bikeMl && <BikeSection ml={stats.bikeMl} />}
+      {stats && <StationsSection stations={stats.bikes} />}
       {stats?.lines && <LinesSection lines={stats.lines} />}
       {stats && <Collected stats={stats} />}
       <VersionsSection />

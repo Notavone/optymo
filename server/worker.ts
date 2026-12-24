@@ -11,6 +11,7 @@ import { loadExternal } from "./external.ts";
 import { trainMl } from "./features.ts";
 import { type Models, saveModels } from "./models.ts";
 import { loadArrivals, trainModel } from "./predictor.ts";
+import { punctuality } from "./punctuality.ts";
 import { downloadRoads, matchLines, parseRoads, refreshRoads, roadsOnDisk } from "./roadMatch.ts";
 import { type CourseCount, loadTimetable, type OurStop, type Timetable } from "./timetable.ts";
 
@@ -185,7 +186,13 @@ function accuracy(since: string, until: string) {
   };
 }
 
-/** Volumes par jour (UTC), totaux et trous de collecte (> 5 min sans relevé de positions) des `days` derniers jours. */
+// Avant, l'heure des positions était tronquée à la minute (`positionTime`) : 22 % des bus semblaient en avance, contre 13 %.
+const PRECISE_SINCE = "2026-12-21T22:08:00.000Z";
+
+/**
+ * Volumes par jour (UTC), totaux et trous de collecte (> 5 min sans relevé de positions) des `days` derniers jours, avec la
+ * ponctualité des bus et les relevés de stations vides ou pleines.
+ */
 export function counts(days: number) {
   const since = minutesAgo(days * 1440);
   const perDay = (table: string, col: string) =>
@@ -206,6 +213,16 @@ export function counts(days: number) {
       passages: perDay("passages", "fetched_at"),
       arrivals: perDay("arrivals", "arrived_at"),
     },
+    punctuality: punctuality(
+      loadArrivals(db, since > PRECISE_SINCE ? since : PRECISE_SINCE, new Date().toISOString()),
+      shapesFromDb(db),
+      timetable,
+    ),
+    bikes: db.prepare(`
+      SELECT substr(b.fetched_at, 1, 10) AS day, s.nom, COUNT(*) AS n, SUM(b.available = 0) AS empty,
+        SUM(b.available >= b.capacity AND b.available > 0) AS full
+      FROM bike_status b JOIN bike_stations s ON s.code = b.station_code WHERE b.fetched_at > ? GROUP BY day, s.code`)
+      .all(since) as { day: string; nom: string; n: number; empty: number; full: number }[],
   };
 }
 

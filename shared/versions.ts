@@ -89,6 +89,7 @@ const CHANGES: Change[] = [
   { type: "correction", date: "2026-12-24", text: "Téléphone : le défilement n'entraîne plus toute l'appli" },
   { type: "ajout", date: "2026-12-24", text: "Recherche des commerces, écoles et services par leur nom" },
   { type: "ajout", date: "2026-12-24", text: "Numéro de version dans le menu, et liste des versions dans la page Données" },
+  { type: "ajout", date: "2026-12-24", text: "Page Données : ponctualité des bus, stations de vélos vides ou pleines" },
 ];
 
 /** Toutes les versions, la plus récente d'abord. */

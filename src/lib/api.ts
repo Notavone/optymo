@@ -53,11 +53,15 @@ export type Backtest = {
 } | null;
 export type Group = { key: string } & NonNullable<Summary>;
 export type Accuracy = { predictions: number; matched: number; overall: Summary; byBucket: Group[]; byHour: Group[]; byLigne: Group[] };
+/** Passages en avance, à l'heure et en retard sur l'horaire officiel, par ligne ou heure de Paris. */
+export type Punctuality = { key: string; early: number; ok: number; late: number };
 export type Stats = {
   totals: { positions: number; passages: number; arrivals: number };
   last: string | null;
   gaps: { from: string; to: string }[];
   perDay: Record<"positions" | "passages" | "arrivals", { day: string; n: number }[]>;
+  punctuality: { byLigne: Punctuality[]; byHour: Punctuality[] };
+  bikes: { key: string; n: number; empty: number; full: number }[]; // relevés par station
   ml: {
     active: boolean; trees: number; samples: number; trainedAt: string | null;
     live: { n: number; model: number; ml: number };
