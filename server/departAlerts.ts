@@ -39,8 +39,9 @@ const MAX_ALERTS = 10; // par appareil
 const MAX_WAY_MS = 2 * 60 * MIN; // d'un bout à l'autre d'un tronçon, à pied ou à vélo
 const MAX_AHEAD_MS = 31 * 24 * 60 * MIN;
 
-export type Plan = Depart & { buses: Bus[] };
-type State = {
+/** `note` : à ajouter aux deux alertes de départ. */
+export type Plan = Depart & { buses: Bus[]; note?: string };
+export type State = {
   prepared: boolean;
   left: number | null; // quand « Partez maintenant » a été envoyé
   announced: number | null; // dernière heure de passage annoncée du premier bus, par le site puis par nous
@@ -160,22 +161,24 @@ export function planOf(
   return { trip, start: start!, lead: lead!, follows, buses: out };
 }
 
-type Row = { id: number; device_id: number; plan: string; state: string };
+type Row = {
+  id: number;
+  device_id: number;
+  plan: string;
+  state: string;
+  repeat_id: number | null;
+};
 const rowsOf = (db: Db, device: number) =>
   (db.prepare("SELECT * FROM depart_alerts WHERE device_id = ? ORDER BY start")
     .all(device) as Row[]).map((r) => ({
       id: r.id,
-      device_id: r.device_id,
+      repeat_id: r.repeat_id,
       plan: JSON.parse(r.plan) as Plan,
       state: JSON.parse(r.state) as State,
     }));
 
-function forget(db: Db, { id, device_id }: { id: number; device_id: number }) {
-  // Ses notifications aussi : elles nomment les arrêts. Sans l'alerte, leur clé ne peut plus resservir.
-  db.prepare("DELETE FROM notifications WHERE device_id = ? AND key LIKE ?")
-    .run(device_id, `depart|${id}|%`);
+const forget = (db: Db, id: number) =>
   db.prepare("DELETE FROM depart_alerts WHERE id = ?").run(id);
-}
 
 /** Les alertes actives d'un appareil. */
 export const listDeparts = (
@@ -192,13 +195,13 @@ export const listDeparts = (
 
 export function removeDepart(db: Db, device: number, id: unknown) {
   if (rowsOf(db, device).some((r) => r.id === id)) {
-    forget(db, { id: id as number, device_id: device });
+    forget(db, id as number);
   }
 }
 
 /**
- * Active une alerte, à la place de la même s'il y en a une. `seen` : passage du premier bus que montrait le site. Faux si
- * l'appareil en a déjà trop.
+ * Active une alerte et rend son numéro. À la main : à la place de la même s'il y en a une, null si l'appareil en a déjà trop.
+ * Pour le trajet régulier `repeat` : null si l'appareil a déjà la même. `seen` : passage du premier bus que montrait le site.
  */
 export function addDepart(
   db: Db,
@@ -207,11 +210,16 @@ export function addDepart(
   now: number,
   tt: Timetable | null = null,
   seen?: unknown,
-) {
+  repeat: number | null = null,
+): number | null {
   for (const a of listDeparts(db, device, tt)) {
-    if (sameDepart(a, plan)) removeDepart(db, device, a.id);
+    if (!sameDepart(a, plan)) continue;
+    if (repeat !== null) return null;
+    removeDepart(db, device, a.id);
   }
-  if (listDeparts(db, device, tt).length >= MAX_ALERTS) return false;
+  const manual = rowsOf(db, device)
+    .filter((r) => r.repeat_id === null && r.state.over === null);
+  if (repeat === null && manual.length >= MAX_ALERTS) return null;
   const shown = typeof seen === "string" ? Date.parse(seen) : NaN;
   const state: State = {
     prepared: Date.parse(plan.start) - now < PREPARE_MS, // trop tard pour « Préparez-vous »
@@ -221,10 +229,17 @@ export function addDepart(
     warned: false,
     over: null,
   };
-  db.prepare(
-    "INSERT INTO depart_alerts (device_id, start, plan, state) VALUES (?, ?, ?, ?)",
-  ).run(device, plan.start, JSON.stringify(plan), JSON.stringify(state));
-  return true;
+  return Number(
+    db.prepare(
+      "INSERT INTO depart_alerts (device_id, start, plan, state, repeat_id) VALUES (?, ?, ?, ?, ?)",
+    ).run(
+      device,
+      plan.start,
+      JSON.stringify(plan),
+      JSON.stringify(state),
+      repeat,
+    ).lastInsertRowid,
+  );
 }
 
 /**
@@ -246,7 +261,7 @@ type Notice = Pick<Message, "title" | "body" | "expiresAt"> & {
   code: string | null; // arrêt à ouvrir
 };
 
-const hour = (t: number) =>
+export const hour = (t: number) =>
   new Date(t).toLocaleTimeString("fr-FR", {
     timeZone: "Europe/Paris",
     hour: "2-digit",
@@ -334,6 +349,7 @@ function step(plan: Plan, s: State, seen: Seen[], now: number): Notice[] {
     if (lost === first) {
       // Plus rien ne suivra : toujours le dire.
       say("perdu", title, body, now + KEPT_MS);
+      s.warned = true;
       s.over = now;
     } else warn(title, body, lost);
   }
@@ -503,7 +519,7 @@ export function createDepartWatch(db: Db, started = Date.now()) {
         const plan: Plan = JSON.parse(row.plan),
           s: State = JSON.parse(row.state);
         if (s.over !== null) {
-          if (now > s.over + KEPT_MS) forget(db, row);
+          if (now > s.over + KEPT_MS) forget(db, row.id);
           continue;
         }
         const seen = plan.buses.map(see);
@@ -512,6 +528,9 @@ export function createDepartWatch(db: Db, started = Date.now()) {
         for (const { kind, code, ...n } of notices) {
           notify(db, { device: row.device_id }, {
             ...n,
+            body: plan.note && /^p(reparez|artez)$/.test(kind)
+              ? `${n.body} ${plan.note}`
+              : n.body,
             key: `depart|${row.id}|${kind}`,
             url: code ? `#/carte/arret/${encodeURIComponent(code)}` : "#/carte",
             tag: `depart-${row.id}${kind === "rate" ? "-rate" : ""}`,

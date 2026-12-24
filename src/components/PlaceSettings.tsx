@@ -8,7 +8,7 @@ import PlaceList from "./PlaceList.tsx";
 import { card, Icon, SearchField, secondary } from "./ui.tsx";
 
 class Refused extends Error {}
-const failure = (e: unknown) =>
+export const failure = (e: unknown) =>
   e instanceof Refused ? e.message
     : e instanceof HttpError && e.status === 401 ? "Votre session a expiré. Reconnectez-vous, puis réessayez."
     : e instanceof HttpError && e.status === 409 ? "Le compte a changé dans un autre onglet : rien n'a été modifié."
@@ -16,23 +16,24 @@ const failure = (e: unknown) =>
     : "Cela n'a pas marché. Vérifiez votre connexion, puis réessayez.";
 
 /** Le lieu à enregistrer. Une position floue (Wi-Fi, ordinateur) fausserait tous les trajets suivants : 100 m au plus. */
-async function toSave({ place: { nom, at } }: Found) {
+export async function toSave({ place: { nom, at } }: Found) {
   if (at) return { nom, ...at };
   const { coords } = await locate().catch((e) => { throw new Refused(locateError(e)); });
   if (coords.accuracy > 100) throw new Refused("Votre position n'est pas assez précise. Cherchez plutôt l'adresse.");
   return { nom: `Position du ${new Date().toLocaleDateString("fr-FR")}`, lat: coords.latitude, lng: coords.longitude };
 }
 
-function Search({ kind, onPick }: { kind: PlaceKind; onPick: (x: Found) => void }) {
+/** `mine` : lieux du compte, proposés en premier. */
+export function PlaceSearch({ label, mine = [], onPick }: { label: string; mine?: Found[]; onPick: (x: Found) => void }) {
   const [q, setQ] = useState("");
   const { data: stops } = useStops();
   const { data: bikes } = usePoll<BikeStation[]>("/api/bikes");
-  const local = q.trim() ? findPlaces(q, stops ?? [], bikes ?? []) : [FOUND_HERE];
+  const local = q.trim() ? findPlaces(q, stops ?? [], bikes ?? []) : [...mine, FOUND_HERE];
   const addresses = useAddresses(q);
   const first = q.trim() ? local[0] ?? addresses.found?.[0] : undefined;
   return (
     <div className="mt-2">
-      <SearchField value={q} onChange={setQ} label={`Rechercher un lieu pour ${PLACE_LABELS[kind]}`} placeholder="Adresse, arrêt ou vélo"
+      <SearchField value={q} onChange={setQ} label={label} placeholder="Adresse, arrêt ou vélo"
         onEnter={() => { if (first) onPick(first); }} />
       <PlaceList local={local} addresses={addresses} onPick={onPick} />
     </div>
@@ -87,7 +88,7 @@ export default function PlaceSettings() {
                     </button>
                   )}
                 </div>
-                {open && <Search kind={kind} onPick={(x) => { if (!busy) run(async () => savePlace(username, kind, await toSave(x))); }} />}
+                {open && <PlaceSearch label={`Rechercher un lieu pour ${label}`} onPick={(x) => { if (!busy) run(async () => savePlace(username, kind, await toSave(x))); }} />}
               </li>
             );
           })}

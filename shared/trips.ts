@@ -29,6 +29,39 @@ export type TripQuery = {
   wheelchair: boolean; // accessible en fauteuil
   keep?: { id: string; key: string }; // trajet partagé (`Trip`) : à refaire tel quel, en plus de la recherche
 };
+export type TripOptions = Pick<
+  TripQuery,
+  "arriveBy" | "modes" | "maxTransfers" | "wheelchair"
+>;
+
+/** Un point de la zone, reçu du site. */
+export const isPoint = (p: unknown): p is TripPoint => {
+  const { lat, lng } = (p ?? {}) as TripPoint;
+  return typeof lat === "number" && typeof lng === "number" &&
+    inZone({ lat, lng });
+};
+/** Des options de recherche, reçues du site. */
+export const areOptions = (o: unknown): o is TripOptions => {
+  const { arriveBy, modes, maxTransfers, wheelchair } = (o ?? {}) as Partial<
+    TripOptions
+  >;
+  return typeof arriveBy === "boolean" && typeof wheelchair === "boolean" &&
+    Array.isArray(modes) && modes.length > 0 &&
+    modes.every((m) => TRIP_MODES.includes(m)) &&
+    Number.isInteger(maxTransfers) && maxTransfers! >= 0 &&
+    maxTransfers! <= MAX_TRANSFERS;
+};
+
+/** Bout d'un trajet régulier : un lieu du compte, qui suit alors son adresse, ou un point. */
+export type RepeatEnd = PlaceKind | (TripPoint & { nom: string });
+/** Trajet régulier d'un compte (server/repeats.ts). */
+export type Repeat = TripOptions & {
+  from: RepeatEnd;
+  to: RepeatEnd;
+  days: number[]; // de 1 (lundi) à 7 (dimanche)
+  time: string; // « 08:30 », heure de Paris du départ, ou de l'arrivée (`arriveBy`)
+};
+export type SavedRepeat = Repeat & { id: number; paused: boolean };
 
 /** En fauteuil seulement : ce dont l'accès n'est pas connu (course, arrêt de montée, de descente, chemin). */
 export type Unsure = "bus" | "on" | "off" | "path";

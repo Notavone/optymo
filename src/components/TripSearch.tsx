@@ -49,10 +49,9 @@ function PlaceField({ label, icon, place, stops, bikes, to, onEditing }: {
   );
 }
 
-const toggleClass = "flex min-h-11 items-center justify-center gap-1.5 rounded-md border border-trait px-2 font-semibold text-ardoise hover:bg-azur-50 aria-pressed:border-azur-600 aria-pressed:bg-azur-50 aria-pressed:text-azur-700 disabled:opacity-50";
+export const toggleClass = "flex min-h-11 items-center justify-center gap-1.5 rounded-md border border-trait px-2 font-semibold text-ardoise hover:bg-azur-50 aria-pressed:border-azur-600 aria-pressed:bg-azur-50 aria-pressed:text-azur-700 disabled:opacity-50";
 
 function Options({ options, change }: Pick<Trips, "options" | "change">) {
-  const { wheelchair } = options, modes = modesFor(options.modes, wheelchair);
   return (
     <div className="space-y-3">
       <div role="group" aria-label="Quand" className="grid grid-cols-3 gap-2">
@@ -65,6 +64,17 @@ function Options({ options, change }: Pick<Trips, "options" | "change">) {
         <input type="datetime-local" aria-label={options.when === "leave" ? "Partir à" : "Arriver à"} value={options.at} min={localTime(Date.now())}
           onChange={(e) => { if (e.target.value) change({ at: e.target.value }); }} className="h-11 w-full rounded-md border border-trait bg-surface px-3" />
       )}
+      <ModeOptions options={options} change={change} />
+    </div>
+  );
+}
+
+type Ways = Pick<TripOptions, "modes" | "maxTransfers" | "wheelchair">;
+/** Modes, fauteuil et correspondances. */
+export function ModeOptions({ options, change }: { options: Ways; change: (o: Partial<Ways>) => void }) {
+  const { wheelchair } = options, modes = modesFor(options.modes, wheelchair);
+  return (
+    <>
       <div role="group" aria-label="Se déplacer avec" className="grid grid-cols-2 gap-2">
         {MODES.map(({ mode, label, icon }) => {
           const on = modes.includes(mode);
@@ -91,12 +101,13 @@ function Options({ options, change }: Pick<Trips, "options" | "change">) {
           {Array.from({ length: MAX_TRANSFERS + 1 }, (_, n) => <option key={n} value={n}>{transfers(n)}</option>)}
         </select>
       )}
-    </div>
+    </>
   );
 }
 
-const summary = ({ when, at, modes, maxTransfers, wheelchair }: TripOptions) => [
-  when === "now" ? "Maintenant" : `${when === "leave" ? "Partir" : "Arriver"} ${[dayOf(at), time(at)].filter(Boolean).join(" ")}`,
+const summary = (o: TripOptions) =>
+  [o.when === "now" ? "Maintenant" : `${o.when === "leave" ? "Partir" : "Arriver"} ${[dayOf(o.at), time(o.at)].filter(Boolean).join(" ")}`, waysOf(o)].join(" · ");
+export const waysOf = ({ modes, maxTransfers, wheelchair }: Ways) => [
   MODES.filter((m) => modesFor(modes, wheelchair).includes(m.mode)).map((m) => m.label).join(", ") || "Aucun mode",
   ...(modes.includes("bus") ? [transfers(maxTransfers)] : []),
   ...(wheelchair ? ["Accessible en fauteuil"] : []),
@@ -187,6 +198,7 @@ export default function TripSearch({ trips, stops, bikes, colors }: { trips: Tri
               {answer && <button type="button" className={small} disabled={options.when === "now"} onClick={() => trips.shift(-1)}>Plus tôt</button>}
               <button type="button" className={small} disabled={loading} onClick={trips.reload}><Icon name="actualiser" />Actualiser</button>
               {answer && <button type="button" className={small} onClick={() => trips.shift(1)}>Plus tard</button>}
+              {answer && <button type="button" className={`${small} min-w-full`} onClick={trips.repeat}><Icon name="cloche" />Répéter ce trajet chaque semaine</button>}
               <Updated at={answer && trips.at} className="w-full text-center" />
             </div>
           )}

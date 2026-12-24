@@ -366,7 +366,7 @@ Deno.test("départ : 10 alertes par appareil, pas plus", () => {
       b.at,
     );
   assertEquals(
-    Array.from({ length: 11 }, (_, i) => ajoute(i)),
+    Array.from({ length: 11 }, (_, i) => ajoute(i) !== null),
     [...Array(10).fill(true), false],
   );
 });
