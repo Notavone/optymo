@@ -25,7 +25,7 @@ import type { Coords, OptymoItrObj, Passage } from "../shared/types.ts";
 
 const STOP_ON_SHAPE_M = 40; // un arrêt appartient au tracé s'il est à moins de 40 m
 const BUS_ON_SHAPE_M = 50;
-const AT_START_M = 100; // un bus attend son départ jusqu'à 100 m après le premier arrêt
+export const AT_START_M = 100; // un bus attend son départ jusqu'à 100 m après le premier arrêt
 export const MAX_GAP_MS = 3 * 60_000; // au-delà, on n'interpole pas (PC éteint, trou de données)
 const STOPS_ROUND_MS = 2 * 60_000;
 const POSITIONS_MS = 30_000;

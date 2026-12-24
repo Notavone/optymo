@@ -18,6 +18,7 @@ import {
   FEATURES,
   lastMean,
   mlFactor,
+  paceFactor,
   paceIndex,
   segmentFeatures,
   trainMl,
@@ -67,6 +68,30 @@ Deno.test("trainGbm sans assez de données renvoie un modèle vide", () => {
 });
 
 const min = 60_000;
+Deno.test("paceFactor : 5 derniers passages de l'heure mêlés à la durée habituelle, seulement au-delà de 5 min", () => {
+  const shape = {
+    shape_id: "UN1",
+    ligne: "1",
+    path: [],
+    stops: ["a", "b", "c"].map((code, i) => ({ code, along: 500 * i })),
+  } as unknown as Shape;
+  const lent = (end: number, x = 2) => ({
+    end: end * min,
+    key: "a|b",
+    ligne: "2", // une autre ligne sur le même segment compte aussi
+    bus: "z",
+    lr: Math.log(x),
+  });
+  const f = (ends: ReturnType<typeof lent>[], i = 0, dans = 10) =>
+    paceFactor(paceIndex(ends), shape, 100 * min)(i, (100 + dans) * min);
+  assertAlmostEquals(f([lent(80), lent(90), lent(95)]), 1.5, 1e-9); // (3 × 1 + 3 × 2) / 6
+  assertEquals(f([lent(80)], 0, 4), 1); // à moins de 5 min
+  assertEquals(f([lent(80)], 1), 1); // segment sans passage
+  assertEquals(f([lent(30), lent(101)]), 1); // trop ancien, ou pas encore connu
+  const six = [70, 75, 80, 85, 90, 95].map((t, k) => lent(t, k ? 2 : 0.5));
+  assertAlmostEquals(f(six), 13 / 8, 1e-9); // le sixième est ignoré
+});
+
 Deno.test("windowMean et lastMean : fenêtres glissantes sans regarder l'avenir", () => {
   const ix = paceIndex([
     { end: 10 * min, key: "k", ligne: "1", bus: "b", lr: 0.2 },

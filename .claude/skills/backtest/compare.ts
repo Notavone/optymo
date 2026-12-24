@@ -30,7 +30,9 @@ async function runJob({ dir, db, from, split, to }: Job): Promise<Result> {
     const stops = conn.prepare("SELECT code, lat, lng FROM stops").all();
     const fige = join(dirname(db), "gtfs.zip"); // horaires figés avec les bases simulées
     const gtfs = Deno.readFileSync(existsSync(fige) ? fige : join(root, "data/gtfs.zip"));
-    const timetable = await parseGtfs(gtfs, shapes, stops);
+    // Destinations affichées, comme refreshTimetable : sans elles, `blockTrip` ne retrouve qu'un bus sur trois.
+    const courses = conn.prepare("SELECT ligne, course, shape_id, COUNT(*) AS n FROM arrivals GROUP BY ligne, course, shape_id").all();
+    const timetable = await parseGtfs(gtfs, shapes, stops, courses);
     const { overall, byBucket } = backtest(conn, shapes, from, split, to, timetable);
     return { overall, byBucket };
   } finally {

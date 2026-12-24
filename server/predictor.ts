@@ -1,4 +1,4 @@
-import { alongAfter, type Shape } from "./collector.ts";
+import { alongAfter, AT_START_M, type Shape } from "./collector.ts";
 import type { Db } from "./db.ts";
 import { measure } from "../shared/geoUtils.ts";
 import { nextTrip, shapeTo, type Timetable, type Trip } from "./timetable.ts";
@@ -243,9 +243,9 @@ export function servedTimes(
  * Heure d'arrivée prévue (ms) à l'arrêt d'indice `target` de `shape`, pour un bus à `along` m le long du tracé à `t`.
  * Chaque segment prend le créneau de l'heure où le bus y sera, comme à l'apprentissage.
  * null si l'arrêt est déjà dépassé. `learned` = part des segments estimés à partir de l'historique.
- * `trip` (course théorique, `findTrip`) : le bus ne quitte pas le terminus avant l'heure. Retenir aussi les bus en avance
+ * `trip` (course théorique, `tripOn`) : le bus ne quitte pas le terminus avant l'heure. Retenir aussi les bus en avance
  * aux arrêts suivants aidait certaines heures mais en dégradait d'autres (backtest sur 3 fenêtres) : écarté.
- * `factor` (modèle ML, ml.ts) multiplie le temps de chaque segment, selon son indice et son heure de départ prévue.
+ * `factor` (allure récente ou modèle ML, features.ts) multiplie le temps de chaque segment, selon son indice et son heure de départ prévue.
  */
 export function predict(
   model: Model,
@@ -276,7 +276,7 @@ export function predict(
     const s = trip?.times.get(stops[j].code);
     return s?.first ? Math.max(eta, s.dep) : eta;
   };
-  let eta = i >= 0 && along - stops[i].along < 30 ? hold(i, t) : t; // encore au terminus : attend son départ
+  let eta = i >= 0 && along - stops[i].along < AT_START_M ? hold(i, t) : t; // encore au terminus : attend son départ
   if (i < 0) eta += (stops[0].along - along) / speed * 1000;
   else {eta += ((stops[i + 1].along - along) /
       (stops[i + 1].along - stops[i].along || 1)) * segTime(i, eta);}

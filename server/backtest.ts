@@ -6,6 +6,7 @@ import {
   type Ctx,
   delayIndex,
   mlFactor,
+  paceFactor,
   paceIndex,
   paceObs,
   trainMl,
@@ -18,7 +19,7 @@ import {
   stillStopIndex,
   trainModel,
 } from "./predictor.ts";
-import { findTrip, type Timetable } from "./timetable.ts";
+import { blockTrip, type Timetable, type Trip, tripOn } from "./timetable.ts";
 
 const HORIZON_MS = 30 * 60_000;
 
@@ -66,7 +67,7 @@ type Pos = {
  * Entraîne sur les passages avant `split`, puis rejoue les positions après `split` :
  * pour chaque passage réel, prédit l'arrivée depuis chaque position du même bus dans les 30 min précédentes
  * (même course, sans changement de course entre les deux). Erreur = réel - prévu, en minutes.
- * Comme en direct, le modèle suit l'horaire théorique de la course (`findTrip`) et le départ d'un bus à l'arrêt est calé
+ * Comme en direct, le modèle suit l'allure récente des segments (`paceFactor`) et l'horaire de la course (`tripOn`), et le départ d'un bus à l'arrêt est calé
  * sur l'annonce Optymo à son prochain arrêt (`stillDelay`), puis mêlé à l'annonce à l'arrêt visé (`blendWithOptymo`).
  * L'annonce d'un bus est retrouvée comme en direct, en alignant la page sur tous les bus de la ligne (`announcementsOf`).
  * `ml` = le modèle de médianes corrigé par le modèle ML (features.ts) appris sur la même période, avec le même
@@ -163,6 +164,19 @@ export function backtest(
     return along.get(ck)!;
   };
 
+  // Course de chaque bus, comme en direct (`runOf` dans main.ts) : ses passages de la dernière heure donnent son service.
+  const runs = new Map<string, Trip | null>(); // "pupitre|t"
+  const tripAt = (p: Pos, shape: Shape, al: number) => {
+    const k = `${p.pupitre}|${p.t}`;
+    if (!runs.has(k)) {
+      const passes = arrBy.get(p.pupitre)?.filter((a) =>
+        a.t <= p.t && a.t > p.t - 60 * 60_000
+      );
+      runs.set(k, blockTrip(timetable, passes ?? [], p.course, p.t));
+    }
+    return tripOn(timetable, runs.get(k)!, shape, al, p.t);
+  };
+
   // Autres bus vus à t (dernière position de moins de 5 min, comme en direct), placés sur le tracé de leur prochain
   // passage : l'annonce d'un bus se retrouve en alignant la page sur tous ceux de sa ligne et destination.
   const testBy = new Map<string, typeof test>();
@@ -173,7 +187,7 @@ export function backtest(
   }
   const seenCache = new Map<
     number,
-    { p: Pos; shape: Shape; al: number; trip: ReturnType<typeof findTrip> }[]
+    { p: Pos; shape: Shape; al: number; trip: Trip | null }[]
   >();
   const seenAt = (t: number) => {
     if (seenCache.has(t)) return seenCache.get(t)!;
@@ -189,7 +203,7 @@ export function backtest(
         : undefined;
       const al = shape ? alongOf(p, shape) : null;
       if (shape && al !== null) {
-        out.push({ p, shape, al, trip: findTrip(timetable, shape, al, p.t) });
+        out.push({ p, shape, al, trip: tripAt(p, shape, al) });
       }
     }
     seenCache.set(t, out);
@@ -251,12 +265,14 @@ export function backtest(
       const next = stillStopIndex(shape, al, target);
       const still = prev?.course === p.course && prev.lat === p.lat &&
         prev.lng === p.lng && next >= 0;
-      const scheduled = findTrip(timetable, shape, al, p.t);
+      const scheduled = tripAt(p, shape, al);
       for (const name of Object.keys(models)) {
         // La référence distance / vitesse reste brute : elle mesure l'apport de l'historique seul.
         const trip = name !== "baseline" ? scheduled : null;
         const factor = name === "ml"
           ? mlFactor(ml, ctx, shape, p.t, `${p.pupitre}|${p.course}`)
+          : name === "model"
+          ? paceFactor(ctx.pace, shape, p.t)
           : undefined;
         const res = predict(models[name], shape, al, p.t, target, trip, factor);
         if (!res) continue;

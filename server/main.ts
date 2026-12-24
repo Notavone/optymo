@@ -61,6 +61,7 @@ import {
   type Ctx,
   delayIndex,
   mlFactor,
+  paceFactor,
   paceIndex,
   paceObs,
 } from "./features.ts";
@@ -119,6 +120,7 @@ import {
   stopAccess,
   type Timetable,
   type Trip,
+  tripOn,
 } from "./timetable.ts";
 
 const db = openDb();
@@ -247,7 +249,7 @@ const validate = async () => {
 setTimeout(validate, 5 * 60_000); // après le premier entraînement et le chargement du GTFS
 setInterval(validate, 3600_000);
 
-// Contexte des variables ML : allures des 90 dernières minutes et données externes, recalculé au plus toutes les 30 s.
+// Contexte de l'allure récente et des variables ML : allures des 90 dernières minutes et données externes, recalculé au plus toutes les 30 s.
 let ctxCache: { at: number; ctx: Ctx } | null = null;
 function liveCtx(): Ctx {
   const now = Date.now();
@@ -267,7 +269,7 @@ function liveCtx(): Ctx {
   return ctxCache.ctx;
 }
 
-// Suivi en direct : toutes les 2 min, prévisions brutes (médianes et ML) des 6 prochains arrêts de chaque bus, notées
+// Suivi en direct : toutes les 2 min, prévisions brutes (médianes à l'allure récente, et ML) des 6 prochains arrêts de chaque bus, notées
 // quand le bus y passe. Erreurs absolues (min) gardées une heure.
 type Pending = {
   pupitre: string;
@@ -314,13 +316,14 @@ function trackLive() {
       t,
       `${me.b.pupitre}|${me.b.course}`,
     );
+    const pace = paceFactor(c.pace, me.shape, t);
     const next = nextStopIndex(me.shape, me.along);
     for (
       let k = next;
       k >= 0 && k < Math.min(next + 6, me.shape.stops.length);
       k++
     ) {
-      const a = predict(model, me.shape, me.along, t, k, me.trip),
+      const a = predict(model, me.shape, me.along, t, k, me.trip, pace),
         b = predict(model, me.shape, me.along, t, k, me.trip, factor);
       if (a && b) {
         pendingLive.push({
@@ -748,8 +751,8 @@ const runOf = (b: LiveBus, passes: ReturnType<typeof recentPasses>) =>
     Date.parse(b.horodate),
   );
 
-// Bus actifs placés sur leur tracé, avec leur course théorique : `trip` d'après leur position (`findTrip`), `run` d'après
-// leurs passages (`blockTrip`, null si rien ne la dit), qui donne la variante et la course suivante.
+// Bus actifs placés sur leur tracé, avec leur course théorique : `run` d'après leurs passages (`blockTrip`, null si rien ne la
+// dit), qui donne la variante et la course suivante, et `trip`, la même ou à défaut celle de leur position (`tripOn`).
 // Un signalement plus récent que le dernier relevé GPS (reports.ts) corrige `along` et devient l'heure du relevé (`horodate`).
 type Seen = {
   b: LiveBus;
@@ -775,7 +778,7 @@ function seenBuses(buses = liveBuses(), passes = recentPasses()): Seen[] {
       onOwnShape(timetable, found, run, shapes, b, last?.stop_code);
     if (!loc) return [];
     const t = Date.parse(b.horodate);
-    const trip = findTrip(timetable, loc.shape, loc.along, t);
+    const trip = tripOn(timetable, run, loc.shape, loc.along, t);
     const me = { b, prev, ...loc, run, trip };
     const report = reports.findLast((r) =>
       r.pupitre === b.pupitre && r.course === b.course && r.at > b.horodate
@@ -796,7 +799,7 @@ function seenBuses(buses = liveBuses(), passes = recentPasses()): Seen[] {
 const isStill = ({ b, prev }: Pick<Seen, "b" | "prev">) =>
   prev !== null && prev.lat === b.lat && prev.lng === b.lng;
 
-// Correction ML seulement quand le garde-fou l'a validée (mlStatus).
+// Allure récente des segments, ou correction ML quand le garde-fou l'a validée (mlStatus).
 const activeFactor = ({ b, shape }: Seen) =>
   mlActive
     ? mlFactor(
@@ -806,7 +809,7 @@ const activeFactor = ({ b, shape }: Seen) =>
       Date.parse(b.horodate),
       `${b.pupitre}|${b.course}`,
     )
-    : undefined;
+    : paceFactor(liveCtx().pace, shape, Date.parse(b.horodate));
 
 // Position estimée maintenant sur le tracé de la carte, et trajet des 2 min qui suivent la position GPS (`points`) : le site y
 // avance le bus en continu entre deux appels. Un bus à l'arrêt y reste : sur 8 h de relevés, le faire repartir donnait
@@ -1568,7 +1571,7 @@ setInterval(() => {
 const isUrban = (shape?: Shape) => shape?.shape_id.startsWith("UN") ?? false;
 /**
  * Un bus sur son tracé, avec nos prévisions brutes : mêlées aux annonces d'Optymo, elles pourraient sonner trop tard. Encore au
- * terminus, il en part à l'heure de sa course (`predict` seul ne l'y retient que dans les 30 premiers mètres).
+ * terminus, il en part à l'heure de sa course.
  */
 function rideOf(me: Seen): Ride {
   const { b, shape, along } = me, at = Date.parse(b.horodate);

@@ -569,6 +569,22 @@ export function blockTrip(
     matchBlock(tt, own, course, t, LATE_MATCH_MS, EARLY_MS);
 }
 
+/**
+ * Course d'un bus situé sur `shape` : celle de son service voiture (`run`, `blockTrip`) si elle passe par ce tracé, sinon la plus
+ * proche de sa position. Un bus arrivé 20 min avant son départ a la course précédente pour plus proche : on le voyait
+ * repartir aussitôt (surtout ligne 5 ; 19 à 40 % des erreurs de plus de 5 min au-delà de 10 min).
+ */
+export const tripOn = (
+  tt: Timetable | null,
+  run: Trip | null,
+  shape: Shape,
+  along: number,
+  t: number,
+) =>
+  run && tt?.trips.get(shape.shape_id)?.includes(run.gtfs)
+    ? run
+    : findTrip(tt, shape, along, t);
+
 function matchBlock(
   tt: Timetable,
   passes: { course: string; stop_code: string; t: number }[],

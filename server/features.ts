@@ -137,6 +137,32 @@ export function lastMean(ix: PaceIndex, group: string, q: number, k = 3) {
   return b > a ? (s.cum[b] - s.cum[a]) / (b - a) : NaN;
 }
 
+const PACE_LAST = 5; // derniers passages retenus par segment
+const PACE_MS = 60 * 60_000;
+const PACE_AHEAD_MS = 5 * 60_000; // en deçà, les médianes seules étaient plus justes de 2 à 3 s
+const PACE_PRIOR = 3; // poids, en passages, de la durée habituelle
+/**
+ * Allure récente : chaque segment devant le bus prend la durée qu'ont mise les derniers bus à le parcourir, toutes lignes
+ * confondues, mêlée à sa durée habituelle. Moyenne des rapports et non de leurs logs : elle compense en partie une somme de
+ * médianes, trop courte sur un long trajet. Rejeu des 22 et 23 décembre 2026 : p90 meilleur les deux jours au-delà de 10 min.
+ */
+export const paceFactor =
+  (pace: PaceIndex, shape: Shape, q: number): SegmentFactor => (i, start) => {
+    if (start < q + PACE_AHEAD_MS) return 1;
+    const s = pace.groups.get(
+      `s|${shape.stops[i].code}|${shape.stops[i + 1].code}`,
+    );
+    if (!s) return 1;
+    let sum = PACE_PRIOR, n = PACE_PRIOR;
+    const b = firstAfter(s.ends, q);
+    for (
+      let k = b - 1;
+      k >= Math.max(0, b - PACE_LAST) && s.ends[k] > q - PACE_MS;
+      k--, n++
+    ) sum += Math.exp(s.cum[k + 1] - s.cum[k]);
+    return sum / n;
+  };
+
 /** Retard (min) sur l'horaire à chaque passage d'un bus ("pupitre|course"), trié par heure ; NaN si inconnu. */
 export type DelayIndex = Map<string, { t: number[]; delay: number[] }>;
 

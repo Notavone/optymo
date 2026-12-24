@@ -49,6 +49,7 @@ import {
   parseGtfs,
   stopAccess,
   type Timetable,
+  tripOn,
 } from "./timetable.ts";
 
 // Extrait réel de siv.optymo.fr/passage.php?ar=degaulle&type=2
@@ -1275,6 +1276,21 @@ Deno.test("blockTrip : un bus en retard garde sa course, que findTrip prend pour
     blockTrip(tt, [passage("b", -10)], "Cité Mairie", a8h(-10)),
     null,
   );
+});
+
+Deno.test("tripOn : la course du service voiture si elle passe par ce tracé, sinon la plus proche", async () => {
+  const tt = await horaires();
+  const run = blockTrip(
+    tt,
+    [passage("a", 0), passage("b", 7)],
+    "Cité Mairie",
+    a8h(7),
+  )!;
+  const dep = (r: typeof run | null, shape = ALLER) =>
+    tripOn(tt, r, shape, 556, a8h(7))?.gtfs.dep;
+  assertEquals(dep(run), 8 * 3600);
+  assertEquals(dep(null), 8 * 3600 + 7 * 60);
+  assertEquals(dep(run, { ...ALLER, shape_id: "UN0" }), undefined); // tracé sans horaire : pas celle d'un autre tracé
 });
 
 Deno.test("returnTrip : le retour part à l'heure prévue, ou après le demi-tour si le bus est en retard", async () => {
