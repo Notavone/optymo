@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { MapContainer, CircleMarker, TileLayer } from "react-leaflet";
-import { minutesTo, useArrivals } from "../lib/arrivals.ts";
+import { minutesTo, useArrivals, useSilence } from "../lib/arrivals.ts";
 import { type Bus, type Line, norm, type Prediction, type Stop, useNow, usePoll, useStops } from "../lib/api.ts";
 import BusMarker from "../components/BusMarker.tsx";
 import { useFavorites } from "../lib/favorites.ts";
@@ -12,21 +12,24 @@ import { card, type Colors, FavoriteButton, Icon, LineBadge, SearchField, second
 
 /** Un arrêt favori et ses deux prochains bus. */
 function FavoriteStop({ stop, colors, current }: { stop: Stop; colors: Colors; current: boolean }) {
-  const { data, error } = usePoll<{ predictions: Prediction[] }>(`/api/stops/${encodeURIComponent(stop.code)}/predictions`, 30_000);
+  const { data, error, at } = usePoll<{ predictions: Prediction[] }>(`/api/stops/${encodeURIComponent(stop.code)}/predictions`, 30_000);
   const now = useNow();
+  const { silent, old } = useSilence(stop.code, at ?? 0);
+  const down = error !== null || silent;
+  const predictions = down || old ? undefined : data?.predictions;
   return (
     <a href={href("arrets", stop.code)} aria-current={current || undefined}
       className="block rounded-md bg-surface px-3 py-2.5 hover:bg-azur-50 aria-current:ring-2 aria-current:ring-azur-600">
       <span className="flex items-center gap-2 font-semibold"><Star on className="size-4" />{stop.nom}</span>
       <span className="mt-1.5 flex min-h-6 flex-wrap items-center gap-x-4 gap-y-1 text-sm">
-        {error && <span className="text-ardoise">Hors connexion : voir les horaires prévus</span>}
-        {!error && data?.predictions.slice(0, 3).map((p) => (
+        {down && <span className="text-ardoise">Bus en direct indisponibles, voir l'arrêt</span>}
+        {predictions?.slice(0, 3).map((p) => (
           <span key={`${p.pupitre}|${p.course}`} className="flex items-center gap-1.5">
             <LineBadge ligne={p.ligne} colors={colors} className="size-6 text-sm" />
             {minutesTo(Date.parse(p.eta_at), now) || "< 1"} min
           </span>
         ))}
-        {!error && data?.predictions.length === 0 && <span className="text-ardoise">Aucun bus en route</span>}
+        {predictions?.length === 0 && <span className="text-ardoise">Aucun bus en route</span>}
       </span>
     </a>
   );

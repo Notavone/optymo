@@ -26,8 +26,8 @@ export type GtfsStop = {
   lat: number;
   lng: number;
   code: string | null; // le nôtre (`ar=`), null s'il nous est inconnu
-  // Sans `code`, notre arrêt de même nom à moins de SAME_NAME_M. Pour `departures` seulement : sans lui, République perdrait les
-  // lignes 1 et 2, dont le quai est à 89 m du point que nous lui connaissons, sans que rien ne le dise.
+  // Notre arrêt de même nom à moins de SAME_NAME_M. Pour ce que lit un voyageur (`departures`, `stopAccess`), pas pour suivre les
+  // bus : sans lui, République perdrait les lignes 1 et 2, dont le quai est à 89 m du point que nous lui connaissons.
   near?: string;
   accessible?: Accessible; // absent pour une station (regroupement de quais) : aucun bus ne s'y arrête
 };
@@ -228,12 +228,11 @@ export async function parseGtfs(
   for (const s of rows) {
     let best: string | null = null, bd = STOP_MATCH_M;
     let near: string | undefined, nd = SAME_NAME_M;
+    const nom = plain(s.stop_name);
     for (const o of ourStops) {
       const d = haversineDistance(s.stop_lat, s.stop_lon, o.lat, o.lng);
       if (d < bd) [best, bd] = [o.code, d];
-      if (d < nd && plain(o.nom) === plain(s.stop_name)) {
-        [near, nd] = [o.code, d];
-      }
+      if (nom && d < nd && plain(o.nom) === nom) [near, nd] = [o.code, d];
     }
     stopRank.set(s.stop_id, stops.length);
     stops.push({
@@ -241,7 +240,7 @@ export async function parseGtfs(
       lat: Number(s.stop_lat),
       lng: Number(s.stop_lon),
       code: best,
-      near: best ? undefined : near,
+      near,
       // Sans indication, un quai prend celle de sa station (règle du GTFS).
       accessible: Number(s.location_type)
         ? undefined
@@ -341,7 +340,8 @@ export async function parseGtfs(
 /** Accès en fauteuil à chacun de nos arrêts : null si l'un de ses quais est inconnu ou s'ils ne disent pas tous la même chose. */
 export function stopAccess(tt: Timetable) {
   const out = new Map<string, Accessible>();
-  for (const { code, accessible } of tt.stops) {
+  for (const { code: close, near, accessible } of tt.stops) {
+    const code = close ?? near;
     if (!code || accessible === undefined) continue;
     const same = !out.has(code) || out.get(code) === accessible;
     out.set(code, same ? accessible : null);
@@ -442,13 +442,23 @@ export function departures(
 ): Departures {
   const until = Temporal.Instant.fromEpochMilliseconds(now)
     .toZonedDateTimeISO("Europe/Paris").add({ days: DEPARTURE_DAYS - 1 });
-  const known = [
-    ...tt.calendar.map((c) => c.end_date),
-    ...tt.dates.map((d) => d.date),
-  ].sort().at(-1) ?? "";
+  // Dernier jour publié de chaque réseau, urbain (services "U…") ou non : le premier fini arrête tout.
+  const ends: Record<string, string> = {};
+  for (
+    const [id, day] of [
+      ...tt.calendar.map((c) => [c.service_id, c.end_date]),
+      ...tt.dates.filter((d) => d.exception_type === "1")
+        .map((d) => [d.service_id, d.date]),
+    ]
+  ) {
+    const urban = String(id.startsWith("U"));
+    if (day > (ends[urban] ?? "")) ends[urban] = day;
+  }
+  const known = Object.values(ends).sort()[0] ?? "";
   const days = serviceDays(tt, now, until.epochMilliseconds);
   const wanted = new Set(codes);
-  const codeOf = tt.stops.map((s) => s.code ?? s.near);
+  // Le nom d'abord : le quai Liberté Follereau (ligne 8) est à 33 m de Liberté Madrid et à 34 m de Liberté Follereau.
+  const codeOf = tt.stops.map((s) => s.near ?? s.code);
   const found = new Map<string, Map<string, StopDepartures[number]>>();
   for (const trip of new Set([...tt.trips.values(), ...tt.blocks].flat())) {
     const { ligne, course: destination, seq } = trip;
@@ -481,7 +491,8 @@ export function departures(
         rows
           ? [...rows.values()].map((r) => ({
             ...r,
-            at: r.at.sort((a, b) => a - b)
+            // Deux bus de même destination dans la même minute : une seule ligne.
+            at: [...new Set(r.at)].sort((a, b) => a - b)
               .map((m, i, all) => m - (all[i - 1] ?? 0)),
           }))
           : null,

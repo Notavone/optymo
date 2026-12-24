@@ -38,9 +38,13 @@ function pair(passages: Passage[], preds: Prediction[]): Arrival[] {
 const SILENT_MS = 5_000; // sans aucune réponse à l'ouverture
 const OLD_MS = 90_000; // depuis la dernière réponse : trois relevés manqués
 
-/** Vrai quand le serveur ne répond plus, même si le téléphone se croit connecté. `heard` : dernière réponse, 0 si aucune. */
-function useSilence(code: string | null, heard: number) {
+/**
+ * `heard` : dernière réponse, 0 si aucune. `silent` : le serveur ne répond plus, même si le téléphone se croit connecté.
+ * `old` : cette réponse est trop vieille pour être montrée, même le temps que la suivante arrive.
+ */
+export function useSilence(code: string | null, heard: number) {
   const [silent, setSilent] = useState(false);
+  const [, redraw] = useState(0);
   useEffect(() => {
     setSilent(false);
     if (!code) return;
@@ -51,27 +55,32 @@ function useSilence(code: string | null, heard: number) {
       // Très en retard : l'appli était gelée. Laisser au relevé qui repart le temps d'aboutir.
       id = setTimeout(() => (Date.now() - due > 2000 ? wait(SILENT_MS) : setSilent(true)), ms);
     };
-    wait(heard ? OLD_MS : SILENT_MS);
-    const off = onReturn(() => { if (heard && Date.now() - heard > OLD_MS) wait(SILENT_MS); });
+    wait(Math.max(SILENT_MS, heard && heard + OLD_MS - Date.now()));
+    const off = onReturn(() => {
+      if (!heard || Date.now() - heard <= OLD_MS) return;
+      redraw(Date.now()); // relit `old`
+      wait(SILENT_MS);
+    });
     return () => { off(); clearTimeout(id); };
   }, [code, heard]);
-  return silent;
+  return { silent, old: heard > 0 && Date.now() - heard > OLD_MS };
 }
 
 export function useArrivals(code: string | null) {
   const base = code && `/api/stops/${encodeURIComponent(code)}`;
   const optymo = usePoll<{ fetched_at: string; passages: Passage[] }>(base && `${base}/passages`, 30_000);
   const ours = usePoll<{ predictions: Prediction[] }>(base && `${base}/predictions`, 30_000);
-  const silent = useSilence(code, Math.max(ours.at ?? 0, optymo.at ?? 0));
+  const { silent, old } = useSilence(code, Math.max(ours.at ?? 0, optymo.at ?? 0));
   const offline = silent || (optymo.error !== null && ours.error !== null);
-  // Hors connexion, aucun bus : de vieilles prévisions passeraient pour du direct.
-  const rows = useMemo(() => offline ? [] : pair(optymo.data?.passages ?? [], ours.data?.predictions ?? []), [offline, optymo.data, ours.data]);
+  // Aucun bus tant que la dernière réponse est trop vieille : de vieilles prévisions passeraient pour du direct.
+  const hidden = offline || old;
+  const rows = useMemo(() => hidden ? [] : pair(optymo.data?.passages ?? [], ours.data?.predictions ?? []), [hidden, optymo.data, ours.data]);
   return {
     rows,
     /** Le serveur ne répond pas : `StopDetail` montre les horaires prévus gardés sur l'appareil. */
     offline,
     // Une source en panne n'empêche pas d'afficher l'autre.
-    loading: (!optymo.data && !optymo.error) || (!ours.data && !ours.error),
+    loading: old || (!optymo.data && !optymo.error) || (!ours.data && !ours.error),
     optymoDown: optymo.error !== null,
     oursDown: ours.error !== null,
     at: ours.at ?? optymo.at,

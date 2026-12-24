@@ -1084,6 +1084,58 @@ Deno.test("departures : s'arrête au dernier jour connu de l'horaire", async () 
   assertEquals(last("2027-02-01"), "2027-01-05"); // horaire périmé : le site dit qu'il n'a rien de plus
 });
 
+Deno.test("departures : s'arrête avec le premier réseau fini, une date de suppression ne prolonge rien", async () => {
+  const tt = await noel();
+  const last = () =>
+    departures(tt, ["a"], Date.parse("2026-12-28T12:00:00+01:00")).last;
+  tt.calendar.push({ service_id: "UN1", end_date: "20261230" });
+  assertEquals(last(), "2026-12-30");
+  tt.dates.push({
+    service_id: "UN1",
+    date: "20270110",
+    exception_type: "2",
+  });
+  assertEquals(last(), "2026-12-30");
+  tt.dates.push({
+    service_id: "UN1",
+    date: "20270102",
+    exception_type: "1",
+  });
+  assertEquals(last(), "2027-01-02");
+});
+
+Deno.test("departures : le nom du quai l'emporte sur un arrêt plus proche, deux bus à la même minute n'en font qu'un", async () => {
+  const tt = await parseGtfs(
+    zipOf({
+      "stops.txt":
+        "stop_id,stop_name,stop_lat,stop_lon,wheelchair_boarding\nF,Liberté Follereau,47.6300,6.85,1\nM,Liberté Madrid,47.6303,6.85,2\nI,I.U.T.,47.6413,6.85,1\nZ,Dépôt,47.7,6.85,1",
+      "trips.txt":
+        "route_id,service_id,trip_id,trip_headsign,block_id,shape_id\n8,S,t1,Essert,V1,X\n8,S,t2,Essert,V2,X",
+      "stop_times.txt":
+        "trip_id,arrival_time,departure_time,stop_id,stop_sequence\nt1,08:00:05,08:00:05,F,1\nt1,08:05:00,08:05:00,I,2\nt1,08:09:00,08:09:00,Z,3\nt2,08:00:40,08:00:40,F,1\nt2,08:06:00,08:06:00,Z,2",
+      "calendar_dates.txt": "service_id,date,exception_type\nS,20261221,1",
+    }),
+    TRACES,
+    [
+      { code: "follereau", nom: "Liberté Follereau", lat: 47.6304, lng: 6.85 },
+      { code: "madrid", nom: "Liberté Madrid", lat: 47.6302, lng: 6.85 },
+      { code: "iut", nom: "IUT", lat: 47.64, lng: 6.85 },
+    ],
+  );
+  const { stops } = departures(tt, ["follereau", "madrid", "iut"], a8h(-60));
+  assertEquals(
+    ["follereau", "iut"].map((c) =>
+      upcoming(stops[c]!, a8h(-60)).map((d) => d.at)
+    ),
+    [[a8h(0)], [a8h(5)]],
+  );
+  assertEquals(stops.madrid, null);
+  // Suivi des bus : toujours le plus proche à moins de 50 m.
+  assertEquals(tt.stops.map((s) => s.code), ["madrid", "madrid", null, null]);
+  // Accès en fauteuil : le nom ne sert qu'aux quais sans arrêt à moins de 50 m.
+  assertEquals([...stopAccess(tt)], [["madrid", null], ["iut", true]]);
+});
+
 Deno.test("departures : heure de Paris juste après un changement d'heure, 7 jours même la veille", async () => {
   const tt = await noel();
   // Dimanche 25 octobre 2026, 25 heures ; demandé le 24 à 0 h 30, puis le 25 à 0 h 30.
