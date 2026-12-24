@@ -47,6 +47,13 @@ import {
   removeDepart,
 } from "./departAlerts.ts";
 import { listPlaces, removePlace, setPlace } from "./places.ts";
+import {
+  createRepeatWatch,
+  listRepeats,
+  placeChanged,
+  removeRepeat,
+  saveRepeat,
+} from "./repeats.ts";
 import { detectDisruptions, loadExternal } from "./external.ts";
 import { createLineAlerts, type LineAlert } from "./lineAlerts.ts";
 import {
@@ -96,11 +103,9 @@ import {
 } from "./journeys.ts";
 import type { BikeTable } from "./tripWorker.ts";
 import {
-  inZone,
-  MAX_TRANSFERS,
-  TRIP_MODES,
+  areOptions,
+  isPoint,
   type TripAnswer,
-  type TripPoint,
   type TripQuery,
 } from "../shared/trips.ts";
 import {
@@ -1067,42 +1072,34 @@ function bikeTable(from: number, until: number): BikeTable {
 }
 
 // Trajets (shared/trips.ts). En POST : les positions n'entrent pas dans les journaux d'accès. Rien n'est enregistré.
-const isPoint = (p: unknown): p is TripPoint => {
-  const { lat, lng } = (p ?? {}) as TripPoint;
-  return typeof lat === "number" && typeof lng === "number" &&
-    inZone({ lat, lng });
-};
+const searchTrips = (q: TripQuery, now: number) =>
+  inTripWorker<TripAnswer | null>(
+    "trips",
+    q,
+    liveTrips(),
+    bikeTable(...tripWindow(Date.parse(q.at), q.arriveBy)),
+    now,
+  );
 const MAX_SEARCHES = 20; // en attente dans le worker : au-delà, mieux vaut refuser que faire patienter
 const DISRUPTED_MS = 3 * 3600_000; // une perturbation en cours concerne encore les départs des 3 h qui viennent
 let searches = 0;
 app.post("/api/trips", async (req, res) => {
-  const {
-    from,
-    to,
-    at,
-    arriveBy,
-    modes,
-    maxTransfers,
-    wheelchair = false,
-    keep,
-  } = req.body ?? {};
+  const { from, to, at, keep, ...rest } = req.body ?? {};
+  const options = { wheelchair: false, ...rest };
   if (!isPoint(from) || !isPoint(to)) {
     return void res.status(400).json({ error: "point hors de la zone" });
   }
   if (
     typeof at !== "string" || !ISO_RE.test(at) || isNaN(Date.parse(at)) ||
-    typeof arriveBy !== "boolean" || typeof wheelchair !== "boolean" ||
-    !Array.isArray(modes) || !modes.length ||
-    !modes.every((m) => TRIP_MODES.includes(m)) ||
-    !Number.isInteger(maxTransfers) || maxTransfers < 0 ||
-    maxTransfers > MAX_TRANSFERS
+    !areOptions(options)
   ) return void res.status(400).json({ error: "recherche invalide" });
   if (searches >= MAX_SEARCHES) {
     return void res.status(503).json({ error: "trop de recherches en cours" });
   }
   searches++;
   try {
-    const now = Date.now(), t = Date.parse(at);
+    const now = Date.now();
+    const { arriveBy, modes, maxTransfers, wheelchair } = options;
     const q: TripQuery = {
       from,
       to,
@@ -1117,13 +1114,7 @@ app.post("/api/trips", async (req, res) => {
         ? { id: keep.id, key: keep.key }
         : undefined,
     };
-    const answer = await inTripWorker<TripAnswer | null>(
-      "trips",
-      q,
-      liveTrips(),
-      bikeTable(...tripWindow(t, arriveBy)),
-      now,
-    );
+    const answer = await searchTrips(q, now);
     if (!answer) {
       return void res.status(503).json({ error: "horaires en chargement" });
     }
@@ -1328,6 +1319,7 @@ const accountOf = (u: User) => ({
   username: u.username,
   favorites: listFavorites(db, u.id),
   places: listPlaces(db, u.id),
+  repeats: listRepeats(db, u.id),
 });
 // Inscription et connexion ; les favoris déjà choisis dans le navigateur (`favorites`) s'ajoutent à ceux du compte.
 const signIn = (
@@ -1408,13 +1400,29 @@ app.post("/api/places", (req, res) => {
   if (!setPlace(db, user.id, req.body)) {
     return void res.status(400).json({ error: "lieu invalide ou hors zone" });
   }
+  placeChanged(db, user.id, req.body.kind);
   res.json(listPlaces(db, user.id));
 });
 app.delete("/api/places/:kind", (req, res) => {
   const user = ownerOf(req, res);
   if (!user) return;
   removePlace(db, user.id, req.params.kind);
+  placeChanged(db, user.id, req.params.kind);
   res.json(listPlaces(db, user.id));
+});
+// Trajets réguliers (repeats.ts), lus avec le compte. `id` : celui à modifier ou à supprimer, sinon un nouveau.
+app.post("/api/repeats", (req, res) => {
+  const user = ownerOf(req, res);
+  if (!user) return;
+  const error = saveRepeat(db, user.id, req.body);
+  if (error) return void res.status(error).json({ error: "trajet refusé" });
+  res.json(listRepeats(db, user.id));
+});
+app.delete("/api/repeats", (req, res) => {
+  const user = ownerOf(req, res);
+  if (!user) return;
+  removeRepeat(db, user.id, req.body.id);
+  res.json(listRepeats(db, user.id));
 });
 
 // Perturbations confirmées en cours (lineAlerts.ts), celles dont les lignes favorites sont alertées.
@@ -1511,7 +1519,16 @@ function checkDeparts() {
     console.error("alertes de départ :", (e as Error).message);
   }
 }
-setInterval(checkDeparts, 15_000);
+// Trajets réguliers : une recherche à la fois, puis une pause, pour que celles des usagers passent entre deux.
+const watchRepeats = createRepeatWatch(db, () => timetable, async (q, now) => {
+  const answer = await searchTrips(q, now);
+  await new Promise((done) => setTimeout(done, 250));
+  return answer;
+});
+setInterval(() => {
+  checkDeparts();
+  if (vapid) watchRepeats();
+}, 15_000);
 // Alertes de descente (getOffAlerts.ts), liées à l'appareil. Lignes urbaines seulement : des autres, nous ne connaissons pas tous
 // les arrêts.
 const isUrban = (shape?: Shape) => shape?.shape_id.startsWith("UN") ?? false;

@@ -5,7 +5,7 @@ import { href } from "../lib/route.ts";
 import { dayOf, duration, FEW, minutes, tightness } from "../lib/trips.ts";
 import DepartAlert from "./DepartAlert.tsx";
 import { LegAlert } from "./GetOffAlert.tsx";
-import { type Colors, Icon, LineBadge, textLink } from "./ui.tsx";
+import { type Colors, Icon, LineBadge, secondary, textLink } from "./ui.tsx";
 
 const when = (iso: string) => [dayOf(iso), time(iso)].filter(Boolean).join(" ");
 const meters = (m: number) => m < 1000 ? `${Math.round(m / 10) * 10} m` : `${(m / 1000).toLocaleString("fr-FR", { maximumFractionDigits: 1 })} km`;
@@ -89,14 +89,17 @@ function Step({ leg, first, colors }: { leg: TripLeg; first: boolean; colors: Co
 }
 
 /** Étapes d'un trajet, dans le panneau de la carte. */
-export default function TripDetail({ trip, colors }: { trip: Trip; colors: Colors }) {
+export default function TripDetail({ trip, colors, onRepeat }: { trip: Trip; colors: Colors; onRepeat: () => void }) {
   const bus = trip.legs.findIndex((l) => l.kind === "bus");
   const parts = [trip.walk > 0 && `${minutes(trip.walk)} min à pied`, trip.bike > 0 && `${minutes(trip.bike)} min à vélo`].filter(Boolean);
   return (
     <div className="space-y-4">
       <p className="text-ardoise">{[dayOf(trip.start), duration(trip)].filter(Boolean).join(", ")}{parts.length > 0 && `, dont ${parts.join(" et ")}`}</p>
       {trip.disruptions.map((d, i) => <Warning key={i}>Ligne {d.ligne}, perturbation en cours : {d.label}</Warning>)}
-      <DepartAlert trip={trip} />
+      <div className="space-y-2">
+        <DepartAlert trip={trip} />
+        <button type="button" className={`${secondary} w-full`} onClick={onRepeat}>Répéter ce trajet chaque semaine</button>
+      </div>
       <ol>
         {trip.legs.map((leg, i) => (
           <li key={i} className="grid grid-cols-[3.25rem_1fr] gap-3">

@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
-import { type BusLeg, MAX_TRANSFERS, modesFor, type Trip, TRIP_MODES, type TripAnswer, type TripLeg, type TripMode, type TripPoint } from "../../shared/trips.ts";
+import { type BusLeg, MAX_TRANSFERS, modesFor, type Repeat, type Trip, TRIP_MODES, type TripAnswer, type TripLeg, type TripMode, type TripPoint } from "../../shared/trips.ts";
 import { HttpError, postJson, time } from "./api.ts";
 import { locate, locateError } from "./geolocate.ts";
 import { isPrivatePlace, type Place, placeKey, placeOf } from "./places.ts";
-import { href } from "./route.ts";
+import { go, href } from "./route.ts";
 
 /** `at` : heure choisie, au format d'un champ datetime-local. */
 export type TripOptions = { when: "now" | "leave" | "arrive"; at: string; modes: TripMode[]; maxTransfers: number; wheelchair: boolean };
@@ -20,7 +20,15 @@ const readOptions = () => {
 let saved: TripOptions = readOptions() ?? { when: "now", at: "", modes: ["bus", "velo", "pied"], maxTransfers: 2, wheelchair: false };
 // Le dernier trajet ouvert, avec ses rues. On en a besoin en chemin, quand il n'est plus proposé ou que le réseau manque.
 // `ends` : les deux points de la recherche, « Ma position » comprise.
-let opened: { key: string; trip: Trip; paths: TripAnswer["paths"]; at: number; ends: TripPoint[] } | null = null;
+let opened: { key: string; trip: Trip; paths: TripAnswer["paths"]; at: number; ends: End[] } | null = null;
+/** Point de la recherche ; `accuracy` : précision (m) de « Ma position ». */
+type End = TripPoint & { accuracy?: number };
+
+/** Trajet à répéter, choisi sur la carte et complété dans la page Compte. En mémoire : ces lieux ne vont pas dans l'adresse. */
+export type RepeatDraft = Omit<Repeat, "from" | "to"> & { ends: { place: Place; at: End }[] };
+let draft: RepeatDraft | null = null;
+export const repeatDraft = () => draft;
+export const forgetDraft = () => { draft = null; };
 
 /** Les options dans l'adresse de la page, pour qu'un lien ou un rechargement refasse la même recherche. */
 const optionsKey = ({ when, at, modes, maxTransfers, wheelchair }: TripOptions) =>
@@ -69,11 +77,11 @@ function shareText({ start, end, legs }: Trip, to: string | null) {
 }
 
 class Refused extends Error {}
-const pointOf = async (p: Place) => {
+const pointOf = async (p: Place): Promise<End> => {
   if (p.at) return p.at;
   try {
     const { coords } = await locate();
-    return { lat: coords.latitude, lng: coords.longitude };
+    return { lat: coords.latitude, lng: coords.longitude, accuracy: coords.accuracy };
   } catch (e) {
     throw new Refused(locateError(e));
   }
@@ -92,7 +100,7 @@ export function useTrips(parts: string[] | null) {
   const keep = id && parts?.[4] ? { id, key: parts[4] } : undefined;
   const [rev, setRev] = useState(0);
   const [busy, setBusy] = useState(false);
-  const [state, setState] = useState<{ key: string; answer: TripAnswer | null; ends: TripPoint[]; at: number | null; error: string | null }>({ key: "", answer: null, ends: [], at: null, error: null });
+  const [state, setState] = useState<{ key: string; answer: TripAnswer | null; ends: End[]; at: number | null; error: string | null }>({ key: "", answer: null, ends: [], at: null, error: null });
   const same = from !== null && placeKey(from) === placeKey(to);
   const ask = from && to && !same && modesFor(options.modes, options.wheelchair).length > 0;
   const key = ask ? JSON.stringify([from, to, options, keep]) : "";
@@ -152,8 +160,22 @@ export function useTrips(parts: string[] | null) {
       personal: places.flatMap((p) => personal(p) ?? []),
     };
   };
+  /** Ouvre la page Compte pour répéter le trajet ouvert, avec ses modes, ou la recherche. */
+  const repeat = () => {
+    const { trip, ends } = shown ?? { trip: null, ends: state.ends };
+    const { when, maxTransfers, wheelchair } = options, arriveBy = when === "arrive";
+    const at = arriveBy ? options.at : trip ? localTime(Date.parse(trip.start)) : when === "leave" ? options.at : localTime(Date.now());
+    const day = new Date(at).getDay() || 7;
+    const used = trip && TRIP_MODES.filter((m) => trip.legs.some((l) => l.kind === { bus: "bus", velo: "bike", monvelo: "own", pied: "" }[m]));
+    draft = {
+      ends: [from!, to!].map((place, i) => ({ place, at: ends[i] })),
+      days: day > 5 ? [day] : [1, 2, 3, 4, 5], time: at.slice(11, 16), arriveBy,
+      modes: used ? used.length ? used : ["pied"] : options.modes, maxTransfers, wheelchair,
+    };
+    go("compte", "trajets");
+  };
   return {
-    from, to, same, options, change, shift, answer, id, page,
+    from, to, same, options, change, shift, answer, id, page, repeat,
     error: fresh ? state.error : null,
     loading: key !== "" && (busy || !fresh),
     at: fresh ? state.at : null,

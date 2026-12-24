@@ -121,11 +121,22 @@ export function openDb(path = "data/optymo.db") {
     -- Alertes de départ (departAlerts.ts), effacées dès le trajet fini, l'alerte annulée ou l'appareil oublié : ni lieu, ni adresse.
     CREATE TABLE IF NOT EXISTS depart_alerts (
       id INTEGER PRIMARY KEY AUTOINCREMENT, device_id INTEGER NOT NULL, start TEXT NOT NULL, -- départ prévu
-      plan TEXT NOT NULL, state TEXT NOT NULL -- en JSON : courses, arrêts et durées ; alertes déjà envoyées
+      plan TEXT NOT NULL, state TEXT NOT NULL, -- en JSON : courses, arrêts et durées ; alertes déjà envoyées
+      repeat_id INTEGER -- trajet régulier dont elle vient, null : demandée à la main
     );
     CREATE INDEX IF NOT EXISTS depart_alerts_start ON depart_alerts (start);
     CREATE TRIGGER IF NOT EXISTS depart_alerts_device AFTER DELETE ON push_devices
     BEGIN DELETE FROM depart_alerts WHERE device_id = OLD.id; END;
+    -- Ses notifications aussi : elles nomment les arrêts. Sans l'alerte, leur clé ne peut plus resservir.
+    CREATE TRIGGER IF NOT EXISTS depart_alerts_forget AFTER DELETE ON depart_alerts
+    BEGIN DELETE FROM notifications WHERE device_id = OLD.device_id AND key LIKE 'depart|' || OLD.id || '|%'; END;
+    -- Trajets réguliers (repeats.ts), données privées : plan = lieux, jours, heure et options, en JSON ; next_at = prochain
+    -- examen, null en pause ; state = où en est le prochain départ, en JSON.
+    CREATE TABLE IF NOT EXISTS repeats (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, plan TEXT NOT NULL, next_at TEXT, state TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS repeats_user ON repeats (user_id);
+    CREATE INDEX IF NOT EXISTS repeats_next ON repeats (next_at) WHERE next_at IS NOT NULL;
     -- Alertes de descente (getOffAlerts.ts). run : course du GTFS et son jour, vide si elle est inconnue ; board_code : arrêt de
     -- montée d'un trajet, null depuis le panneau d'un bus ; pupitre et course : bus suivi et sa destination, null avant la montée ;
     -- due_at : quand sonner, null tant que le bus n'est pas vu ; done = 1 : alerte partie, gardée jusqu'à l'arrêt pour pouvoir
@@ -146,6 +157,25 @@ export function openDb(path = "data/optymo.db") {
   if (!columns("users").has("trusted")) {
     db.exec("ALTER TABLE users ADD COLUMN trusted INTEGER NOT NULL DEFAULT 0");
   }
+  // Bases créées avant les trajets réguliers.
+  if (!columns("depart_alerts").has("repeat_id")) {
+    db.exec("ALTER TABLE depart_alerts ADD COLUMN repeat_id INTEGER");
+  }
+  db.exec(`
+    CREATE INDEX IF NOT EXISTS depart_alerts_repeat ON depart_alerts (repeat_id) WHERE repeat_id IS NOT NULL;
+    -- Un appareil qui quitte un compte, de quelque façon que ce soit, perd les alertes de ses trajets réguliers.
+    CREATE TRIGGER IF NOT EXISTS depart_alerts_account AFTER UPDATE OF user_id ON push_devices
+    WHEN OLD.user_id IS NOT NEW.user_id
+    BEGIN DELETE FROM depart_alerts WHERE device_id = OLD.id AND repeat_id IS NOT NULL; END;
+    -- Et il n'est plus de ceux qui les ont reçues : revenu, il les reçoit de nouveau. Une alerte annulée, elle, ne revient pas.
+    CREATE TRIGGER IF NOT EXISTS repeats_account AFTER UPDATE OF user_id ON push_devices
+    WHEN OLD.user_id IS NOT NEW.user_id
+    BEGIN
+      UPDATE repeats SET state = json_set(state, '$.devices', json((
+        SELECT json_group_array(value) FROM json_each(state, '$.devices') WHERE value <> OLD.id)))
+      WHERE user_id = OLD.user_id;
+    END;
+  `);
   // Bases créées avant le recalage des tracés.
   const cols = columns("lines");
   for (const c of ["display_path", "match_key", "match_error", "match_at"]) {

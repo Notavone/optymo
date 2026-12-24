@@ -1,11 +1,11 @@
 import { useSyncExternalStore } from "react";
-import type { PlaceKind, SavedPlaces } from "../../shared/trips.ts";
+import type { PlaceKind, Repeat, SavedPlaces, SavedRepeat } from "../../shared/trips.ts";
 import { getJson, HttpError, postJson } from "./api.ts";
 import { deviceEndpoint, syncDevice } from "./notifications.ts";
 
 export type FavoriteKind = "stops" | "bikes" | "lines";
 type Favorites = Record<FavoriteKind, string[]>;
-type Account = { username: string; favorites: Favorites; places: SavedPlaces };
+type Account = { username: string; favorites: Favorites; places: SavedPlaces; repeats: SavedRepeat[] };
 
 // Favoris par code d'arrêt et de station, et par nom de ligne : dans ce navigateur (localStorage) et, une fois connecté, dans le compte.
 const KEY = "optymo-favorites";
@@ -23,12 +23,13 @@ function read(): Favorites {
 let current = read();
 // Pseudo connecté ; null : sans compte ; undefined : pas encore su.
 let username: string | null | undefined;
-// Maison et Travail : en mémoire seulement, jamais dans ce navigateur, où ils survivraient au compte.
-const NO_PLACES: SavedPlaces = { maison: null, travail: null };
-let places = NO_PLACES;
+// Maison, Travail et trajets réguliers : en mémoire seulement, jamais dans ce navigateur, où ils survivraient au compte.
+const NO_PLACES: SavedPlaces = { maison: null, travail: null }, NO_REPEATS: SavedRepeat[] = [];
+let places = NO_PLACES, repeats = NO_REPEATS;
 function setAccount(a: Account | null) {
   username = a?.username ?? null;
   places = a?.places ?? NO_PLACES;
+  repeats = a?.repeats ?? NO_REPEATS;
 }
 const listeners = new Set<() => void>();
 const notify = () => listeners.forEach((l) => l());
@@ -39,7 +40,7 @@ addEventListener("storage", (e) => {
   if (e.key === KEY || e.key === null) { current = read(); notify(); }
 });
 
-// Entre onglets : « compte » (connexion, déconnexion, session finie) ou « lieux » (Maison ou Travail changé).
+// Entre onglets : « compte » (connexion, déconnexion, session finie) ou « lieux » (lieu ou trajet régulier changé).
 let tabs: BroadcastChannel | undefined;
 try {
   tabs = new BroadcastChannel("optymo-compte");
@@ -103,8 +104,8 @@ function expired() {
 }
 /** Le compte a changé ailleurs : cacher tout de suite les lieux du précédent. `undefined` fait relire jusqu'à une réponse. */
 function accountChanged() {
+  setAccount(null);
   username = undefined;
-  places = NO_PLACES;
   notify();
   refresh();
 }
@@ -156,16 +157,15 @@ export const signOut = () =>
     tabs?.postMessage("compte");
   });
 
-/** Enregistre Maison ou Travail dans le compte `owner`, celui affiché au moment du choix ; null le supprime. Erreur 409 s'il a changé. */
-export const savePlace = (owner: string, kind: PlaceKind, place: SavedPlaces[PlaceKind]) =>
+/** Écrit dans le compte `owner`, celui affiché au moment du choix, et garde la réponse. Erreur 409 s'il a changé. */
+const write = <T>(owner: string, url: string, body: object, method: "POST" | "DELETE", keep: (saved: T) => void) =>
   enqueue(async () => {
-    const url = place ? "/api/places" : `/api/places/${kind}`;
     if (username !== owner) throw new HttpError(409, url);
     try {
       // Le serveur compare `username` à la session : lui seul sait si un autre onglet vient d'en changer.
-      const saved = await postJson<SavedPlaces>(url, { username: owner, kind, ...place }, place ? "POST" : "DELETE");
+      const saved = await postJson<T>(url, { username: owner, ...body }, method);
       if (username !== owner) return; // compte changé pendant l'envoi : sa relecture est déjà demandée
-      places = saved;
+      keep(saved);
     } catch (e) {
       if (e instanceof HttpError && e.status === 401) expired();
       if (e instanceof HttpError && e.status === 409) accountChanged();
@@ -175,6 +175,16 @@ export const savePlace = (owner: string, kind: PlaceKind, place: SavedPlaces[Pla
     tabs?.postMessage("lieux");
   });
 
+/** Enregistre Maison ou Travail ; null le supprime. */
+export const savePlace = (owner: string, kind: PlaceKind, place: SavedPlaces[PlaceKind]) =>
+  write<SavedPlaces>(owner, place ? "/api/places" : `/api/places/${kind}`, { kind, ...place }, place ? "POST" : "DELETE", (saved) => { places = saved; });
+
+const keepRepeats = (saved: SavedRepeat[]) => { repeats = saved; };
+/** Enregistre un trajet régulier, à la place de `id` s'il est donné. */
+export const saveRepeat = (owner: string, repeat: Repeat & Partial<SavedRepeat>) => write(owner, "/api/repeats", repeat, "POST", keepRepeats);
+export const removeRepeat = (owner: string, id: number) => write(owner, "/api/repeats", { id }, "DELETE", keepRepeats);
+
 export const useFavorites = () => useSyncExternalStore(subscribe, () => current);
 export const useSavedPlaces = () => useSyncExternalStore(subscribe, () => places);
+export const useRepeats = () => useSyncExternalStore(subscribe, () => repeats);
 export const useUsername = () => useSyncExternalStore(subscribe, () => username);

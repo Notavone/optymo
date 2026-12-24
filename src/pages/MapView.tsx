@@ -316,7 +316,7 @@ export default function MapView({ lines, colors, parts }: { lines: Line[]; color
               {Date.parse(trip.end) < Date.now() ? "Ce trajet est terminé." : `Ce trajet a commencé à ${time(trip.start)}.`}
             </p>
           )}
-          <TripDetail trip={trip} colors={colors} />
+          <TripDetail trip={trip} colors={colors} onRepeat={trips.repeat} />
         </Panel>
       )}
       {kind === "ici" && <Panel title="Je suis dans un bus"><FindBus colors={colors} /></Panel>}

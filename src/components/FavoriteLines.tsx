@@ -6,8 +6,8 @@ import { href } from "../lib/route.ts";
 import { isUrban } from "./LineStops.tsx";
 import { card, type Colors, LineBadge, secondary, Star, textLink } from "./ui.tsx";
 
-/** Ce qui manque pour recevoir les alertes, et de quoi y remédier ; rien si tout est prêt. */
-function MissingForAlerts() {
+/** Ce qui manque pour recevoir les alertes, et de quoi y remédier ; rien si tout est prêt. `goal` : début de la phrase. */
+export function MissingForAlerts({ goal = "Pour recevoir les alertes de vos lignes favorites," }: { goal?: string }) {
   const username = useUsername();
   const state = useNotifications();
   const [busy, setBusy] = useState(false);
@@ -20,7 +20,6 @@ function MissingForAlerts() {
       .catch(() => setError("Cela n'a pas marché. Vérifiez votre connexion, puis réessayez."))
       .finally(() => setBusy(false));
   };
-  const goal = "Pour recevoir les alertes de vos lignes favorites,";
   // Vers la page Compte ; déjà dessus, jusqu'à l'élément `id`.
   const link = (id: string, label: string) => (
     <a className={`${textLink} inline-flex min-h-11 items-center`} href={href("compte")}
