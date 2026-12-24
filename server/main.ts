@@ -1594,7 +1594,12 @@ function runAlerts() {
   try {
     checkAlerts(db, liveRides, startedAt);
   } finally {
-    db.exec("COMMIT"); // même après une erreur : ce qui est fait reste juste
+    try {
+      db.exec("COMMIT"); // même après une erreur : ce qui est fait reste juste
+    } catch (e) {
+      if (db.isTransaction) db.exec("ROLLBACK"); // laissée ouverte, elle bloquerait toutes les suivantes
+      throw e;
+    }
   }
 }
 if (vapid) {
