@@ -161,6 +161,27 @@ Deno.test("notifications : une clé n'est envoyée qu'une fois par appareil", as
   assertEquals(notify(db, { device: 999 }, message("k"), T0), 0);
 });
 
+Deno.test("notifications : téléphone partagé, chaque compte reçoit la même clé", async () => {
+  const db = openDb(":memory:"), b = bench(db);
+  const s = subscription("a");
+  const signIn = (userId: number) => saveDevice(db, VAPID.publicKey, s, userId);
+  signIn(1);
+  const { id } = deviceOf(db, s)!;
+  assertEquals(notify(db, { user: 1 }, message("envoyee"), T0), 1);
+  await b.pump();
+  assertEquals(b.names().length, 1);
+  assertEquals(notify(db, { user: 1 }, message("en file"), T0), 1);
+  signIn(2);
+  for (const key of ["envoyee", "en file"]) {
+    assertEquals(notify(db, { user: 2 }, message(key), T0), 1);
+    assertEquals(notify(db, { device: id }, message(key), T0), 1);
+    assertEquals(notify(db, { user: 2 }, message(key), T0), 0);
+    assertEquals(notify(db, { device: id }, message(key), T0), 0);
+  }
+  await b.pump();
+  assertEquals(b.names().length, 4); // sans celle du compte 1, encore en file
+});
+
 Deno.test("notifications : requête chiffrée, durée de vie jusqu'à l'expiration, sans redirection", async () => {
   const db = openDb(":memory:"), b = bench(db);
   const id = device(db, "a");
@@ -227,6 +248,35 @@ Deno.test("notifications : nouveaux essais espacés, Retry-After respecté, aban
     next_try_at: null, // l'attente demandée dépasse l'expiration
     sent_at: null,
   });
+});
+
+Deno.test("notifications : pannes jusqu'au bout, un dernier essai juste avant l'expiration", async () => {
+  const db = openDb(":memory:"), b = bench(db);
+  const run = async (name: string, minutes: number, answer: () => Response) => {
+    b.at = T0;
+    b.answer[name] = answer;
+    const expires = T0 + minutes * MIN;
+    notify(db, { device: device(db, name) }, message("k", expires), T0);
+    const tries: number[] = [];
+    for (; b.at < expires + MIN; b.at += 1000) {
+      await b.pump();
+      if (b.names().length) tries.push((b.at - T0) / 1000);
+    }
+    assertEquals(rows(db).at(-1)!.next_try_at, null);
+    return tries;
+  };
+  const down = (retryAfter?: string) => () =>
+    new Response(null, {
+      status: 503,
+      headers: retryAfter ? { "retry-after": retryAfter } : {},
+    });
+  assertEquals(await run("a", 10, down()), [0, 5, 15, 35, 75, 155, 315, 585]);
+  // Attente demandée : respectée même si elle tombe après l'heure du dernier essai, abandon si elle dépasse l'expiration.
+  assertEquals(await run("b", 1, down("50")), [0, 50]);
+  assertEquals(await run("c", 1, down("60")), [0]);
+  // Expiration très proche : pas de boucle.
+  assertEquals(await run("d", 0.2, down()), [0, 5]);
+  assertEquals(await run("e", 0.05, down()), [0]);
 });
 
 Deno.test("notifications : appareil désabonné supprimé, autre refus sans nouvel essai", async () => {

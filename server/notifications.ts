@@ -16,7 +16,7 @@ export type Device = { id: number; user_id: number | null };
 /** Un appareil, ou tous ceux d'un compte : ces alertes-là ne partent plus vers un appareil déconnecté du compte. */
 export type Target = { device: number } | { user: number };
 export type Message = {
-  /** Une même clé n'est envoyée qu'une fois par appareil. */
+  /** Une même clé n'est envoyée qu'une fois par appareil et compte visé (ou absence de compte). */
   key: string;
   title: string;
   body: string;
@@ -163,7 +163,7 @@ export function notify(
       (device_id, user_id, key, title, body, url, tag, urgency, created_at, expires_at, next_try_at)
     SELECT id, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?8 FROM push_devices
     WHERE ${user === null ? "id" : "user_id"} = ?10
-    ON CONFLICT (device_id, key) DO NOTHING`)
+    ON CONFLICT DO NOTHING`)
     .run(
       user,
       m.key,
@@ -200,6 +200,7 @@ const TIMEOUT_MS = 10_000;
 const MAX_TTL_S = 28 * 24 * 3600; // maximum des services
 const MAX_SENDING = 20; // à la fois et par service : l'un en panne ne retarde pas les autres
 const FIRST_RETRY_MS = 5_000, MAX_RETRY_MS = 10 * 60_000;
+const LAST_TRY_MS = 15_000; // avant l'expiration : le temps d'une réponse, puis de l'affichage
 
 /** Attente demandée par un service (secondes ou date), 0 sans demande lisible. */
 const retryAfterMs = (header: string | null, now: number) => {
@@ -242,7 +243,7 @@ export function createPump(
     const { headers, body } = webpush.generateRequestDetails(
       { endpoint: n.endpoint, keys: { p256dh: n.p256dh, auth: n.auth } },
       JSON.stringify({
-        key: n.key,
+        key: `${n.user_id ?? ""}|${n.key}`, // unique sur l'appareil, comme dans la base
         title: n.title,
         body: n.body,
         url: n.url,
@@ -291,8 +292,11 @@ export function createPump(
       removeDevice(db, n); // désabonné
     } else if (!status || status === 429 || status >= 500) {
       const backoff = Math.min(FIRST_RETRY_MS * 2 ** n.attempts, MAX_RETRY_MS);
-      const next = now + Math.max(backoff, wait);
-      tried.run(next < Date.parse(n.expires_at) ? iso(next) : null, null, n.id);
+      const expires = Date.parse(n.expires_at), last = expires - LAST_TRY_MS;
+      let next = now + Math.max(backoff, wait);
+      // Notre seule attente dépasse l'expiration : un dernier essai juste avant, pas plus (`now < last`).
+      if (next >= expires && now < last) next = Math.max(last, now + wait);
+      tried.run(next < expires ? iso(next) : null, null, n.id);
     } else {
       tried.run(null, null, n.id);
       console.error(`notification refusée par ${service} : ${status}`);

@@ -1311,7 +1311,8 @@ app.use("/api/push", (_, res, next) => {
 app.get("/api/push/key", (_, res) => {
   res.json({ key: vapid!.publicKey });
 });
-// Rappelée à chaque ouverture du site : rattache l'appareil au compte connecté, ou l'en détache.
+// Rappelée à chaque ouverture du site : rattache l'appareil au compte connecté, ou l'en détache. Accepté : après
+// l'expiration d'une session, les alertes du compte continuent tant que le site n'est pas rouvert sur l'appareil.
 app.post("/api/push/subscribe", (req, res) => {
   const subscription = parseSubscription(req.body);
   if (!subscription) {

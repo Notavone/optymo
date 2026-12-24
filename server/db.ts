@@ -105,9 +105,10 @@ export function openDb(path = "data/optymo.db") {
       id INTEGER PRIMARY KEY AUTOINCREMENT, device_id INTEGER NOT NULL, user_id INTEGER, key TEXT NOT NULL,
       title TEXT NOT NULL, body TEXT NOT NULL, url TEXT NOT NULL, tag TEXT NOT NULL, urgency TEXT NOT NULL,
       created_at TEXT NOT NULL, expires_at TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0,
-      next_try_at TEXT, sent_at TEXT,
-      UNIQUE (device_id, key)
+      next_try_at TEXT, sent_at TEXT
     );
+    -- Une fois par clé, appareil et compte visé : sur un téléphone partagé, chaque compte reçoit la sienne.
+    CREATE UNIQUE INDEX IF NOT EXISTS notifications_once ON notifications (device_id, COALESCE(user_id, 0), key);
     CREATE INDEX IF NOT EXISTS notifications_due ON notifications (next_try_at) WHERE next_try_at IS NOT NULL;
   `);
   const columns = (table: string) =>

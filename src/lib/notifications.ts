@@ -19,21 +19,24 @@ const listeners = new Set<() => void>();
 const subscribe = (cb: () => void) => { listeners.add(cb); return () => { listeners.delete(cb); }; };
 export const useNotifications = () => useSyncExternalStore(subscribe, () => state);
 
-/** Abonnement actuel du navigateur ; met `state` à jour. */
+/** Abonnement actuel du navigateur, même si l'autorisation a été retirée depuis ; met `state` à jour. */
 async function look(): Promise<PushSubscription | null> {
   if (!supported) return null;
   const registration = await navigator.serviceWorker.getRegistration();
-  const granted = Notification.permission === "granted";
-  const subscription = granted ? await registration?.pushManager.getSubscription() ?? null : null;
-  state = Notification.permission === "denied" ? "denied" : subscription ? "on" : "off";
+  const subscription = await registration?.pushManager.getSubscription() ?? null;
+  const { permission } = Notification;
+  state = permission === "denied" ? "denied" : subscription && permission === "granted" ? "on" : "off";
   listeners.forEach((l) => l());
   return subscription;
 }
 
-// Une opération à la fois : une synchronisation en cours rattacherait l'appareil à un compte qu'on vient de quitter.
+const within = <T>(job: Promise<T>, ms: number) =>
+  Promise.race([job, new Promise<never>((_, reject) => setTimeout(() => reject(new Error("délai dépassé")), ms))]);
+
+// Une opération à la fois. Délai : `ready` et `subscribe` du navigateur peuvent ne jamais répondre, et bloqueraient les suivantes.
 let queue: Promise<unknown> = Promise.resolve();
 function enqueue<T>(job: () => Promise<T>): Promise<T> {
-  const p = queue.then(job);
+  const p = queue.then(() => within(job(), 60_000));
   queue = p.catch(() => {});
   return p;
 }
@@ -44,12 +47,15 @@ const keyOf = ({ options }: PushSubscription) =>
     .replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
 
 /** Abonne le navigateur s'il ne l'est pas, ou plus avec la clé du serveur, et l'enregistre au serveur. */
-async function connect(registration: ServiceWorkerRegistration): Promise<string> {
+async function connect(): Promise<string> {
+  const registration = await navigator.serviceWorker.ready;
   const { key } = await getJson<{ key: string }>("/api/push/key");
   let subscription = await registration.pushManager.getSubscription();
   let previous: string | undefined;
   const used = subscription && keyOf(subscription);
   if (subscription && used && used !== key) {
+    // `subscribe` redemanderait l'autorisation, hors d'un clic. L'ancien abonnement ne reçoit plus rien.
+    if (Notification.permission !== "granted") throw new Error("autorisation retirée");
     previous = subscription.endpoint;
     await subscription.unsubscribe();
     subscription = null;
@@ -65,15 +71,17 @@ async function connect(registration: ServiceWorkerRegistration): Promise<string>
   return subscription.endpoint;
 }
 
-/** Rattache l'appareil, s'il est abonné, au compte connecté, ou l'en détache. Au démarrage et après une connexion. */
+/** Rattache l'appareil, s'il est abonné, au compte connecté, ou l'en détache. Au démarrage et quand le compte change. */
 export const syncDevice = () =>
   enqueue(async () => {
-    if (await look()) await connect(await navigator.serviceWorker.ready);
+    if (await look()) await connect();
   }).catch(() => {}); // sans réseau : au prochain démarrage
 
-/** Adresse de l'appareil s'il est abonné, sans rien demander. À ne mettre que dans le corps d'une requête : elle est secrète. */
-export const deviceEndpoint = () =>
-  enqueue(async () => (await look())?.endpoint).catch(() => undefined);
+/**
+ * Adresse de l'appareil s'il est abonné, même si l'autorisation a été retirée depuis. Ne demande rien et répond en 2 s au plus,
+ * sans attendre les opérations en cours. À ne mettre que dans le corps d'une requête : elle est secrète.
+ */
+export const deviceEndpoint = () => within(look(), 2000).then((s) => s?.endpoint).catch(() => undefined);
 
 /**
  * Active les notifications si besoin et rend l'adresse de l'appareil, connue du serveur ; null si elles ne peuvent pas l'être
@@ -89,10 +97,7 @@ export async function ensureDevice(): Promise<string | null> {
   return enqueue(async () => {
     try {
       await navigator.serviceWorker.register("/sw.js");
-      return await connect(await Promise.race([
-        navigator.serviceWorker.ready, // n'aboutit jamais si l'installation échoue
-        new Promise<never>((_, reject) => setTimeout(() => reject(new Error("service worker absent")), 15_000)),
-      ]));
+      return await connect();
     } finally {
       await look();
     }
