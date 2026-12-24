@@ -4,7 +4,9 @@ Les bus et les vélos en libre-service de Belfort en direct : carte, prochains p
 
 Le serveur enregistre en continu les données publiques d'Optymo dans une base SQLite. Cet historique sert à calculer nos propres prévisions de passage, comparées à celles d'Optymo dans la page de données du site.
 
-Les itinéraires sont calculés par le serveur, sans service payant. L'adresse tapée est envoyée au géocodeur de l'IGN ; la position de l'appareil ne va qu'à notre serveur, seulement si « Ma position » est choisie, et n'est pas enregistrée.
+Les itinéraires sont calculés par le serveur, sans service payant. L'adresse tapée est envoyée au géocodeur de l'IGN ; la position de l'appareil ne va qu'à notre serveur, seulement si « Ma position » est choisie, et n'est enregistrée que pour un trajet régulier ou un lieu du compte.
+
+Sans compte : mode sombre, horaires des arrêts favoris hors ligne, partage d'un trajet, alertes « Partez maintenant » et « Descendez au prochain arrêt ». Avec un compte (pseudo et mot de passe) : lieux Maison et Travail, trajets réguliers et alertes des lignes favorites, sur tous ses appareils.
 
 ## Prérequis
 
@@ -34,7 +36,7 @@ La variable d'environnement `OPTYMO_PORT` change le port du serveur ; lui donner
 
 | Commande | Rôle |
 | --- | --- |
-| `deno test -A` | tests du serveur et du code partagé |
+| `deno test --allow-read --allow-write=data --allow-env=ECE_KEYLOG` | tests du serveur et du code partagé |
 | `deno lint` | analyse du code Deno |
 | `deno check server/main.ts` | vérification des types du serveur |
 | `npm run build` | vérification des types du site, puis construction |
@@ -83,6 +85,8 @@ data/               base, modèles, horaires et certificats (créé au lancement
 
 Le site est sur `https://<OPTYMO_HOST>` ; aucun port n'est ouvert sur le serveur lui-même. Pour mettre à jour : *Pull and redeploy* dans la stack. Sans Portainer : `OPTYMO_HOST=<domaine> docker compose up -d --build` depuis un clone du dépôt.
 
+Sauvegarder `vapid.json` avec la base : c'est la clé des notifications, créée au premier lancement. Si elle est perdue, chaque appareil doit rouvrir le site pour être de nouveau prévenu.
+
 Ne pas rallumer l'ancien serveur ensuite : les deux bases divergeraient et Optymo serait interrogé en double.
 
 ## Signaleurs de confiance
@@ -103,7 +107,7 @@ iOS exige HTTPS pour une application installée. Sous Windows, avec Git install�
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\certificat.ps1 192.168.1.10
 ```
 
-Redémarrer le serveur, ouvrir `http://<ip>:8000/certificat.crt` sur l'iPhone pour installer le certificat et l'approuver, puis ouvrir `https://<ip>:8443` et l'ajouter à l'écran d'accueil.
+Redémarrer le serveur, ouvrir `http://<ip>:8000/certificat.crt` sur l'iPhone pour installer le certificat et l'approuver, puis ouvrir `https://<ip>:8443` et l'ajouter à l'écran d'accueil. Les notifications ne marchent sur iPhone que depuis l'application ainsi installée.
 
 ## Sources des données
 
