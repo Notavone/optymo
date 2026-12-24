@@ -1,27 +1,67 @@
 /* source : par défaut Tailwind lirait tout le dépôt, serveur et documentation compris. */
 @import "tailwindcss" source("./");
 
-/* Azur et or : les armes de Belfort. Le reste est neutre, pour laisser parler les couleurs des lignes. */
+/*
+ * Azur et or : les armes de Belfort. Le reste est neutre, pour laisser parler les couleurs des lignes.
+ * Ces jetons changent de valeur avec le thème (plus bas) : pas de variante `dark:`, ni de couleur en dur pour un fond ou un texte.
+ * Ne changent pas : azur-200 et azur-900 (l'en-tête), or, peu.
+ */
 @theme {
   --font-sans: "Barlow", "Segoe UI", sans-serif;
   --font-display: "Barlow Semi Condensed", "Barlow", sans-serif;
 
-  --color-azur-50: #eef4fc;
-  --color-azur-100: #d9e6f8;
+  --color-surface: #ffffff; /* cartes, panneaux, champs */
+  --color-azur-50: #eef4fc; /* survol */
+  --color-azur-100: #d9e6f8; /* choisi */
   --color-azur-200: #b4cdf0;
-  --color-azur-600: #1c62c4;
-  --color-azur-700: #174f9f;
+  --color-azur-600: #1c62c4; /* fond sous du blanc, bordures et repères ; pas pour du texte */
+  --color-azur-survol: #174f9f; /* fond azur-600 survolé */
+  --color-azur-700: #174f9f; /* texte et liens ; jamais un fond */
   --color-azur-900: #0f2f63;
   --color-or: #f5b921;
+  --color-or-700: #7a5700; /* texte */
+  --color-or-900: #5e4300; /* texte sur or/30 */
   --color-encre: #15233b;
   --color-ardoise: #55637a;
   --color-trait: #d8dfe9;
   --color-brume: #edf1f6;
   --color-bien: #157f3c;
+  --color-bien-900: #0e5c2a; /* texte sur bien/15 */
   --color-peu: #f2a71b;
   --color-vide: #c9302c;
+  --color-courbe: #1c62c4; /* nos courbes, et leur nom dans l'infobulle */
+  --color-axe: #b7c1d0;
+  --color-lisere: transparent; /* autour d'une ligne trop sombre (`isDark`) */
+  --color-ombre: rgb(15 47 99 / 0.18);
+  --color-ombre-nette: rgb(15 47 99 / 0.16);
 
-  --shadow-flottant: 0 6px 24px rgb(15 47 99 / 0.18), 0 1px 3px rgb(15 47 99 / 0.16);
+  --shadow-flottant: 0 6px 24px var(--color-ombre), 0 1px 3px var(--color-ombre-nette);
+}
+
+:root { color-scheme: light; }
+/* Posé par index.html puis lib/theme.ts. */
+:root[data-theme="sombre"] {
+  color-scheme: dark;
+  --color-surface: #151e2b;
+  --color-azur-50: #1a2840;
+  --color-azur-100: #1a2d4b;
+  --color-azur-600: #3074d9;
+  --color-azur-survol: #1c62c4;
+  --color-azur-700: #8fbaf6;
+  --color-or-700: #f0c35a;
+  --color-or-900: #f7d98a;
+  --color-encre: #e6ecf5;
+  --color-ardoise: #a6b3c7;
+  --color-trait: #35445c;
+  --color-brume: #0c121b;
+  --color-bien: #4cc27a;
+  --color-bien-900: #8fe0ae;
+  --color-vide: #ff8b84;
+  --color-courbe: #5d9cf2;
+  --color-axe: #4a5a75;
+  --color-lisere: #e6ecf5;
+  --color-ombre: rgb(0 0 0 / 0.5);
+  --color-ombre-nette: rgb(0 0 0 / 0.6);
 }
 
 @layer base {
@@ -45,7 +85,19 @@
 .leaflet-tile-pane { filter: grayscale(1) contrast(0.6) brightness(1.24); }
 .leaflet-tooltip.nom {
   border: 0; border-radius: 6px; padding: 2px 8px; font-weight: 600;
-  color: var(--color-encre); box-shadow: 0 1px 4px rgb(15 47 99 / 0.3);
+  background: var(--color-surface); color: var(--color-encre); box-shadow: 0 1px 4px rgb(15 47 99 / 0.3);
+}
+.leaflet-tooltip-top.nom::before { border-top-color: var(--color-surface); }
+
+/* Les mêmes tuiles, inversées ; et ce que Leaflet et recharts peignent en blanc. */
+[data-theme="sombre"] {
+  .leaflet-tile-pane { filter: invert(1) grayscale(1) contrast(0.6) brightness(0.62); }
+  .leaflet-bar a { background-color: var(--color-surface); border-color: var(--color-trait); color: var(--color-encre); }
+  .leaflet-bar a:hover, .leaflet-bar a:focus { background-color: var(--color-azur-50); }
+  .leaflet-bar a.leaflet-disabled { color: var(--color-axe); }
+  .leaflet-container .leaflet-control-attribution { background: rgb(21 30 43 / 0.85); color: var(--color-ardoise); }
+  .leaflet-control-attribution a { color: var(--color-azur-700); }
+  .recharts-default-tooltip { background-color: var(--color-surface) !important; border-color: var(--color-axe) !important; }
 }
 
 /* Sur téléphone, on zoome avec les doigts et la recherche prend toute la largeur. */
@@ -70,7 +122,7 @@
 .m-bus.suivi { box-shadow: 0 0 0 4px var(--color-or), 0 2px 8px rgb(15 47 99 / 0.5); }
 .m-velo {
   position: relative; width: 26px; height: 24px; border-radius: 6px;
-  background: #fff; color: var(--color-encre); border: 2px solid #fff; border-bottom: 5px solid var(--c);
+  background: var(--color-surface); color: var(--color-encre); border: 2px solid var(--color-surface); border-bottom: 5px solid var(--c);
   box-shadow: 0 1px 4px rgb(15 47 99 / 0.45); display: grid; place-items: center; font: 700 13px/1 var(--font-display);
 }
 .m-velo.petit { transform: scale(0.78); }
@@ -80,5 +132,5 @@
 .m-velo.choisi { box-shadow: 0 0 0 3px var(--color-azur-600); }
 .m-velo.favori::after {
   content: ""; position: absolute; top: -6px; right: -6px; width: 10px; height: 10px;
-  border-radius: 50%; background: var(--color-or); border: 2px solid #fff;
+  border-radius: 50%; background: var(--color-or); border: 2px solid var(--color-surface);
 }

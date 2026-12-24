@@ -60,7 +60,7 @@ function Options({ options, change }: Pick<Trips, "options" | "change">) {
       </div>
       {options.when !== "now" && (
         <input type="datetime-local" aria-label={options.when === "leave" ? "Partir à" : "Arriver à"} value={options.at} min={localTime(Date.now())}
-          onChange={(e) => { if (e.target.value) change({ at: e.target.value }); }} className="h-11 w-full rounded-md border border-trait bg-white px-3" />
+          onChange={(e) => { if (e.target.value) change({ at: e.target.value }); }} className="h-11 w-full rounded-md border border-trait bg-surface px-3" />
       )}
       <div role="group" aria-label="Se déplacer avec" className="grid grid-cols-2 gap-2">
         {MODES.map(({ mode, label, icon }) => {
@@ -76,7 +76,7 @@ function Options({ options, change }: Pick<Trips, "options" | "change">) {
       {options.modes.length === 0 && <p role="alert" className="text-vide">Choisissez au moins un mode.</p>}
       {options.modes.includes("bus") && (
         <select aria-label="Correspondances" value={options.maxTransfers} onChange={(e) => change({ maxTransfers: Number(e.target.value) })}
-          className="h-11 w-full rounded-md border border-trait bg-white px-3">
+          className="h-11 w-full rounded-md border border-trait bg-surface px-3">
           {Array.from({ length: MAX_TRANSFERS + 1 }, (_, n) => <option key={n} value={n}>{transfers(n)}</option>)}
         </select>
       )}
@@ -126,14 +126,14 @@ export default function TripSearch({ trips, stops, bikes, colors }: { trips: Tri
   if (trips.trip) {
     return (
       <a href={page(from, to)} title="Revenir aux trajets proposés"
-        className="flex min-h-11 items-center gap-2 rounded-md bg-white px-3 font-semibold shadow-flottant hover:bg-azur-50">
+        className="flex min-h-11 items-center gap-2 rounded-md bg-surface px-3 font-semibold shadow-flottant hover:bg-azur-50">
         <Icon name="back" className="size-5 text-ardoise" />
         <span className="min-w-0 truncate">{from?.nom} → {to?.nom}</span>
       </a>
     );
   }
   return (
-    <section aria-label="Itinéraire" className="flex max-h-[calc(100dvh-6rem-env(safe-area-inset-bottom))] flex-col rounded-lg bg-white shadow-flottant">
+    <section aria-label="Itinéraire" className="flex max-h-[calc(100dvh-6rem-env(safe-area-inset-bottom))] flex-col rounded-lg bg-surface shadow-flottant">
       <div className="space-y-2 p-3">
         <div className="flex gap-2">
           <div className="min-w-0 flex-1 space-y-2">

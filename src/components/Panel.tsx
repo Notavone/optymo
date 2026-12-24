@@ -8,7 +8,7 @@ export default function Panel({ title, badge, action, footer, close = href("cart
 }) {
   return (
     <section aria-label={title}
-      className="absolute inset-x-0 bottom-0 z-20 flex max-h-[55%] flex-col rounded-t-xl bg-white shadow-flottant md:inset-x-auto md:top-20 md:bottom-auto md:left-4 md:max-h-[calc(100%-6rem)] md:w-96 md:rounded-lg">
+      className="absolute inset-x-0 bottom-0 z-20 flex max-h-[55%] flex-col rounded-t-xl bg-surface shadow-flottant md:inset-x-auto md:top-20 md:bottom-auto md:left-4 md:max-h-[calc(100%-6rem)] md:w-96 md:rounded-lg">
       <header className="flex items-center gap-2 border-b border-trait py-2 pr-2 pl-4">
         {badge}
         <h2 className="min-w-0 flex-1 text-2xl leading-tight">{title}</h2>

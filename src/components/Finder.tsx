@@ -29,7 +29,7 @@ export default function Finder({ stops, bikes, goal, onSearching }: {
             onEnter={() => { if (first) { location.hash = open(first); search(""); } }} />
         </div>
         <a href={href("carte", "trajet", "ici", placeKey(goal))} onClick={() => search("")}
-          className="flex min-h-11 items-center gap-1.5 rounded-md bg-azur-600 px-3 font-semibold text-white shadow-flottant hover:bg-azur-700">
+          className="flex min-h-11 items-center gap-1.5 rounded-md bg-azur-600 px-3 font-semibold text-white shadow-flottant hover:bg-azur-survol">
           <Icon name="itineraire" />Itinéraire
         </a>
       </div>

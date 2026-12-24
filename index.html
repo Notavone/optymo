@@ -7,6 +7,16 @@
     <meta name="theme-color" content="#0f2f63" />
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="apple-touch-icon" href="/icon-180.png" />
+    <script>
+      // Thème choisi (src/lib/theme.ts), posé avant le premier affichage : pas d'éclair blanc au chargement.
+      (() => {
+        let theme;
+        try { theme = localStorage.getItem("optymo-theme"); } catch { /* stockage refusé : thème de l'appareil */ }
+        if (theme === "sombre" || (theme !== "clair" && matchMedia("(prefers-color-scheme: dark)").matches)) {
+          document.documentElement.dataset.theme = "sombre";
+        }
+      })();
+    </script>
     <title>Optymouais, bus et vélos de Belfort en direct</title>
   </head>
   <body>

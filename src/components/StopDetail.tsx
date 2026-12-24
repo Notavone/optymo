@@ -31,7 +31,7 @@ function ApproachTrack({ rows, now, colors, code }: { rows: Arrival[]; now: numb
           <div key={r.key} className="absolute bottom-0 -translate-x-1/2 transition-[left] duration-700"
             style={{ left: `${(min / SPAN) * 100}%`, zIndex: 10 - lane }}>
             <a href={r.ours ? href("carte", "arret", code, r.ours.pupitre) : undefined}
-              title={`Ligne ${r.ligne} vers ${r.destination}, ${minutesTo(r.eta!, now)} min`} className="block rounded-full ring-2 ring-white">
+              title={`Ligne ${r.ligne} vers ${r.destination}, ${minutesTo(r.eta!, now)} min`} className="block rounded-full ring-2 ring-surface">
               <LineBadge ligne={r.ligne} colors={colors} className="size-7 text-sm" />
             </a>
             <span className="mx-auto block w-0.5 bg-encre/30" style={{ height: 10 + lane * 32 }} />
@@ -39,7 +39,7 @@ function ApproachTrack({ rows, now, colors, code }: { rows: Arrival[]; now: numb
         ))}
       </div>
       <div className="relative h-1.5 rounded-full bg-encre">
-        <span className="absolute -top-1 -left-1.5 size-3.5 rounded-full border-[3px] border-encre bg-white" />
+        <span className="absolute -top-1 -left-1.5 size-3.5 rounded-full border-[3px] border-encre bg-surface" />
       </div>
       <div className="relative mt-1.5 h-5 text-sm text-ardoise tabular-nums" aria-hidden="true">
         <span className="absolute -left-2 font-semibold text-encre">Ici</span>

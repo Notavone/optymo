@@ -11,7 +11,7 @@ export default function PlaceList({ local, addresses, to, onPick }: {
   const all = [...local, ...(found ?? [])];
   return (
     // Garder le champ actif pendant le clic : le quitter fermerait la liste avant que le lien ne soit suivi.
-    <ul onMouseDown={(e) => e.preventDefault()} className="mt-1 max-h-[min(26rem,60dvh)] overflow-y-auto rounded-md bg-white shadow-flottant">
+    <ul onMouseDown={(e) => e.preventDefault()} className="mt-1 max-h-[min(26rem,60dvh)] overflow-y-auto rounded-md bg-surface shadow-flottant">
       {all.map((x) => (
         <li key={x.kind + x.code}>
           <a href={to(x)} onClick={onPick} className="flex min-h-11 items-center gap-3 px-3 py-1.5 -outline-offset-2 hover:bg-azur-50">

@@ -3,7 +3,7 @@ import { stopPosition } from "../../shared/busTrack.ts";
 import { type Line, type Place, time } from "../lib/api.ts";
 import { go, href } from "../lib/route.ts";
 import { useShownAlong } from "./BusMarker.tsx";
-import { type Colors, Icon, inkOn, lineColor } from "./ui.tsx";
+import { type Colors, Icon, inkOn, isDark, lineColor } from "./ui.tsx";
 
 // Gardés d'un arrêt à l'autre (la vue est recréée à chaque arrêt) : le dernier tracé parcouru, et le fil ouvert ou fermé.
 const saved: { shape: string; open: boolean | null } = { shape: "", open: null };
@@ -22,6 +22,7 @@ export default function LineStops({ line, colors, code, bus, place, link, startO
   const [open] = useState(saved.open ?? startOpen);
   const box = useRef<HTMLOListElement>(null);
   const color = lineColor(colors, line.ligne);
+  const edge = isDark(color) ? "var(--color-lisere)" : "transparent";
   const busRow = pos === undefined ? -1 : Math.ceil(pos);
   const between = pos !== undefined && pos !== busRow;
   const here = line.stops.findIndex((s) => s.code === code);
@@ -47,8 +48,8 @@ export default function LineStops({ line, colors, code, bus, place, link, startO
               <a href={link(s.code)} aria-current={on || undefined} onClick={() => { saved.shape = line.shape_id; }}
                 className={`flex items-center gap-3 pr-3 pl-2 leading-tight -outline-offset-2 hover:bg-azur-50 ${on ? "min-h-14 font-display text-xl font-bold" : "min-h-11"}`}>
                 <span className="relative grid w-8 shrink-0 place-items-center self-stretch">
-                  <span className="absolute w-1" style={{ background: color, top: i === 0 ? "50%" : 0, bottom: i === line.stops.length - 1 ? "50%" : 0 }} />
-                  <span className={`relative rounded-full bg-white ${on ? "size-6 border-[5px]" : "size-3.5 border-[3px]"}`} style={{ borderColor: color }} />
+                  <span className="absolute w-1" style={{ background: color, boxShadow: `-1px 0 ${edge}, 1px 0 ${edge}`, top: i === 0 ? "50%" : 0, bottom: i === line.stops.length - 1 ? "50%" : 0 }} />
+                  <span className={`relative rounded-full bg-surface ${on ? "size-6 border-[5px]" : "size-3.5 border-[3px]"}`} style={{ borderColor: color, boxShadow: `0 0 0 1px ${edge}` }} />
                 </span>
                 <span className="min-w-0 flex-1">
                   {s.nom}
@@ -62,7 +63,7 @@ export default function LineStops({ line, colors, code, bus, place, link, startO
                 )}
               </a>
               {i === busRow && (
-                <span className="pointer-events-none absolute left-2 z-10 grid size-8 -translate-y-1/2 place-items-center rounded-full border-2 border-white shadow-flottant"
+                <span className="pointer-events-none absolute left-2 z-10 grid size-8 -translate-y-1/2 place-items-center rounded-full border-2 border-surface shadow-flottant"
                   style={{ top: between ? 0 : "50%", background: color, color: inkOn(color) }}>
                   <Icon name="bus" />
                 </span>
@@ -106,7 +107,7 @@ export function StopLine({ code, lines, colors, onMap, bus, place, coming, ready
     <div className="space-y-2">
       {options.length > 1 && (
         <select aria-label="Ligne et sens" value={line.shape_id} onChange={(e) => pick(e.target.value)}
-          className="h-11 w-full rounded-md border border-trait bg-white px-3 font-semibold">
+          className="h-11 w-full rounded-md border border-trait bg-surface px-3 font-semibold">
           {options.map((l) => <option key={l.shape_id} value={l.shape_id}>Ligne {l.ligne} vers {terminus(l)}</option>)}
         </select>
       )}
