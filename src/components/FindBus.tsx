@@ -25,7 +25,7 @@ export default function FindBus({ colors }: { colors: Colors }) {
       }
       if (coords.accuracy > MAX_ACCURACY_M) return { error: "Votre position est trop imprécise pour trouver le bus." };
       try {
-        const { found, sure } = busesAround({ lat: coords.latitude, lng: coords.longitude }, coords.accuracy, await getJson<Bus[]>("/api/bus", 13_000));
+        const { found, sure } = busesAround({ lat: coords.latitude, lng: coords.longitude }, coords.accuracy, (await getJson<Bus[]>("/api/bus", 13_000)).filter((b) => !b.parked));
         if (sure && !closed) open(found[0].bus);
         return found.length ? { found } : { error: "Aucun bus à moins de 500 m de vous." };
       } catch {

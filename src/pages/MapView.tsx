@@ -8,6 +8,7 @@ import { LineAlertHint } from "../components/FavoriteLines.tsx";
 import FindBus from "../components/FindBus.tsx";
 import Finder from "../components/Finder.tsx";
 import { useFavorites } from "../lib/favorites.ts";
+import { useShowParked } from "../lib/parked.ts";
 import { BusAlert } from "../components/GetOffAlert.tsx";
 import LineLayer from "../components/LineLayer.tsx";
 import LineStops, { isUrban } from "../components/LineStops.tsx";
@@ -114,7 +115,7 @@ function BusDetail({ bus, lines, colors }: { bus: Bus; lines: Line[]; colors: Co
       <Updated at={at} />
       {error && <p className="text-vide" role="alert">Prochain arrêt indisponible. Nouvel essai dans 15 s.</p>}
       {!data && !error && <p className="text-ardoise" role="status">Recherche du prochain arrêt…</p>}
-      {data && !next && <p className="text-ardoise">Prochain arrêt inconnu : le bus est hors de son tracé ou au terminus.</p>}
+      {data && !next && <p className="text-ardoise">{bus.parked ? "Ce bus est garé au dépôt." : "Prochain arrêt inconnu : le bus est hors de son tracé ou au terminus."}</p>}
       {next && (
         <>
           <p>
@@ -157,7 +158,8 @@ function Neighbour({ icon, to, name, m, info }: { icon: "velos" | "arrets"; to: 
 export default function MapView({ lines, colors, parts }: { lines: Line[]; colors: Colors; parts: string[] }) {
   const [kind, id, followed] = parts;
   const stopCode = kind === "arret" ? id ?? null : null;
-  const { data: buses, at: busesAt, error } = usePoll<Bus[]>("/api/bus", 15_000);
+  const { data: allBuses, at: busesAt, error } = usePoll<Bus[]>("/api/bus", 15_000);
+  const showParked = useShowParked();
   const { data: stops } = useStops();
   const { data: bikes } = usePoll<BikeStation[]>("/api/bikes", 60_000);
   const arrivals: Arrivals = useArrivals(stopCode);
@@ -176,6 +178,8 @@ export default function MapView({ lines, colors, parts }: { lines: Line[]; color
   const station = kind === "velo" ? bikes?.find((s) => s.code === id) : undefined;
   const place = stop ?? station;
   const busId = kind === "bus" ? id : kind === "arret" ? followed : undefined;
+  // Garé au dépôt : masqué (page Compte), sauf le bus choisi.
+  const buses = allBuses?.filter((b) => !b.parked || showParked || b.pupitre === busId);
   const bus = busId ? buses?.find((b) => b.pupitre === busId) : undefined;
 
   const nextTo = useMemo(() => stopsByStation((stops ?? []).filter((s) => !isSubStop(s.code)), bikes ?? []), [stops, bikes]);
@@ -333,7 +337,7 @@ export default function MapView({ lines, colors, parts }: { lines: Line[]; color
       )}
       {((kind === "bus" && buses && !bus) || (stopCode && stops && !stop) || (kind === "velo" && bikes && !station)) && (
         <Panel title={kind === "bus" ? "Bus introuvable" : "Lieu introuvable"}>
-          <p className="text-ardoise">{kind === "bus" ? "Ce bus n'a plus envoyé sa position depuis 10 minutes." : "Cet arrêt ou cette station n'existe pas ou plus."}</p>
+          <p className="text-ardoise">{kind === "bus" ? "Ce bus n'est plus en service, ou n'envoie plus sa position." : "Cet arrêt ou cette station n'existe pas ou plus."}</p>
         </Panel>
       )}
 

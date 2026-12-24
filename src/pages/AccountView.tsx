@@ -5,6 +5,7 @@ import { href } from "../lib/route.ts";
 import FavoriteLines from "../components/FavoriteLines.tsx";
 import PlaceSettings from "../components/PlaceSettings.tsx";
 import RepeatSettings from "../components/RepeatSettings.tsx";
+import MapSettings from "../components/MapSettings.tsx";
 import ThemeSettings from "../components/ThemeSettings.tsx";
 import NotificationSettings from "../components/NotificationSettings.tsx";
 import { card, type Colors, primary, secondary, textLink } from "../components/ui.tsx";
@@ -32,6 +33,7 @@ export default function AccountView({ page, lines, colors }: { page?: string; li
       <RepeatSettings focus={page === "trajets"} />
       <FavoriteLines lines={lines} colors={colors} focus={page === "lignes"} />
       <ThemeSettings />
+      <MapSettings />
       <NotificationSettings />
     </div>
   );

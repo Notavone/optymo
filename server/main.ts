@@ -56,6 +56,7 @@ import {
   saveRepeat,
 } from "./repeats.ts";
 import { detectDisruptions, loadExternal } from "./external.ts";
+import { inDepot, onDuty, withoutTwin } from "./depots.ts";
 import { createLineAlerts, type LineAlert } from "./lineAlerts.ts";
 import {
   type Ctx,
@@ -489,8 +490,11 @@ app.use("/api", (req, res, next) => {
 
 // Dernière position de chaque bus actif + la précédente (pour le cap), et sa position estimée (`estimatedPosition`) si on sait
 // le situer sur un tracé (position de moins de 5 min).
+// `parked` : dans un dépôt (depots.ts) et pas sur sa ligne, qui peut le longer ; le site le masque, sauf réglage contraire.
+// Hors service ailleurs qu'au dépôt, un bus n'est pas envoyé du tout : il peut être garé chez son chauffeur.
 app.get("/api/bus", (_, res) => {
-  const rows = liveBuses(10);
+  const duty = busesOnDuty();
+  const rows = liveBuses(10).filter((b) => duty.has(b.pupitre) || inDepot(b));
   const recent = minutesAgo(5);
   const estimated = new Map(
     seenBuses(rows.filter((b) => b.horodate > recent))
@@ -502,7 +506,8 @@ app.get("/api/bus", (_, res) => {
     const prev = p?.pupitre === b.pupitre
       ? { lat: p.lat, lng: p.lng, horodate: p.horodate }
       : null;
-    return [{ ...b, prev, estimated: estimated.get(b.pupitre) ?? null }];
+    const at = estimated.get(b.pupitre) ?? null;
+    return [{ ...b, prev, estimated: at, parked: !at && inDepot(b) }];
   }));
 });
 
@@ -703,16 +708,38 @@ type LiveBus = {
   rn: number;
 };
 
-// Deux dernières positions de chaque bus, de moins de `minutes` min. INDEXED BY : sans lui, SQLite relit tout l'historique
-// pour trier par bus. 1 min de marge : une position peut être datée un peu après sa collecte.
-function liveBuses(minutes = 5) {
-  return db.prepare(`
-    SELECT * FROM (
-      SELECT *, ROW_NUMBER() OVER (PARTITION BY pupitre ORDER BY horodate DESC) AS rn
-      FROM positions INDEXED BY positions_fetched WHERE fetched_at > ? AND horodate > ?
-    ) WHERE rn <= 2 ORDER BY pupitre, rn`)
-    .all(minutesAgo(minutes + 1), minutesAgo(minutes)) as LiveBus[];
+// Bus en service (`onDuty`), recalculés toutes les 10 s au plus : une heure de positions à relire.
+let dutyCache = { at: 0, buses: new Set<string>() };
+function busesOnDuty() {
+  const now = Date.now();
+  if (now - dutyCache.at < 10_000) return dutyCache.buses;
+  const trails = busTrails(60);
+  dutyCache = {
+    at: now,
+    buses: new Set(
+      trails.filter((t) => onDuty(shapesByLine.get(t[0].ligne) ?? [], t, now))
+        .map((t) => t[0].pupitre),
+    ),
+  };
+  return dutyCache.buses;
 }
+
+// Positions de chaque bus, de moins de `minutes` min, la plus récente d'abord. INDEXED BY : sans lui, SQLite relit tout l'historique
+// pour trier par bus. 1 min de marge : une position peut être datée un peu après sa collecte.
+function busTrails(minutes: number) {
+  const rows = db.prepare(`
+    SELECT * FROM positions INDEXED BY positions_fetched
+    WHERE fetched_at > ? AND horodate > ? ORDER BY pupitre, horodate DESC`)
+    .all(minutesAgo(minutes + 1), minutesAgo(minutes)) as LiveBus[];
+  return [...Map.groupBy(rows, (b) => b.pupitre).values()].map(withoutTwin)
+    .filter((t) => t.length);
+}
+
+// Les deux dernières positions de chaque bus.
+const liveBuses = (minutes = 5) =>
+  busTrails(minutes).flatMap((trail) =>
+    trail.slice(0, 2).map((b, i): LiveBus => ({ ...b, rn: i + 1 }))
+  );
 
 // Sens du bus : tracé de son dernier passage détecté sur cette course, sinon celui où il avance, sinon celui au départ
 // duquel il attend, si l'horaire y prévoit une course (sans elle, 299 positions sur 346 étaient celles de bus garés).
@@ -910,7 +937,10 @@ function estimate(me: Seen, all: Seen[], target: number) {
 app.get("/api/bus/:pupitre/next", (req, res) => {
   const passes = recentPasses();
   const all = seenBuses(liveBuses(), passes);
-  const me = all.find((x) => x.b.pupitre === req.params.pupitre);
+  // Bus hors service : inconnu ici aussi, comme pour `/api/bus`.
+  const me = busesOnDuty().has(req.params.pupitre)
+    ? all.find((x) => x.b.pupitre === req.params.pupitre)
+    : undefined;
   const target = me ? me.shape.stops.findIndex((s) => s.along >= me.along) : -1;
   const etas = me?.shape.stops.map((_, i) =>
     target >= 0 && i >= target ? estimate(me, all, i) : null

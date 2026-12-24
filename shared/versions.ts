@@ -93,6 +93,7 @@ const CHANGES: Change[] = [
   { type: "correction", date: "2026-12-24", text: "Prévisions à plus de 10 min plus justes : allure des derniers bus passés, et départ à l'heure des bus en avance" },
   { type: "correction", date: "2026-12-24", text: "Arrêt sans aucune annonce d'Optymo : dit une seule fois, au-dessus de la liste" },
   { type: "ajout", date: "2026-12-24", text: "Lignes suburbaines : tous leurs arrêts sur la carte et dans la recherche, avec nos prévisions" },
+  { type: "correction", date: "2026-12-24", text: "Carte : seuls les bus en service sont affichés ; ceux garés au dépôt peuvent l'être aussi (réglage dans Compte)" },
 ];
 
 /** Toutes les versions, la plus récente d'abord. */

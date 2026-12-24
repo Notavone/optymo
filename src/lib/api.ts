@@ -14,6 +14,8 @@ export type Bus = {
    * (distance en m le long du tracé, heure en ms ; un seul point : à l'arrêt). null : bus non situé ou hors de son tracé.
    */
   estimated: { lat: number; lng: number; shape_id: string; points: { along: number; at: number }[] } | null;
+  /** Garé dans un dépôt, GPS allumé. */
+  parked: boolean;
 };
 export type BikeStation = {
   code: string; nom: string; lat: number; lng: number;
