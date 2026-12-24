@@ -63,6 +63,7 @@ Deno.test("fade : un écart se résorbe en 2 s environ, des deux côtés", () =>
   assertEquals(fade(100, 0), 100);
   assert(fade(100, 2300) < 11 && fade(-100, 2300) > -11);
   assertAlmostEquals(fade(1e5, 60_000), 0, 1e-6); // retour de mise en veille
+  assertEquals([fade(0, -20 * 60_000), fade(100, -20 * 60_000)], [0, 100]); // horloge reculée : NaN vidait la page
 });
 
 Deno.test("follow : accélère ou ralentit sans reculer en roulant, revient à l'arrêt, saute au-delà de 500 m", () => {

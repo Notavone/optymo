@@ -42,9 +42,9 @@ const EASE_MS = 1000; // 90 % de l'écart rattrapé en 2,3 s
 // relevés, sans être mieux placé (erreur médiane 77 m, contre 76).
 const CATCH_UP_MS = 15_000;
 
-/** Ce qui reste d'un écart `dt` ms plus tard : il se résorbe en douceur. */
+/** Ce qui reste d'un écart `dt` ms plus tard : il se résorbe en douceur. L'horloge de l'appareil peut reculer (`dt` < 0). */
 export const fade = (gap: number, dt: number, ease = EASE_MS) =>
-  gap * Math.exp(-dt / ease);
+  gap * Math.exp(-Math.max(0, dt) / ease);
 
 /**
  * Où afficher un bus estimé à `target`, `dt` ms après l'avoir affiché à `shown` alors que le même trajet le place à `was`.
