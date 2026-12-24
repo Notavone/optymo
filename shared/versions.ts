@@ -91,6 +91,7 @@ const CHANGES: Change[] = [
   { type: "ajout", date: "2026-12-24", text: "Numéro de version dans le menu, et liste des versions dans la page Données" },
   { type: "ajout", date: "2026-12-24", text: "Page Données : ponctualité des bus, stations de vélos vides ou pleines" },
   { type: "correction", date: "2026-12-24", text: "Prévisions à plus de 10 min plus justes : allure des derniers bus passés, et départ à l'heure des bus en avance" },
+  { type: "correction", date: "2026-12-24", text: "Arrêt sans aucune annonce d'Optymo : dit une seule fois, au-dessus de la liste" },
 ];
 
 /** Toutes les versions, la plus récente d'abord. */

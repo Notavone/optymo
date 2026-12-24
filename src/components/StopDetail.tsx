@@ -54,22 +54,22 @@ function ApproachTrack({ rows, now, colors, code }: { rows: Arrival[]; now: numb
 
 const optymoText = (raw: string) => raw.replace(/^A l'approche/i, "à l'approche");
 
-function Row({ r, now, colors, code, followed }: { r: Arrival; now: number; colors: Colors; code: string; followed: boolean }) {
+/** `alone` : aucun bus n'a d'annonce Optymo, c'est dit une fois au-dessus de la liste. */
+function Row({ r, now, colors, code, followed, alone }: { r: Arrival; now: number; colors: Colors; code: string; followed: boolean; alone: boolean }) {
   const min = r.eta === null ? null : minutesTo(r.eta, now);
   const source = !r.ours
     ? "Annonce Optymo, bus pas encore suivi"
     : r.optymo
     ? `Selon Optymo : ${optymoText(r.optymo.raw)}`
-    : "Pas annoncé par Optymo";
+    : !alone && "Pas annoncé par Optymo";
   const body = (
     <>
       <LineBadge ligne={r.ligne} colors={colors} className="size-10 text-xl" />
       <span className="min-w-0 flex-1">
         <span className="block leading-tight font-semibold text-pretty">{r.destination}</span>
         <span className="block text-sm text-ardoise">
-          {source}
-          {r.ours?.from_optymo && ". À l'arrêt pour l'instant"}
-          {r.ours?.after && `. Finit d'abord son trajet vers ${r.ours.after}`}
+          {[source, r.ours?.from_optymo && "À l'arrêt pour l'instant", r.ours?.after && `Finit d'abord son trajet vers ${r.ours.after}`]
+            .filter(Boolean).join(". ")}
         </span>
       </span>
       <span className="shrink-0 text-right">
@@ -139,6 +139,7 @@ export default function StopDetail({ code, accessible, arrivals, lines, colors, 
   const reportable = (r: Arrival) =>
     !onMap && r.ours && !r.ours.after && minutesTo(r.eta!, now) <= 5 &&
     rows.find((x) => x.ours && !x.ours.after && x.ligne === r.ligne && x.ours.course === r.ours!.course) === r;
+  const alone = arrivals.rows.every((r) => !r.optymo); // page d'Optymo vide (la gare, chaque jour vers 12 h 20) ou injoignable
   const searching = loading && rows.length === 0;
   const access = accessible !== undefined && (
     <p className="flex items-start gap-1.5 text-sm text-ardoise">
@@ -161,6 +162,11 @@ export default function StopDetail({ code, accessible, arrivals, lines, colors, 
             : "Notre estimation est indisponible : seules les annonces d'Optymo sont affichées."}
         </p>
       )}
+      {alone && rows.length > 0 && fetchedAt && !optymoDown && (
+        <p className="rounded-md bg-azur-50 px-3 py-2 text-sm">
+          Optymo n'affiche aucun bus à cet arrêt en ce moment. Heures calculées d'après le GPS.
+        </p>
+      )}
       {rows.length === 0 && !searching && <p className="py-4 text-ardoise">Aucun bus annoncé à cet arrêt pour le moment.</p>}
       {rows.length > 0 && (
         <>
@@ -169,7 +175,7 @@ export default function StopDetail({ code, accessible, arrivals, lines, colors, 
           <ul className="-mx-3 divide-y divide-trait">
             {rows.map((r) => (
               <li key={r.key} className="py-0.5">
-                <Row r={r} now={now} colors={colors} code={code} followed={bus !== undefined && r.ours?.pupitre === bus} />
+                <Row r={r} now={now} colors={colors} code={code} alone={alone} followed={bus !== undefined && r.ours?.pupitre === bus} />
                 {reportable(r) && <Report code={code} pupitre={r.ours!.pupitre} min={minutesTo(r.eta!, now)} reload={arrivals.reload} />}
               </li>
             ))}
