@@ -2,21 +2,24 @@ import { useEffect, useState } from "react";
 import { inZone, PLACE_KINDS, type PlaceKind, type SavedPlaces } from "../../shared/trips.ts";
 import { type BikeStation, getJson, norm, type Stop } from "./api.ts";
 
-/** Lieu d'un trajet. `null` au lieu des coordonnées : la position de l'appareil, demandée au moment du calcul. */
-export type Place = { nom: string; at: { lat: number; lng: number } | null };
+/** Lieu d'un trajet. `null` au lieu des coordonnées : la position de l'appareil, demandée au moment du calcul. `kind` : lieu du compte. */
+export type Place = { nom: string; at: { lat: number; lng: number } | null; kind?: PlaceKind };
 export const HERE: Place = { nom: "Ma position", at: null };
 
-/** Un lieu dans l'adresse de la page : « ici », « lat,lng,nom », ou « ? » s'il reste à choisir. */
-export const placeKey = (p: Place | null) => !p ? "?" : p.at ? `${p.at.lat.toFixed(5)},${p.at.lng.toFixed(5)},${p.nom}` : "ici";
-export function placeOf(key: string | undefined): Place | null {
+/**
+ * Un lieu dans l'adresse de la page : « ici », « maison », « travail », « lat,lng,nom », ou « ? » s'il reste à choisir. Jamais où sont
+ * Maison et Travail : l'historique du navigateur survit à la déconnexion.
+ */
+export const placeKey = (p: Place | null) => !p ? "?" : p.kind ?? (p.at ? `${p.at.lat.toFixed(5)},${p.at.lng.toFixed(5)},${p.nom}` : "ici");
+/** `mine` : lieux du compte (`foundSaved`). */
+export function placeOf(key: string | undefined, mine: Found[]): Place | null {
   if (key === "ici") return HERE;
+  if (PLACE_KINDS.some((k) => k === key)) return mine.find((x) => x.kind === key)?.place ?? null;
   const [, lat, lng, nom] = key?.match(/^(-?[\d.]+),(-?[\d.]+),(.+)$/) ?? [];
   return nom ? { nom, at: { lat: Number(lat), lng: Number(lng) } } : null;
 }
 
 export const PLACE_LABELS: Record<PlaceKind, string> = { maison: "Maison", travail: "Travail" };
-/** Ce lieu est-il la Maison ou le Travail d'un compte ? Reconnu à son nom, donc aussi dans un ancien lien ou sans être connecté. */
-export const isPrivatePlace = (p: Place | null) => p !== null && Object.values(PLACE_LABELS).includes(p.nom);
 
 export type Found = { kind: PlaceKind | "ici" | "arret" | "velo" | "adresse"; code: string; info: string; place: Place };
 export const FOUND_HERE: Found = { kind: "ici", code: "", info: "Localisation de l'appareil", place: HERE };
@@ -25,7 +28,7 @@ export const FOUND_HERE: Found = { kind: "ici", code: "", info: "Localisation de
 export const foundSaved = (saved: SavedPlaces): (Found & { kind: PlaceKind })[] =>
   PLACE_KINDS.flatMap((kind) => {
     const p = saved[kind];
-    return p ? [{ kind, code: "", info: p.nom, place: { nom: PLACE_LABELS[kind], at: { lat: p.lat, lng: p.lng } } }] : [];
+    return p ? [{ kind, code: "", info: p.nom, place: { nom: PLACE_LABELS[kind], at: { lat: p.lat, lng: p.lng }, kind } }] : [];
   });
 
 /** Arrêts et stations dont le nom contient `q`, ceux qui commencent ainsi d'abord. */

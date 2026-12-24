@@ -2,7 +2,7 @@ import { type FormEvent, useEffect, useRef, useState } from "react";
 import { modesFor, PLACE_KINDS, type Repeat, type RepeatEnd, type SavedPlaces, type SavedRepeat } from "../../shared/trips.ts";
 import { HttpError } from "../lib/api.ts";
 import { removeRepeat, saveRepeat, useRepeats, useSavedPlaces, useUsername } from "../lib/favorites.ts";
-import { type Found, foundSaved, isPrivatePlace, PLACE_LABELS, placeKey } from "../lib/places.ts";
+import { type Found, foundSaved, PLACE_LABELS } from "../lib/places.ts";
 import { forgetDraft, type RepeatDraft, repeatDraft } from "../lib/trips.ts";
 import { MissingForAlerts } from "./FavoriteLines.tsx";
 import { failure, PlaceSearch, toSave } from "./PlaceSettings.tsx";
@@ -36,9 +36,9 @@ function endOf({ place, at }: RepeatDraft["ends"][number], saved: SavedPlaces): 
     const nom = `Position du ${new Date().toLocaleDateString("fr-FR")}`;
     return { end: { nom, lat: at.lat, lng: at.lng }, note: `« Ma position » change : le trajet utilisera toujours l'endroit où vous étiez, enregistré sous le nom « ${nom} ». Vous pouvez choisir un autre lieu.` };
   }
-  if (!isPrivatePlace(place)) return { end: { nom: place.nom.slice(0, 200), ...place.at } };
-  const kind = PLACE_KINDS.find((k) => saved[k] && placeKey({ nom: PLACE_LABELS[k], at: saved[k] }) === placeKey(place));
-  return kind ? { end: kind } : { end: null, note: `« ${place.nom} » n'est pas, ou plus, à cette adresse dans votre compte. Choisissez un lieu.` };
+  const { kind } = place;
+  if (!kind) return { end: { nom: place.nom.slice(0, 200), ...place.at } };
+  return saved[kind] ? { end: kind } : { end: null, note: `« ${place.nom} » n'est plus dans votre compte. Choisissez un lieu.` };
 }
 function formOf(x: RepeatDraft | SavedRepeat | null, saved: SavedPlaces): { form: Form; notes: string[] } {
   if (!x) return { form: EMPTY, notes: [] };

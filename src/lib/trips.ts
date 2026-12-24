@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
 import { type BusLeg, MAX_TRANSFERS, modesFor, type Repeat, type Trip, TRIP_MODES, type TripAnswer, type TripLeg, type TripMode, type TripPoint } from "../../shared/trips.ts";
 import { HttpError, postJson, time } from "./api.ts";
+import { useSavedPlaces } from "./favorites.ts";
 import { locate, locateError } from "./geolocate.ts";
-import { isPrivatePlace, type Place, placeKey, placeOf } from "./places.ts";
+import { foundSaved, type Place, placeKey, placeOf } from "./places.ts";
 import { go, href } from "./route.ts";
 
 /** `at` : heure choisie, au format d'un champ datetime-local. */
@@ -64,7 +65,7 @@ export function dayOf(iso: string) {
 }
 
 /** Lieu qui dit où se trouve, habite ou travaille l'usager, à annoncer avant un partage. null : il peut garder son nom dans un lien. */
-const personal = (p: Place) => !p.at ? "de votre position" : isPrivatePlace(p) ? `de votre lieu « ${p.nom} »` : null;
+const personal = (p: Place) => !p.at ? "de votre position" : p.kind ? `de votre lieu « ${p.nom} »` : null;
 const ENDS = ["Point de départ", "Point d'arrivée"];
 
 /** Une phrase pour accompagner le lien d'un trajet. `to` : l'arrivée, si on peut la nommer. */
@@ -94,7 +95,8 @@ const reason = (e: unknown) =>
 
 /** Trajets entre les deux lieux de l'adresse de la page (`parts`, après « trajet »), et celui qui est choisi. null : pas de recherche. */
 export function useTrips(parts: string[] | null) {
-  const from = parts ? placeOf(parts[0] ?? "ici") : null, to = parts ? placeOf(parts[1]) : null;
+  const mine = foundSaved(useSavedPlaces());
+  const from = parts ? placeOf(parts[0] ?? "ici", mine) : null, to = parts ? placeOf(parts[1], mine) : null;
   // `keep` : dans un lien partagé, de quoi refaire ce trajet même s'il a commencé ou n'est plus proposé (`Trip.key`).
   const options = optionsOf(parts?.[2]) ?? saved, id = parts?.[3] ?? null;
   const keep = id && parts?.[4] ? { id, key: parts[4] } : undefined;
