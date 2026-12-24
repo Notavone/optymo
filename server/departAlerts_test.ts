@@ -59,6 +59,7 @@ const demande = (p: Partial<DepartRequest> = {}): DepartRequest => ({
   start: iso(h(8, 10)),
   lead: 8 * MIN,
   follows: true,
+  seen: iso(h(8, 20)),
   buses: [PREMIER],
   ...p,
 });
@@ -99,9 +100,9 @@ function banc(db: Db = openDb(":memory:"), tt: Timetable | null = horaire()) {
       );
     },
     active(appareil: number, d = demande()) {
-      const plan = planOf(horaire(), d, b.at);
+      const plan = planOf(b.tt ?? horaire(), d, b.at);
       assert(plan);
-      assert(addDepart(db, appareil, plan, b.at));
+      assert(addDepart(db, appareil, plan, b.at, b.tt, d.seen));
     },
     redemarre() {
       veille = createDepartWatch(db, b.at);
@@ -183,7 +184,8 @@ Deno.test("départ : un bus en retard retarde le départ, et s'il rattrape on pa
     "Préparez-vous : départ dans 10 min",
   ]]);
   b.set({ live: direct([2, 2, 2]) });
-  assertEquals(b.avance(h(8, 12)), [["08:11:15", "Partez maintenant"]]);
+  // À 8 h 11 min 15, plus 1 min : 4 min rattrapées d'un coup restent à confirmer.
+  assertEquals(b.avance(h(8, 13)), [["08:12:15", "Partez maintenant"]]);
 });
 
 Deno.test("départ : une prévision qui saute le temps de deux relevés n'est pas crue", () => {
@@ -197,12 +199,12 @@ Deno.test("départ : une prévision qui saute le temps de deux relevés n'est pa
   b.avance(h(8, 5));
   b.set({ live: direct([null, null, 0]) }); // « passé » 15 min trop tôt
   assertEquals(b.avance(h(8, 6)), []);
-  // Un saut qui dure retient l'ancienne heure 2 min : mieux vaut partir trop tôt.
+  // Un saut qui dure retient l'ancienne heure 2 min : passé 1 min, mieux vaut partir trop tôt.
   b.set({ live: direct([0, 0, 0]) });
   b.avance(h(8, 9));
   b.set({ live: direct([39, 39, 39]) });
   assertEquals(b.avance(h(8, 12)), [
-    ["08:10:00", "Partez maintenant"],
+    ["08:11:00", "Partez maintenant"],
     ["08:11:15", "Ligne 1 : 08:59 au lieu de 08:20"],
   ]);
 });
@@ -324,7 +326,7 @@ Deno.test("départ : après un démarrage, on attend la première lecture des bu
     veille(b.tt, () => [], { urb: jamais, sub: jamais }, t);
   passe(h(8, 11));
   assertEquals(compte(db, "notifications"), 0);
-  passe(h(8, 12));
+  passe(h(8, 13));
   assertEquals(compte(db, "notifications"), 1);
 });
 
@@ -334,11 +336,15 @@ Deno.test("départ : annuler ou oublier l'appareil efface tout", () => {
   b.active(x);
   b.active(x); // deux clics : une seule alerte
   b.active(y);
-  assertEquals(listDeparts(b.db, x).length, 1);
+  assertEquals(listDeparts(b.db, x, b.tt).length, 1);
   b.avance(h(8, 1));
-  removeDepart(b.db, x, demande());
-  assertEquals(listDeparts(b.db, x), []);
-  assertEquals(listDeparts(b.db, y).length, 1);
+  const [{ id }] = listDeparts(b.db, x, b.tt);
+  removeDepart(b.db, y, id); // celle d'un autre appareil
+  removeDepart(b.db, x, "1 OR 1");
+  assertEquals(listDeparts(b.db, x, b.tt).length, 1);
+  removeDepart(b.db, x, id);
+  assertEquals(listDeparts(b.db, x, b.tt), []);
+  assertEquals(listDeparts(b.db, y, b.tt).length, 1);
   assertEquals(compte(b.db, "notifications"), 1);
   removeDevice(b.db, { endpoint: "y" });
   assertEquals(compte(b.db, "depart_alerts"), 0);
@@ -352,7 +358,11 @@ Deno.test("départ : 10 alertes par appareil, pas plus", () => {
     addDepart(
       db,
       x,
-      planOf(horaire(), demande({ trip: `t${i}` }), b.at)!,
+      planOf(
+        horaire(),
+        demande({ trip: `t${i}`, follows: false, buses: [] }),
+        b.at,
+      )!,
       b.at,
     );
   assertEquals(
@@ -480,8 +490,164 @@ Deno.test("departOf : chemin jusqu'au premier bus, entre deux bus, et vélo", ()
   assertEquals(bus, { ...demande({ trip: "k" }), buses: [PREMIER, SECOND] });
   const velo = departOf(trajet(leg("walk", 0, 2), leg("bike", 2, 12)));
   assertEquals([velo.lead, velo.follows, velo.buses], [0, false, []]);
+  assertEquals(velo.seen, null);
 
-  assert(sameDepart(bus, { ...bus, start: iso(h(8, 25)) }));
-  assert(!sameDepart(bus, { ...bus, lead: 15 * MIN }));
+  // Le direct et la position de l'appareil bougent, pas les bus.
+  assert(
+    sameDepart(bus, { ...bus, start: iso(h(8, 25)), lead: 15 * MIN }),
+  );
+  assert(!sameDepart(bus, { ...bus, buses: [PREMIER] }));
+  assert(!sameDepart(bus, { ...bus, buses: [PREMIER, { ...SECOND, off: 2 }] }));
   assert(!sameDepart(velo, { ...velo, start: iso(h(17)) }));
+});
+
+Deno.test("départ : demandée quand le bus a déjà du retard, on part de l'heure en direct", () => {
+  const b = banc();
+  b.set({ at: h(8, 12), live: direct([15, 15, 15]) });
+  b.active(
+    b.appareil(),
+    demande({ start: iso(h(8, 25)), seen: iso(h(8, 35)) }),
+  );
+  assertEquals(b.avance(h(8, 28)), [
+    ["08:14:15", "Préparez-vous : départ dans 10 min"],
+    ["08:24:15", "Partez maintenant"],
+  ]);
+  assert(b.textes[1].includes("à 08:35"));
+
+  // Vu pour la première fois en retard, sans que le site l'ait dit.
+  const c = banc();
+  c.active(c.appareil());
+  c.avance(h(8, 1));
+  c.set({ live: direct([15, 15, 15]) });
+  assertEquals(c.avance(h(8, 28)), [
+    ["08:03:15", "Ligne 1 : 08:35 au lieu de 08:20"],
+    ["08:24:15", "Partez maintenant"],
+  ]);
+});
+
+Deno.test("départ : un saut juste au moment de partir attend 1 min, pas plus", () => {
+  const saut = (fin: number) => {
+    const b = banc();
+    b.active(b.appareil());
+    b.set({ live: direct([0, 0, 0]) });
+    b.avance(h(8, 9.75));
+    b.set({ live: direct([39, 39, 39]) });
+    const pendant = b.avance(h(8, fin));
+    b.set({ live: direct([0, 0, 0]) });
+    return [...pendant, ...b.avance(h(8, 15))].map(([t]) => t);
+  };
+  assertEquals(saut(10.25), ["08:10:30"]);
+  assertEquals(saut(13)[0], "08:11:00");
+});
+
+Deno.test("départ : redémarrage avec un bus en retard, horaires chargés après les bus", () => {
+  const b = banc();
+  b.active(b.appareil());
+  b.set({ live: direct([15, 15, 15]) });
+  b.avance(h(8, 15)); // « Préparez-vous » à 8 h 14
+  b.redemarre();
+  b.set({ tt: null, live: [] });
+  assertEquals(b.avance(h(8, 16.5)), []);
+  b.set({ tt: horaire(), live: direct([15, 15, 15]) });
+  assertEquals(b.avance(h(8, 28)), [["08:24:15", "Partez maintenant"]]);
+
+  // Horaires jamais chargés : l'heure officielle enregistrée, et on le dit.
+  const c = banc();
+  c.active(c.appareil());
+  c.redemarre();
+  c.set({ tt: null });
+  assertEquals(c.avance(h(8, 12)).map(([t]) => t), ["08:00:00", "08:10:00"]);
+  assert(c.textes.every((t) => t.includes("est en panne")));
+});
+
+Deno.test("départ : une alerte reste reconnue après une nouvelle numérotation, un vélo ou un déplacement", () => {
+  const b = banc(), x = b.appareil();
+  b.active(x);
+  const relu = {
+    ...horaire(),
+    blocks: [[course("z9", "1", [[0, 490], [1, 500], [2, 510]])]],
+  };
+  b.set({ tt: relu });
+  const nouveau = demande({
+    trip: "autre",
+    lead: 12 * MIN,
+    start: iso(h(8, 6)),
+    buses: [{ ...PREMIER, id: "z9" }],
+  });
+  const [a] = listDeparts(b.db, x, relu);
+  assert(sameDepart(a, nouveau));
+  b.active(x, nouveau); // la remplace
+  assertEquals(listDeparts(b.db, x, relu).map((a) => a.lead), [12 * MIN]);
+  b.active(x, { ...nouveau, follows: false, start: iso(h(8, 3)) });
+  assertEquals(listDeparts(b.db, x, relu).length, 1);
+});
+
+Deno.test("départ : demandée moins de 10 min avant, un retard est annoncé avant de partir", () => {
+  const b = banc();
+  b.set({ at: h(8, 5), live: direct([0, 0, 0]) });
+  b.active(b.appareil());
+  b.avance(h(8, 6));
+  b.set({ live: direct([7, 7, 7]) });
+  assertEquals(b.avance(h(8, 18)), [
+    ["08:08:15", "Ligne 1 : 08:27 au lieu de 08:20"],
+    ["08:16:15", "Partez maintenant"],
+  ]);
+});
+
+Deno.test("départ : premier bus supprimé, toujours dit même si l'autre est incertain", () => {
+  const b = banc();
+  b.active(b.appareil(), demande({ buses: [PREMIER, SECOND] }));
+  b.set({
+    tt: { ...horaire(), blocks: [horaire().blocks[0].slice(1)] },
+    live: direct(undefined, [9, 9]), // ligne 3 : première prévision, loin de l'horaire
+    at: h(8),
+  });
+  assertEquals(b.avance(h(8, 5)), [["08:00:00", "Votre trajet a changé"]]);
+});
+
+Deno.test("départ : 300 alertes, dont 50 sur une course supprimée, vérifiées sans refaire la recherche", () => {
+  // Une ligne de 400 courses de 30 arrêts.
+  const lieux = Array.from({ length: 30 }, (_, i) => ({
+    nom: `Arrêt ${i}`,
+    lat: 0,
+    lng: 0,
+    code: `st_${i}`,
+  }));
+  const courses = Array.from(
+    { length: 400 },
+    (_, n) => course(`c${n}`, "1", lieux.map((_, i) => [i, 300 + n * 2 + i])),
+  );
+  const tt = { ...horaire(), stops: lieux, blocks: [courses] };
+  const db = openDb(":memory:"), b = banc(db, tt);
+  b.set({ at: h(7, 59) }); // toutes à moins d'une heure
+  for (let i = 0; i < 300; i++) {
+    const n = i < 50 ? 95 + (i % 5) : 100 + (i % 20); // 8 h 20 à 9 h 8
+    const dep = h(5) + (n * 2 + 10) * MIN;
+    b.active(
+      b.appareil(`x${i}`),
+      demande({
+        start: iso(dep - 10 * MIN),
+        buses: [{ ...PREMIER, id: `c${n}`, on: 10, off: 20 }],
+      }),
+    );
+  }
+  // Ces cinq courses et leurs voisines à moins de 10 min disparaissent.
+  let lues = 0;
+  const reste = courses.filter((_, n) => n < 85 || n > 109);
+  const relu = { ...tt, blocks: [reste] };
+  const dates = relu.dates;
+  Object.defineProperty(relu, "stops", {
+    get: () => (lues++, tt.stops),
+  });
+  Object.defineProperty(relu, "dates", { get: () => dates });
+  b.set({ tt: relu });
+  const passe = (t: number) => {
+    lues = 0;
+    const debut = performance.now();
+    b.avance(t);
+    return [performance.now() - debut, lues];
+  };
+  const [un, lu] = passe(h(7, 59)), [deux, relus] = passe(h(7, 59.25));
+  console.log(`    ${un.toFixed(0)} ms, puis ${deux.toFixed(0)} ms`);
+  assert(lu > 10_000 && relus < 1000, `${lu} puis ${relus} lectures`);
 });

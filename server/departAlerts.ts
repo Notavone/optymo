@@ -1,7 +1,9 @@
 import type { FeedReads } from "./collector.ts";
 import type { Db } from "./db.ts";
 import {
+  type ActiveDepart,
   type Depart,
+  type DepartBus as Bus,
   type DepartRequest,
   sameDepart,
 } from "../shared/depart.ts";
@@ -31,27 +33,17 @@ const EARLY_MS = 5 * MIN; // aucun bus n'a une telle avance : c'est un autre, pr
 const LOST_MS = 15 * MIN; // après l'heure d'un bus jamais vu, plus rien à en dire
 const MOVED_MS = 10 * MIN; // une course renumérotée ou décalée par un nouvel horaire reste la même jusque-là
 const KEPT_MS = 5 * MIN; // après la fin : le temps que la dernière notification parte
-const START_MS = 2 * MIN; // au démarrage, attente de la première lecture des bus
+const START_MS = 3 * MIN; // au démarrage, attente de la première lecture des bus et des horaires (60 s si leur site ne répond pas)
 
 const MAX_ALERTS = 10; // par appareil
 const MAX_WAY_MS = 2 * 60 * MIN; // d'un bout à l'autre d'un tronçon, à pied ou à vélo
 const MAX_AHEAD_MS = 31 * 24 * 60 * MIN;
 
-/** Un bus du trajet. Noms et heures de l'horaire officiel : ils restent valables si la course change de numéro. */
-type Bus = DepartRequest["buses"][number] & {
-  ligne: string;
-  course: string;
-  from: string;
-  to: string;
-  code: string | null; // arrêt de montée
-  dep: number;
-  arr: number;
-};
 export type Plan = Depart & { buses: Bus[] };
 type State = {
   prepared: boolean;
   left: number | null; // quand « Partez maintenant » a été envoyé
-  announced: number | null; // dernière heure de passage annoncée du premier bus
+  announced: number | null; // dernière heure de passage annoncée du premier bus, par le site puis par nous
   lates: number;
   warned: boolean; // trajet dit compromis
   over: number | null;
@@ -96,7 +88,7 @@ function busOf(
 }
 
 /** Le même bus dans l'horaire actuel : sa course, sinon la plus proche de la ligne entre ces deux arrêts. null s'il n'y est plus. */
-function current(tt: Timetable, bus: Bus): Bus | null {
+function find(tt: Timetable, bus: Bus): Bus | null {
   const gap = (b: Bus | null) =>
     b && b.ligne === bus.ligne && b.from === bus.from && b.to === bus.to &&
       Math.abs(b.dep - bus.dep) <= MOVED_MS
@@ -108,12 +100,25 @@ function current(tt: Timetable, bus: Bus): Bus | null {
   let best: Bus | null = null;
   for (const x of trips.values()) {
     if (x.ligne !== bus.ligne) continue;
-    const names = runOf(x, bus.midnight).stops.map((s) => tt.stops[s].nom);
+    const { stops, dep } = runOf(x, bus.midnight);
+    const names = stops.map((s) => tt.stops[s].nom);
     const on = names.indexOf(bus.from), off = names.indexOf(bus.to, on + 1);
-    const b = on < 0 || off < 0 ? null : busOf(tt, x, { ...bus, on, off });
+    // L'heure d'abord : savoir si la course roule ce jour-là coûte bien plus.
+    if (on < 0 || off < 0 || Math.abs(dep[on] - bus.dep) > MOVED_MS) continue;
+    const b = busOf(tt, x, { ...bus, on, off });
     if (gap(b) < gap(best)) best = b;
   }
   return best;
+}
+const found = new WeakMap<Timetable, Map<string, Bus | null>>();
+/** `find`, une fois par horaire. */
+function current(tt: Timetable, bus: Bus): Bus | null {
+  let known = found.get(tt);
+  if (!known) found.set(tt, known = new Map());
+  const key = JSON.stringify(bus);
+  let now = known.get(key);
+  if (now === undefined) known.set(key, now = find(tt, bus));
+  return now;
 }
 
 const isWay = (x: unknown) =>
@@ -173,27 +178,45 @@ function forget(db: Db, { id, device_id }: { id: number; device_id: number }) {
 }
 
 /** Les alertes actives d'un appareil. */
-export const listDeparts = (db: Db, device: number): Depart[] =>
+export const listDeparts = (
+  db: Db,
+  device: number,
+  tt: Timetable | null,
+): ActiveDepart[] =>
   rowsOf(db, device).filter((r) => r.state.over === null)
-    .map(({ plan: { trip, start, lead, follows } }) => ({
-      trip,
-      start,
-      lead,
-      follows,
+    .map(({ id, plan }) => ({
+      ...plan,
+      id,
+      buses: plan.buses.map((b) => tt && current(tt, b) || b),
     }));
 
-export function removeDepart(db: Db, device: number, d: Depart) {
-  for (const r of rowsOf(db, device)) if (sameDepart(r.plan, d)) forget(db, r);
+export function removeDepart(db: Db, device: number, id: unknown) {
+  if (rowsOf(db, device).some((r) => r.id === id)) {
+    forget(db, { id: id as number, device_id: device });
+  }
 }
 
-/** Active une alerte, à la place de la même s'il y en a une. Faux si l'appareil en a déjà trop. */
-export function addDepart(db: Db, device: number, plan: Plan, now: number) {
-  removeDepart(db, device, plan);
-  if (listDeparts(db, device).length >= MAX_ALERTS) return false;
+/**
+ * Active une alerte, à la place de la même s'il y en a une. `seen` : passage du premier bus que montrait le site. Faux si
+ * l'appareil en a déjà trop.
+ */
+export function addDepart(
+  db: Db,
+  device: number,
+  plan: Plan,
+  now: number,
+  tt: Timetable | null = null,
+  seen?: unknown,
+) {
+  for (const a of listDeparts(db, device, tt)) {
+    if (sameDepart(a, plan)) removeDepart(db, device, a.id);
+  }
+  if (listDeparts(db, device, tt).length >= MAX_ALERTS) return false;
+  const shown = typeof seen === "string" ? Date.parse(seen) : NaN;
   const state: State = {
     prepared: Date.parse(plan.start) - now < PREPARE_MS, // trop tard pour « Préparez-vous »
     left: null,
-    announced: null,
+    announced: Math.abs(shown - plan.buses[0]?.dep) <= NEAR_MS ? shown : null,
     lates: 0,
     warned: false,
     over: null,
@@ -206,7 +229,8 @@ export function addDepart(db: Db, device: number, plan: Plan, now: number) {
 
 /**
  * Un bus du trajet à cet instant. NaN : déjà passé à cet arrêt. `live` : d'après nos prévisions, sinon l'horaire. `stale` : nos
- * relevés sont en panne. `unsure` : la prévision vient de sauter. `gone` : la course n'est plus à l'horaire.
+ * relevés sont en panne. `unsure` : la prévision vient de sauter, ou d'apparaître loin de l'horaire. `gone` : la course n'est
+ * plus à l'horaire.
  */
 type Seen = {
   bus: Bus;
@@ -253,8 +277,8 @@ function step(plan: Plan, s: State, seen: Seen[], now: number): Notice[] {
       expiresAt: Math.max(expiresAt, now + MIN),
       code: bus?.code ?? null,
     });
-  const warn = (title: string, body: string, x: Seen) => {
-    if (seen.some((x) => x.unsure)) return;
+  const warn = (title: string, body: string, x: Seen, from = x) => {
+    if (x.unsure || from.unsure) return;
     if (!s.warned) say("rate", title, body, now + KEPT_MS, x);
     s.warned = true;
   };
@@ -303,15 +327,15 @@ function step(plan: Plan, s: State, seen: Seen[], now: number): Notice[] {
   const early = !isNaN(dep) && now < leave - PREPARE_MS && !s.prepared;
   const lost = seen.find((x) => x.gone);
   if (lost && !early) {
-    const { bus } = lost;
-    warn(
-      "Votre trajet a changé",
-      `La ligne ${bus.ligne} de ${
-        hour(bus.dep)
-      } à ${bus.from} n'est plus dans les horaires officiels. Touchez pour voir les prochains bus.`,
-      lost,
-    );
-    if (lost === first) s.over = now;
+    const { bus } = lost, title = "Votre trajet a changé";
+    const body = `La ligne ${bus.ligne} de ${
+      hour(bus.dep)
+    } à ${bus.from} n'est plus dans les horaires officiels. Touchez pour voir les prochains bus.`;
+    if (lost === first) {
+      // Plus rien ne suivra : toujours le dire.
+      say("perdu", title, body, now + KEPT_MS);
+      s.over = now;
+    } else warn(title, body, lost);
   }
   if (early || first.gone) return out;
 
@@ -335,7 +359,11 @@ function step(plan: Plan, s: State, seen: Seen[], now: number): Notice[] {
         first,
       );
     }
-  } else if (s.left === null && now >= leave) {
+  } else if (
+    // Heure peu sûre : la moitié de la marge laisse le temps à la plupart des sauts de finir.
+    s.left === null &&
+    now >= leave + (first.unsure && plan.follows ? MARGIN_MS / 2 : 0)
+  ) {
     s.left = now;
     s.announced = dep;
     say(
@@ -346,6 +374,8 @@ function step(plan: Plan, s: State, seen: Seen[], now: number): Notice[] {
       }. ${sourceOf(first)}`,
       plan.follows ? dep - lead + MISSED_MS : leave + KEPT_MS,
     );
+  } else if (first.unsure) {
+    // Attendre de savoir.
   } else if (s.left === null && !s.prepared) {
     s.prepared = true;
     s.announced = dep;
@@ -389,6 +419,7 @@ function step(plan: Plan, s: State, seen: Seen[], now: number): Notice[] {
             : `trop tard pour la ligne ${b.bus.ligne} de ${hour(b.dep)}`
         }. Touchez pour voir les bus suivants.`,
         b,
+        a,
       );
     }
   }
@@ -401,12 +432,10 @@ export function createDepartWatch(db: Db, started = Date.now()) {
   const save = db.prepare(
     "UPDATE depart_alerts SET plan = ?, state = ? WHERE id = ?",
   );
-  // Dernières prévisions des bus suivis : un relevé manquant ne doit pas ramener d'un coup à l'horaire. `jump` : depuis quand
-  // les nouvelles s'en écartent trop pour être crues tout de suite.
-  type Held = Pick<Seen, "dep" | "arr" | "live"> & {
-    at: number;
-    jump: number | null;
-  };
+  // Dernières prévisions des bus suivis : un relevé manquant ne doit pas ramener d'un coup à l'horaire. `sure` : la dernière
+  // crue ; `jump` : depuis quand les nouvelles s'en écartent trop pour l'être tout de suite ; `used` : celle qui sert.
+  type Times = Pick<Seen, "dep" | "arr" | "live">;
+  type Held = { at: number; sure: Times; jump: number | null; used: Times };
   const held = new Map<string, Held>();
   // Passer (NaN) n'est un saut que si le bus était attendu bien plus tard.
   const far = (before: number, after: number, now: number) =>
@@ -418,7 +447,7 @@ export function createDepartWatch(db: Db, started = Date.now()) {
     reads: Record<"urb" | "sub", FeedReads>,
     now = Date.now(),
   ) => {
-    if (!reads.urb.last && now - started < START_MS) return;
+    if ((!tt || !reads.urb.last) && now - started < START_MS) return;
     const rows = near.all(new Date(now + NEAR_MS).toISOString()) as Row[];
     if (!rows.length) return;
     const live = new Map(liveTrips().map((l) => [`${l.id}|${l.midnight}`, l]));
@@ -438,41 +467,34 @@ export function createDepartWatch(db: Db, started = Date.now()) {
       }
       const trip = tt && courses(tt).get(bus.id)!;
       const read = reads[trip?.shape_id.startsWith("SN") ? "sub" : "urb"];
-      const stale = now - read.last > STALE_MS;
+      const stale = !tt || now - read.last > STALE_MS;
       const run = `${bus.id}|${bus.midnight}`, l = live.get(run);
       const key = `${run}|${bus.on}|${bus.off}`;
       if (trip && l && !stale) {
         const r = withLive(runOf(trip, bus.midnight), l, codes, now);
         const dep = r.dep[bus.on], passes = isNaN(dep) ? now : dep;
         if (r.pupitre && passes >= bus.dep - EARLY_MS) {
-          const arr = r.arr[bus.off];
-          const h = held.get(key) ?? { ...bus, live: false, jump: null };
-          const jump = far(h.dep, dep, now) || far(h.arr, arr, now)
-            ? h.jump ?? now
+          const seen = { dep, arr: r.arr[bus.off], live: true };
+          const h = held.get(key);
+          const sure = h?.sure ?? { dep: bus.dep, arr: bus.arr, live: false };
+          const jump = far(sure.dep, dep, now) || far(sure.arr, seen.arr, now)
+            ? h?.jump ?? now
             : null;
-          // Au démarrage, rien à quoi comparer : la première prévision est crue.
-          if (
-            jump === null || now - jump >= CONFIRM_MS ||
-            now - started < START_MS
-          ) {
-            held.set(key, { at: now, dep, arr, live: true, jump: null });
-          } else {
-            held.set(key, { ...h, at: now, jump });
-            // En attendant, la plus proche des deux heures : partir trop tôt vaut mieux que trop tard.
-            const sooner = dep < h.dep;
-            return {
-              bus,
-              dep: sooner ? dep : h.dep,
-              arr: h.arr,
-              live: h.live || sooner,
-              unsure: true,
-            };
-          }
+          const ok = jump === null || now - jump >= CONFIRM_MS;
+          // En attendant, la plus proche des deux heures : partir trop tôt vaut mieux que trop tard. Mais un bus vu pour la
+          // première fois en dit plus que l'horaire.
+          const better = ok || dep < sure.dep || (!sure.live && !isNaN(dep));
+          held.set(key, {
+            at: now,
+            sure: ok ? seen : sure,
+            jump: ok ? null : jump,
+            used: better ? seen : sure,
+          });
         }
       }
       const h = stale ? undefined : held.get(key);
       return h
-        ? { bus, dep: h.dep, arr: h.arr, live: h.live, unsure: h.jump !== null }
+        ? { bus, ...h.used, unsure: h.jump !== null }
         : { bus, dep: bus.dep, arr: bus.arr, live: false, stale };
     };
 
