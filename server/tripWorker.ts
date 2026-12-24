@@ -21,6 +21,7 @@ import { openDb } from "./db.ts";
 import {
   type Access,
   findJourneys,
+  idOf,
   type Journey,
   keyOf,
   keyStart,
@@ -427,15 +428,13 @@ export function trips(
       }),
     };
   };
-  // La date en fait partie : le même bus passe tous les jours, et l'adresse d'un trajet s'envoie.
-  const dayOf = (j: Journey) => {
-    const bus = j.steps.find((x) => x.kind === "bus");
-    return bus?.kind === "bus" ? bus.run.midnight : iso(j.start).slice(0, 10);
+  const names = {
+    stops: tt.stops.map((x) => x.nom),
+    stations: stations.map((x) => x.code),
   };
-  const codesOf = stations.map((x) => x.code);
   const tripOf = (j: Journey, runs: Run[]): Trip => ({
-    id: idOf(`${dayOf(j)}|${j.key}`),
-    key: keyOf(j, codesOf),
+    id: idOf(j, names),
+    key: keyOf(j, names),
     start: iso(j.start),
     end: iso(j.end),
     walk: Math.round(j.walk / 1000),
@@ -443,16 +442,15 @@ export function trips(
     legs: j.steps.map((x) => legOf(x, runs)),
     disruptions: [],
   });
-  /** Le trajet d'un lien partagé, que la recherche ne retrouve pas toujours : commencé, fini, ou moins bon qu'un autre. */
-  const kept = (key: string) => {
+  // Le trajet d'un lien partagé, que la recherche ne retrouve pas toujours : commencé, fini, ou moins bon qu'un autre. Rien si
+  // la clé en donne un autre (lien coupé, arrêts changés) : il passerait pour une proposition.
+  const shared: Trip[] = [];
+  if (q.keep) {
+    const { id, key } = q.keep;
     const runs = runsIn(tripWindow(keyStart(key), false), true);
-    const j = remake(key, { ...problem, runs }, codesOf, (a, b) => {
-      const [m] = metersTo(s, onFoot, spotOf(a), [spotOf(b)], WALK_ONLY_MAX_M);
-      return m === null ? null : ms(onFoot, m);
-    });
-    return j ? [tripOf(j, runs)] : [];
-  };
-  const shared = q.keep ? kept(q.keep) : [];
+    const j = remake(key, { ...problem, runs }, names);
+    if (j && idOf(j, names) === id) shared.push(tripOf(j, runs));
+  }
   return {
     trips: [
       ...shared,
@@ -462,15 +460,6 @@ export function trips(
     paths: [...shapes.keys()].map((key) => JSON.parse(key)),
     timetable: serviceDays(tt, at).at(-1)!.services.size > 0,
   };
-}
-
-/** Identifiant court d'un trajet, pour l'adresse de la page (FNV-1a). */
-function idOf(key: string) {
-  let h = 0x811c9dc5;
-  for (let i = 0; i < key.length; i++) {
-    h = Math.imul(h ^ key.charCodeAt(i), 0x01000193);
-  }
-  return (h >>> 0).toString(36);
 }
 
 const jobs: Record<string, (...args: never[]) => unknown> = { prepare, trips };

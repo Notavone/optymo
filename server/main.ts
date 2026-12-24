@@ -1088,7 +1088,10 @@ app.post("/api/trips", async (req, res) => {
       maxTransfers,
       wheelchair,
       // Un lien abîmé se contente de la recherche.
-      keep: typeof keep === "string" && KEY_RE.test(keep) ? keep : undefined,
+      keep: typeof keep?.id === "string" && typeof keep.key === "string" &&
+          KEY_RE.test(keep.key)
+        ? { id: keep.id, key: keep.key }
+        : undefined,
     };
     const answer = await inTripWorker<TripAnswer | null>(
       "trips",

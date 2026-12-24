@@ -2,12 +2,13 @@ import { assert, assertEquals } from "@std/assert";
 import {
   etasAhead,
   findJourneys,
+  idOf,
   type Journey,
   KEY_RE,
   keyOf,
   type Live,
+  type Names,
   nextRun,
-  type Place,
   type Problem,
   remake,
   type Run,
@@ -462,52 +463,113 @@ Deno.test("fauteuil : départ non vérifié, les bus connus passent encore devan
   ]]);
 });
 
-const STATIONS = Array.from({ length: 4 }, (_, i) => `st_${i}`);
-/** Durées à pied du problème, comme les donnent les rues dans tripWorker.ts. */
-const marcheDe = (p: Problem) => (a: Place, b: Place) => {
-  if (a.kind === "from" && b.kind === "to") return p.walk;
-  const vers = a.kind === "from"
-    ? (b.kind === "stop" ? p.from.stops : p.from.stations)
-    : b.kind === "to"
-    ? (a.kind === "stop" ? p.to.stops : p.to.stations)
-    : a.kind === "stop" && b.kind === "stop"
-    ? p.net.foot[a.i]
-    : [];
-  const i = a.kind === "from" ? b.i : b.kind === "to" ? a.i : b.i;
-  return vers.find(([k]) => k === i)?.[1] ?? null;
+const NOMS: Names = {
+  stops: Array.from({ length: 10 }, (_, i) => `Arrêt ${i}`),
+  stations: ["st_0", "st_1", "st_2"],
 };
-const refait = (key: string, p: Problem) =>
-  remake(key, p, STATIONS, marcheDe(p));
-
-Deno.test("lien partagé : le même trajet, même commencé, moins bon ou devenu impossible", () => {
+const refait = (key: string, p: Problem, noms = NOMS) => remake(key, p, noms);
+const correspondance = () => {
   const a = course("a", "1", [[0, 10], [1, 20]]);
   const b = course("b", "2", [[1, 24], [9, 30]]);
   const p = probleme([a, b]);
-  const [j] = findJourneys(p), key = keyOf(j, STATIONS);
+  const [j] = findJourneys(p);
+  return { a, b, p, j, key: keyOf(j, NOMS) };
+};
+const retarde = (run: Run, m: number) => ({
+  ...run,
+  arr: run.arr.map((t) => t + m * MIN),
+  dep: run.dep.map((t) => t + m * MIN),
+});
+
+Deno.test("lien partagé : le même trajet, même commencé, moins bon ou devenu impossible", () => {
+  const { a, b, p, j, key } = correspondance();
   assert(KEY_RE.test(key), key);
   // Deux heures après, avec un bus direct bien meilleur.
   const plus = course("c", "3", [[0, 121], [9, 122]]);
   assertEquals(refait(key, { ...p, at: at(120), runs: [plus, a, b] }), j);
   // Premier bus en retard de 2 min : on part 2 min plus tard ; de 8 min : la correspondance est ratée, et cela se voit.
-  const tard = (m: number) => ({
-    ...a,
-    arr: a.arr.map((t) => t + m * MIN),
-    dep: a.dep.map((t) => t + m * MIN),
-  });
-  const essai = (m: number) => refait(key, { ...p, runs: [tard(m), b] })!;
+  const essai = (m: number) => refait(key, { ...p, runs: [retarde(a, m), b] })!;
   assertEquals(essai(2).start - j.start, 2 * MIN);
-  const direct = findJourneys({ ...p, runs: [tard(1 / 7), b] })[0];
-  assert(KEY_RE.test(keyOf(direct, STATIONS)), "fractions de ms");
+  const direct = findJourneys({ ...p, runs: [retarde(a, 1 / 7), b] })[0];
+  assert(KEY_RE.test(keyOf(direct, NOMS)), "fractions de ms");
   assertEquals(
     essai(8).steps.flatMap((s) => s.kind === "bus" ? s.margin / MIN : []),
     [2, -4],
   );
-  // Course ou arrêt disparus, clé abîmée : rien, plutôt qu'un autre trajet.
-  assertEquals(refait(key, { ...p, runs: [a] }), null);
-  const debut = key.split("~")[0];
-  for (const ride of ["a.0.7", "a.1.0", "a", "velo.st_0.st_9", "monvelo"]) {
-    assertEquals(refait(`${debut}~${ride}`, p), null, ride);
+  assertEquals(refait(key, { ...p, runs: [a] }), null); // course disparue
+});
+
+Deno.test("lien partagé : coupé, il donne un autre trajet, que son identifiant trahit", () => {
+  const { a, p, j, key } = correspondance();
+  // `a` va aussi à l'arrivée à pied : la clé sans son second bus se refait.
+  const q = probleme(p.runs, {
+    to: { stops: [[1, MIN], [9, 3 * MIN]], stations: [] },
+  });
+  const coupe = refait(key.slice(0, key.lastIndexOf("~")), q)!;
+  assertEquals(coupe.lines, `${a.trip.ligne}>`);
+  assert(idOf(coupe, NOMS) !== idOf(j, NOMS));
+});
+
+Deno.test("lien partagé : arrêts changés sous le même numéro de course", () => {
+  const { a, b, p, key } = correspondance();
+  // Un arrêt ajouté en tête décale les rangs ; un simple changement d'heure ne gêne pas.
+  const decale = course("a", "1", [[5, 5], [0, 10], [1, 20]]);
+  assertEquals(refait(key, { ...p, runs: [decale, b] }), null);
+  assert(refait(key, { ...p, runs: [retarde(a, 1), b] }));
+  // Les rangs des arrêts dans le GTFS, eux, peuvent changer.
+  const stops = [...NOMS.stops].reverse(), inverse = (s: number) => 9 - s;
+  const neuf = (r: Run) => ({ ...r, stops: r.stops.map(inverse) });
+  const q = probleme([neuf(a), neuf(b)], {
+    from: { stops: [[9, 2 * MIN]], stations: [] },
+    to: { stops: [[0, 3 * MIN]], stations: [] },
+  });
+  assert(refait(key, q, { ...NOMS, stops }));
+});
+
+Deno.test("lien partagé : en fauteuil, ni arrêt ni course non accessibles, l'inconnu reste signalé", () => {
+  const { a, b, p, key } = correspondance();
+  const essai = (arret: boolean | null, bus: boolean | null) =>
+    refait(key, {
+      ...p,
+      runs: [fauteuil(a, bus), fauteuil(b, true)],
+      wheelchair: Array.from({ length: 10 }, (_, i) => i === 1 ? arret : true),
+    })?.unsure ?? null;
+  assertEquals(essai(true, true), 0);
+  assertEquals([essai(null, true), essai(true, null)], [1, 1]);
+  assertEquals([essai(false, true), essai(true, false)], [null, null]);
+});
+
+Deno.test("lien partagé : une clé forgée ne dépasse pas ce qu'une recherche propose", () => {
+  const { p, key } = correspondance();
+  const [debut, ...bus] = key.split("~");
+  const velo: Partial<Problem> = {
+    velo: true,
+    own: 5 * MIN,
+    from: { stops: [[0, 2 * MIN]], stations: [[0, MIN]] },
+    to: { stops: [[9, 3 * MIN]], stations: [[1, MIN]] },
+    net: {
+      foot: p.net.foot,
+      docks: [[], []],
+      ride: [[Infinity, 5 * MIN], [5 * MIN, Infinity]],
+    },
+  };
+  const essai = (rides: string[], q: Partial<Problem> = {}) =>
+    refait([debut, ...rides].join("~"), { ...p, ...q });
+  const [v1, v2] = ["velo.st_0.st_1", "velo.st_1.st_0"];
+  assert(essai([v1], velo) && essai(["monvelo"], velo) && essai(bus));
+  assertEquals(essai(bus, { maxBuses: 1 }), null);
+  assertEquals(essai(bus, { bus: false }), null);
+  assertEquals(essai([v1], { ...velo, velo: false }), null);
+  assertEquals(essai([v1, v2, v1], velo), null);
+  assertEquals(essai(["monvelo", ...bus], velo), null);
+  assertEquals(essai(["monvelo"]), null);
+  assertEquals(essai([]), null); // à pied : trop loin
+  // De l'arrêt 9 à l'arrêt 0 : la recherche n'y marche pas.
+  assertEquals(essai([...bus, bus[0]]), null);
+  for (const r of ["a.0.7.zz", "a.1.0.zz", "a.0.1", "a", "velo.st_0.st_9"]) {
+    assertEquals(essai([r], velo), null, r);
   }
+  assert(!KEY_RE.test([debut, ...Array(7).fill("a.0.1.zzzz")].join("~")));
 });
 
 Deno.test("lien partagé : à vélo ou à pied, l'heure de départ reste celle du partage", () => {
@@ -530,8 +592,47 @@ Deno.test("lien partagé : à vélo ou à pied, l'heure de départ reste celle d
   for (const j of js) {
     // Deux heures plus tard, la station est vide.
     const apres = { ...p, at: at(120), bikes: () => false };
-    assertEquals(refait(keyOf(j, STATIONS), apres), j);
+    assertEquals(refait(keyOf(j, NOMS), apres), j);
   }
+  // Une station retirée décale les rangs, pas l'identifiant.
+  const j = js.find((j) => j.lines === "bike>")!;
+  const decale = findJourneys({
+    ...p,
+    from: { stops: [], stations: [[1, 2 * MIN]] },
+    to: { stops: [], stations: [[2, 3 * MIN]] },
+    net: {
+      foot: [],
+      docks: [[], [], []],
+      ride: [0, 1, 2].map((a) =>
+        [0, 1, 2].map((b) => a && b && a !== b ? 9 * MIN : Infinity)
+      ),
+    },
+  }).find((j) => j.lines === "bike>")!;
+  const noms = { ...NOMS, stations: ["st_9", "st_0", "st_1"] };
+  assert(decale.key !== j.key);
+  assertEquals(idOf(decale, noms), idOf(j, NOMS));
+});
+
+Deno.test("lien partagé : vélo puis bus, partir tout de suite tant que le bus n'est pas raté", () => {
+  const bus = course("a", "1", [[2, 40], [9, 50]]);
+  const p = probleme([bus], {
+    velo: true,
+    from: { stops: [], stations: [[0, 2 * MIN]] },
+    net: {
+      foot: Array.from({ length: 10 }, () => []),
+      docks: [[], [[2, MIN]]],
+      ride: [[Infinity, 9 * MIN], [9 * MIN, Infinity]],
+    },
+    bikes: (_, t) => t < at(5), // la station se vide
+  });
+  const [j] = findJourneys(p), key = keyOf(j, NOMS);
+  assertEquals(minutes(j)[0], 0);
+  for (const bikes of [() => true, () => false]) {
+    assertEquals(refait(key, { ...p, at: at(120), bikes }), j);
+  }
+  // Bus en avance, impossible en partant à cette heure-là : on dit quand il aurait fallu partir.
+  const tot = refait(key, { ...p, runs: [retarde(bus, -29)] })!;
+  assertEquals(minutes(tot)[0], -3);
 });
 
 /** Générateur reproductible (mulberry32). */
@@ -621,7 +722,7 @@ function comparer(enFauteuil: boolean) {
     const but = exhaustif({ ...p, unverified: undefined });
     const js = findJourneys(p);
     for (const j of js) {
-      assertEquals(refait(keyOf(j, STATIONS), p), j, `tirage ${seed}, partagé`);
+      assertEquals(refait(keyOf(j, NOMS), p), j, `tirage ${seed}, partagé`);
     }
     // Une minute de plus au pire : la même ligne avec moins de marche passe devant (`beaten`).
     const ecart = Math.min(...js.map((j) => j.end)) - but;
@@ -647,7 +748,7 @@ function comparer(enFauteuil: boolean) {
     // Dans l'autre sens : il faut un trajet qui arrive à cette heure-là, et aucun à la minute d'avant.
     const vers = (t: number) => findJourneys({ ...p, at: t, arriveBy: true });
     for (const j of vers(but)) {
-      assertEquals(refait(keyOf(j, STATIONS), p), j, `tirage ${seed}, partagé`);
+      assertEquals(refait(keyOf(j, NOMS), p), j, `tirage ${seed}, partagé`);
     }
     assert(vers(but).some((j) => j.end <= but), `tirage ${seed}, arriver à`);
     assertEquals(

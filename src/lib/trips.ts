@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
-import { MAX_TRANSFERS, modesFor, type Trip, TRIP_MODES, type TripAnswer, type TripLeg, type TripMode, type TripPoint } from "../../shared/trips.ts";
+import { type BusLeg, MAX_TRANSFERS, modesFor, type Trip, TRIP_MODES, type TripAnswer, type TripLeg, type TripMode, type TripPoint } from "../../shared/trips.ts";
 import { HttpError, postJson, time } from "./api.ts";
 import { locate, locateError } from "./geolocate.ts";
-import { type Place, placeKey, placeOf } from "./places.ts";
+import { isPrivatePlace, type Place, placeKey, placeOf } from "./places.ts";
 import { href } from "./route.ts";
 
 /** `at` : heure choisie, au format d'un champ datetime-local. */
@@ -55,8 +55,8 @@ export function dayOf(iso: string) {
   return day(t) === day(tomorrow.getTime()) ? "demain" : new Date(t).toLocaleDateString("fr-FR", { weekday: "short", day: "numeric", month: "short" });
 }
 
-// Lieux qui disent où se trouve ou habite l'usager : leur nom ne part jamais dans un lien.
-const PERSONAL: Record<string, string> = { "Ma position": "de votre position", Maison: "de votre domicile", Travail: "de votre lieu de travail" };
+/** Lieu qui dit où se trouve, habite ou travaille l'usager, à annoncer avant un partage. null : il peut garder son nom dans un lien. */
+const personal = (p: Place) => !p.at ? "de votre position" : isPrivatePlace(p) ? `de votre lieu « ${p.nom} »` : null;
 const ENDS = ["Point de départ", "Point d'arrivée"];
 
 /** Une phrase pour accompagner le lien d'un trajet. `to` : l'arrivée, si on peut la nommer. */
@@ -88,7 +88,8 @@ const reason = (e: unknown) =>
 export function useTrips(parts: string[] | null) {
   const from = parts ? placeOf(parts[0] ?? "ici") : null, to = parts ? placeOf(parts[1]) : null;
   // `keep` : dans un lien partagé, de quoi refaire ce trajet même s'il a commencé ou n'est plus proposé (`Trip.key`).
-  const options = optionsOf(parts?.[2]) ?? saved, id = parts?.[3] ?? null, keep = parts?.[4];
+  const options = optionsOf(parts?.[2]) ?? saved, id = parts?.[3] ?? null;
+  const keep = id && parts?.[4] ? { id, key: parts[4] } : undefined;
   const [rev, setRev] = useState(0);
   const [busy, setBusy] = useState(false);
   const [state, setState] = useState<{ key: string; answer: TripAnswer | null; ends: TripPoint[]; at: number | null; error: string | null }>({ key: "", answer: null, ends: [], at: null, error: null });
@@ -143,12 +144,12 @@ export function useTrips(parts: string[] | null) {
   /** Lien vers le trajet ouvert, le même pour tous : lieux et heure de recherche fixes. `personal` : ce qu'il révèle de l'usager. */
   const share = () => {
     const { trip, ends, at } = shown!, places = [from!, to!];
-    const [a, b] = places.map(({ nom }, i): Place => ({ nom: Object.hasOwn(PERSONAL, nom) ? ENDS[i] : nom, at: ends[i] }));
+    const [a, b] = places.map((p, i): Place => ({ nom: personal(p) ? ENDS[i] : p.nom, at: ends[i] }));
     const fixed: TripOptions = options.when === "now" ? { ...options, when: "leave", at: localTime(at) } : options;
     return {
       url: new URL(page(a, b, fixed, trip.id, trip.key), location.origin + location.pathname).href,
       text: shareText(trip, b.nom === ENDS[1] ? null : b.nom),
-      personal: places.flatMap(({ nom }) => Object.hasOwn(PERSONAL, nom) ? PERSONAL[nom] : []),
+      personal: places.flatMap((p) => personal(p) ?? []),
     };
   };
   return {
@@ -168,13 +169,17 @@ export function useTrips(parts: string[] | null) {
 }
 export type Trips = ReturnType<typeof useTrips>;
 
+/** Attente trop courte avant un bus. Moins d'une minute : seulement un trajet partagé, que la recherche ne proposerait plus. */
+export const tightness = ({ margin }: BusLeg, first: boolean) =>
+  margin < 60 ? "Correspondance impossible à ces heures" : `${first ? "Départ juste" : "Correspondance serrée"} : ${minutes(margin)} min`;
+
 /** Ce qu'il faut savoir avant de choisir ce trajet, en quelques mots. */
 export function warnings(trip: Trip): string[] {
   const out: string[] = [];
   let buses = 0;
   for (const l of trip.legs) {
     if (l.kind === "bus") {
-      if (l.tight) out.push(`${buses ? "Correspondance serrée" : "Départ juste"} : ${minutes(l.margin)} min`);
+      if (l.tight) out.push(tightness(l, !buses));
       buses++;
     } else if (l.kind === "bike") {
       if (l.from.bikes.count !== null && l.from.bikes.count <= FEW) out.push("Peu de vélos");
