@@ -3,6 +3,7 @@ import type { BusLeg, Expected, Trip, TripLeg, Unsure } from "../../shared/trips
 import { time } from "../lib/api.ts";
 import { href } from "../lib/route.ts";
 import { dayOf, duration, FEW, minutes } from "../lib/trips.ts";
+import DepartAlert from "./DepartAlert.tsx";
 import { type Colors, Icon, LineBadge, textLink } from "./ui.tsx";
 
 const when = (iso: string) => [dayOf(iso), time(iso)].filter(Boolean).join(" ");
@@ -93,6 +94,7 @@ export default function TripDetail({ trip, colors }: { trip: Trip; colors: Color
     <div className="space-y-4">
       <p className="text-ardoise">{[dayOf(trip.start), duration(trip)].filter(Boolean).join(", ")}{parts.length > 0 && `, dont ${parts.join(" et ")}`}</p>
       {trip.disruptions.map((d, i) => <Warning key={i}>Ligne {d.ligne}, perturbation en cours : {d.label}</Warning>)}
+      <DepartAlert trip={trip} />
       <ol>
         {trip.legs.map((leg, i) => (
           <li key={i} className="grid grid-cols-[3.25rem_1fr] gap-3">

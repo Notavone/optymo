@@ -110,6 +110,14 @@ export function openDb(path = "data/optymo.db") {
     -- Une fois par clé, appareil et compte visé : sur un téléphone partagé, chaque compte reçoit la sienne.
     CREATE UNIQUE INDEX IF NOT EXISTS notifications_once ON notifications (device_id, COALESCE(user_id, 0), key);
     CREATE INDEX IF NOT EXISTS notifications_due ON notifications (next_try_at) WHERE next_try_at IS NOT NULL;
+    -- Alertes de départ (departAlerts.ts), effacées dès le trajet fini, l'alerte annulée ou l'appareil oublié : ni lieu, ni adresse.
+    CREATE TABLE IF NOT EXISTS depart_alerts (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, device_id INTEGER NOT NULL, start TEXT NOT NULL, -- départ prévu
+      plan TEXT NOT NULL, state TEXT NOT NULL -- en JSON : courses, arrêts et durées ; alertes déjà envoyées
+    );
+    CREATE INDEX IF NOT EXISTS depart_alerts_start ON depart_alerts (start);
+    CREATE TRIGGER IF NOT EXISTS depart_alerts_device AFTER DELETE ON push_devices
+    BEGIN DELETE FROM depart_alerts WHERE device_id = OLD.id; END;
   `);
   const columns = (table: string) =>
     new Set(

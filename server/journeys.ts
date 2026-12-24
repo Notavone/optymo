@@ -45,6 +45,24 @@ export type Run = {
   pupitre: string | null; // bus qui la fait, si nos prévisions remplacent l'horaire
 };
 
+/** Course à l'horaire théorique. */
+export function runOf(trip: GtfsTrip, midnight: number): Run {
+  const run: Run = {
+    trip,
+    midnight,
+    stops: [],
+    arr: [],
+    dep: [],
+    pupitre: null,
+  };
+  for (let i = 0; i < trip.seq.length; i += 3) {
+    run.stops.push(trip.seq[i]);
+    run.arr.push(midnight + trip.seq[i + 1] * 1000);
+    run.dep.push(midnight + trip.seq[i + 2] * 1000);
+  }
+  return run;
+}
+
 /** Courses qui roulent entre `from` et `until`, à l'horaire théorique ; en fauteuil, sans celles dites non accessibles. */
 export function runsBetween(
   tt: Timetable,
@@ -61,20 +79,7 @@ export function runsBetween(
         midnight + trip.dep * 1000 > until ||
         (wheelchair && trip.accessible === false)
       ) continue;
-      const run: Run = {
-        trip,
-        midnight,
-        stops: [],
-        arr: [],
-        dep: [],
-        pupitre: null,
-      };
-      for (let i = 0; i < trip.seq.length; i += 3) {
-        run.stops.push(trip.seq[i]);
-        run.arr.push(midnight + trip.seq[i + 1] * 1000);
-        run.dep.push(midnight + trip.seq[i + 2] * 1000);
-      }
-      out.push(run);
+      out.push(runOf(trip, midnight));
     }
   }
   return out;
