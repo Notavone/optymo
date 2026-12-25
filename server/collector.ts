@@ -274,6 +274,16 @@ export function prunePassages(db: Db, code: string, now: number) {
 /** Lectures d'un flux de bus sans trou de plus de 3 min : depuis quand, et la dernière (ms). */
 export type FeedReads = { since: number; last: number };
 
+/**
+ * Note une lecture de `count` bus. Un flux vide ne compte pas : en panne, Optymo répond `[]` ou `null` sans erreur (25 décembre
+ * 2026, bus en circulation), et rien ne le distingue d'un réseau à l'arrêt.
+ */
+export function noteRead(r: FeedReads, count: number, now: number) {
+  if (count === 0) return;
+  if (now - r.last > MAX_GAP_MS) r.since = now;
+  r.last = now;
+}
+
 /** `onLines` : appelé quand des tracés ont été relus chez Optymo. */
 export function startCollector(db: Db, onLines: () => void = () => {}) {
   const shapesByLine = new Map<string, Shape[]>();
@@ -378,10 +388,9 @@ export function startCollector(db: Db, onLines: () => void = () => {}) {
       const buses: OptymoItrObj[] = [];
       for (const reseau of ["urb", "sub"] as const) {
         try {
-          buses.push(...Object.values(await fetchBuses(reseau)));
-          const r = feedReads[reseau];
-          if (fetched - r.last > MAX_GAP_MS) r.since = fetched;
-          r.last = fetched;
+          const list = Object.values(await fetchBuses(reseau) ?? {});
+          buses.push(...list);
+          noteRead(feedReads[reseau], list.length, fetched);
         } catch (e) {
           console.error(`positions ${reseau}:`, (e as Error).message);
         }

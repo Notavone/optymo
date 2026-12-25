@@ -217,6 +217,7 @@ Deno.test("segmentFeatures : une valeur par variable, météo et perturbations l
     from: t - min,
     to: t + min,
   });
+  ext.disruptions.push({ ...ext.disruptions[0], kind: "panne" }); // ignorée
   ext.holidays.add("2026-12-21");
   const x = segmentFeatures(
     { model: emptyModel(), pace: paceIndex([]), delays: new Map(), ext },

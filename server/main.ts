@@ -55,7 +55,7 @@ import {
   removeRepeat,
   saveRepeat,
 } from "./repeats.ts";
-import { detectDisruptions, loadExternal } from "./external.ts";
+import { detectDisruptions, loadExternal, serviceState } from "./external.ts";
 import { inDepot, onDuty, withoutTwin } from "./depots.ts";
 import { createLineAlerts, type LineAlert } from "./lineAlerts.ts";
 import {
@@ -456,6 +456,7 @@ function bikeMlStatus() {
 
 const alertLines = createLineAlerts(db, shapesByLine);
 let lineAlerts: LineAlert[] | null = null; // pas encore cherchées
+let service: ReturnType<typeof serviceState> | null = null; // pas encore cherché
 let mlActive = false, bikeMlActive = false;
 setInterval(() => {
   try {
@@ -464,6 +465,7 @@ setInterval(() => {
     trackBikes();
     bikeMlActive = bikeMlStatus().active;
     const now = Date.now();
+    service = serviceState(shapesByLine, timetable, feedReads, now);
     lineAlerts = alertLines(
       detectDisruptions(db, shapesByLine, timetable, feedReads, now),
       now,
@@ -1505,6 +1507,12 @@ app.delete("/api/repeats", (req, res) => {
 app.get("/api/line-alerts", (_, res) => {
   if (lineAlerts) return void res.json(lineAlerts);
   res.status(503).json({ error: "perturbations pas encore cherchées" });
+});
+
+// État des réseaux urbain et suburbain : en marche, arrêté (la nuit) ou en panne de positions (external.ts).
+app.get("/api/service", (_, res) => {
+  if (service) return void res.json(service);
+  res.status(503).json({ error: "état du service pas encore cherché" });
 });
 
 // Notifications (notifications.ts), avec ou sans compte. Une route qui en a besoin retrouve l'appareil avec `deviceOf(db, req.body)`.

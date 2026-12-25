@@ -81,6 +81,9 @@ export type Stats = {
     fallbacks: { shape_id: string; ligne: string; reason: string }[];
   };
 };
+type NetworkState = "marche" | "arret" | "panne" | null;
+/** `/api/service` : `arret` = aucun bus reçu ni prévu (la nuit), `panne` = aucun reçu alors que l'horaire en prévoit. */
+export type Service = { urb: NetworkState; sub: NetworkState };
 /** Perturbation confirmée en cours ; `link` : l'info sur le site d'Optymo, null pour une détection à nous. */
 export type LineAlert = { lignes: string[]; title: string; body: string; link: string | null };
 export type BikeSummary = { n: number; median: number; p90: number; bias: number; mae: number } | null;

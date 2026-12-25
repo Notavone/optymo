@@ -1,7 +1,7 @@
 import type { FeedReads, Shape } from "./collector.ts";
 import type { Db } from "./db.ts";
 import { projectOnPath } from "../shared/geoUtils.ts";
-import { activeServices, type Timetable } from "./timetable.ts";
+import { serviceDays, type Timetable } from "./timetable.ts";
 
 // Données externes pour le modèle ML : météo (Open-Meteo, sans clé), jours fériés (calendrier.api.gouv.fr), vacances
 // scolaires de l'académie de Besançon (data.education.gouv.fr), infos trafic Optymo (flux RSS) et perturbations
@@ -163,6 +163,46 @@ export function recordDisruption(
   }
 }
 
+/** Courses théoriques en cours sur ces tracés, celles d'après minuit comprises. */
+function runningTrips(tt: Timetable, shapes: Shape[], now: number) {
+  const days = serviceDays(tt, now);
+  return shapes.flatMap((s) => tt.trips.get(s.shape_id) ?? []).filter((t) =>
+    days.some((d) =>
+      d.services.has(t.service) && d.midnight + t.dep * 1000 <= now &&
+      now <= d.midnight + t.end * 1000
+    )
+  );
+}
+
+const isSub = (s?: Shape) => s?.shape_id.startsWith("SN") ?? false;
+const SILENT_MS = 20 * 60_000;
+
+/**
+ * État de chaque réseau. Sans aucun bus reçu depuis 20 min, l'horaire tranche : `arret` si aucune course n'est prévue (la nuit),
+ * `panne` s'il y en a au moins 2 en cours, null avec une seule (son bus peut être muet) ou sans horaire. Une grève totale paraît
+ * en panne.
+ */
+export function serviceState(
+  shapesByLine: Map<string, Shape[]>,
+  tt: Timetable | null,
+  feedReads: Record<"urb" | "sub", FeedReads>,
+  now: number,
+) {
+  const state = (reseau: "urb" | "sub") => {
+    if (now - feedReads[reseau].last <= SILENT_MS) return "marche";
+    if (!tt) return null;
+    const n = runningTrips(
+      tt,
+      [...shapesByLine.values()].flat().filter((s) =>
+        isSub(s) === (reseau === "sub")
+      ),
+      now,
+    ).length;
+    return n === 0 ? "arret" : n === 1 ? null : "panne";
+  };
+  return { urb: state("urb"), sub: state("sub") };
+}
+
 /**
  * Infos du flux à sa dernière lecture réussie, null avant. Pour les alertes (lineAlerts.ts) : une perturbation en base garde les
  * lignes de sa première lecture, et ne dit pas lesquelles sont dans le flux au même moment.
@@ -191,7 +231,8 @@ export async function refreshTrafficInfos(db: Db) {
  *   (arrêt déplacé, rue fermée) ;
  * - ligne sans bus : au moins 2 courses théoriques en cours (GTFS) et aucun bus de la ligne vu depuis 20 min (grève,
  *   interruption), pour une ligne vue dans la semaine, et seulement si son flux a été lu pendant ces 20 min
- *   (`feedReads`) : sinon, c'est notre collecte ou le site d'Optymo qui était en panne.
+ *   (`feedReads`) : sinon, c'est notre collecte ou le site d'Optymo qui était en panne ;
+ * - panne : aucun bus reçu d'un réseau en service (`serviceState`). Ne dit rien du trafic, donc le ML l'ignore.
  * Rend ce qui est vu à cet instant, avec ce que la base ne garde pas : les bus déviés ou passés sans l'arrêt, les courses sans
  * bus (lineAlerts.ts).
  */
@@ -299,25 +340,13 @@ export function detectDisruptions(
       (db.prepare("SELECT DISTINCT ligne FROM positions WHERE fetched_at > ?")
         .all(iso(7 * 86_400_000)) as { ligne: string }[]).map((r) => r.ligne),
     );
-    const z = Temporal.Instant.fromEpochMilliseconds(now).toZonedDateTimeISO(
-      "Europe/Paris",
-    );
-    const services = activeServices(timetable, z.toPlainDate());
-    const sec = (now - z.startOfDay().epochMilliseconds) / 1000;
     for (const [ligne, list] of shapesByLine) {
       if (seen.has(ligne) || !week.has(ligne)) continue;
-      const read =
-        feedReads[list[0]?.shape_id.startsWith("SN") ? "sub" : "urb"];
+      const read = feedReads[isSub(list[0]) ? "sub" : "urb"];
       if (read.since > now - 20 * 60_000 || read.last < now - 3 * 60_000) {
         continue;
       }
-      const running = list.flatMap((s) => timetable.trips.get(s.shape_id) ?? [])
-        .filter((t) => {
-          if (!services.has(t.service)) return false;
-          const times = [...t.times.values()];
-          return Math.min(...times.map((x) => x.dep)) <= sec &&
-            sec <= Math.max(...times.map((x) => x.arr));
-        });
+      const running = runningTrips(timetable, list, now);
       if (running.length >= 2) {
         found.push({
           ref: `noservice|${ligne}`,
@@ -328,6 +357,22 @@ export function detectDisruptions(
         });
       }
     }
+  }
+
+  const service = serviceState(shapesByLine, timetable, feedReads, now);
+  for (const reseau of ["urb", "sub"] as const) {
+    if (service[reseau] !== "panne") continue;
+    found.push({
+      ref: `panne|${reseau}`,
+      kind: "panne",
+      label: `Position des bus ${
+        reseau === "urb" ? "urbains" : "suburbains"
+      } non reçue d'Optymo`,
+      // Toutes les lignes du réseau : la base garde celles du début, et d'autres commencent pendant la panne.
+      lignes: [...shapesByLine].filter(([, list]) =>
+        list.length && isSub(list[0]) === (reseau === "sub")
+      ).map(([ligne]) => ligne),
+    });
   }
 
   for (const f of found) recordDisruption(db, "detected", f.ref, f, now);

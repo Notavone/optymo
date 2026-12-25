@@ -2,7 +2,7 @@ import L from "leaflet";
 import { type RefObject, useEffect, useMemo, useRef, useState } from "react";
 import { CircleMarker, MapContainer, Marker, Pane, TileLayer, Tooltip, useMap, useMapEvents, ZoomControl } from "react-leaflet";
 import { type Arrivals, minutesTo, useArrivals } from "../lib/arrivals.ts";
-import { type BikeStation, type Bus, type Line, type Next, nextUrl, time, useNow, usePoll, useStops } from "../lib/api.ts";
+import { type BikeStation, type Bus, type Line, type Next, nextUrl, type Service, time, useNow, usePoll, useStops } from "../lib/api.ts";
 import BusMarker, { shownAt, useShownAlong } from "../components/BusMarker.tsx";
 import { LineAlertHint } from "../components/FavoriteLines.tsx";
 import FindBus from "../components/FindBus.tsx";
@@ -159,6 +159,7 @@ export default function MapView({ lines, colors, parts }: { lines: Line[]; color
   const [kind, id, followed] = parts;
   const stopCode = kind === "arret" ? id ?? null : null;
   const { data: allBuses, at: busesAt, error } = usePoll<Bus[]>("/api/bus", 15_000);
+  const { data: service } = usePoll<Service>("/api/service", 60_000);
   const showParked = useShowParked();
   const { data: stops } = useStops();
   const { data: bikes } = usePoll<BikeStation[]>("/api/bikes", 60_000);
@@ -205,6 +206,11 @@ export default function MapView({ lines, colors, parts }: { lines: Line[]; color
   const onFront = new Set(focused ? lines.filter((l) => lignes.has(l.ligne)).flatMap((l) => l.stops.map((s) => s.code)) : []);
   const shownStops = stops?.filter(({ code }) => !isSubStop(code) || layers.sub || code === stopCode || onFront.has(code) || served?.has(code) || fav.stops.includes(code));
   const nSub = buses?.filter((b) => inSub(b.ligne)).length ?? 0;
+
+  const down = [service?.urb === "panne" && "urbains", layers.sub && service?.sub === "panne" && "suburbains"].filter(Boolean);
+  const notice = error !== null ? "Position des bus indisponible. Nouvel essai dans 15 s."
+    : down.length ? `Optymo n'envoie plus la position des bus ${down.join(" et ")} : ils peuvent rouler sans apparaître ici.`
+    : service?.urb === "arret" && service.sub === "arret" && buses?.length === 0 ? "Aucun bus prévu à cette heure." : null;
 
   const layerButton = (k: Layer, label: string, n: number | undefined) => (
     <button type="button" aria-pressed={layers[k]} onClick={() => toggle(k)}
@@ -277,9 +283,9 @@ export default function MapView({ lines, colors, parts }: { lines: Line[]; color
           : <Finder stops={stops ?? []} bikes={bikes ?? []} goal={place ? { nom: place.nom, at: place } : null} onSearching={setSearching} />}
         {!searching && !kind && <MapShortcuts stops={stops ?? []} bikes={bikes ?? []} />}
         {/* À la suite, sans passer sous le bouton de recentrage ; sur grand écran, à droite de la recherche, hors du panneau. */}
-        {error !== null && (
-          <p role="alert" className="mt-2 mr-14 w-fit rounded-md bg-surface px-4 py-2 text-vide shadow-flottant md:absolute md:top-0 md:left-full md:mt-0 md:mr-0 md:ml-4 md:w-64">
-            Position des bus indisponible. Nouvel essai dans 15 s.
+        {notice && (
+          <p role={error !== null ? "alert" : "status"} className={`${error !== null ? "text-vide" : ""} mt-2 mr-14 w-fit rounded-md bg-surface px-4 py-2 shadow-flottant md:absolute md:top-0 md:left-full md:mt-0 md:mr-0 md:ml-4 md:w-64`}>
+            {notice}
           </p>
         )}
       </div>

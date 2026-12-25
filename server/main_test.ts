@@ -17,6 +17,7 @@ import {
   detectArrivals,
   isRepeat,
   movingOn,
+  noteRead,
   positionTime,
   prunePassages,
   type Shape,
@@ -40,7 +41,7 @@ import {
   timeline,
   trainModel,
 } from "./predictor.ts";
-import { detectDisruptions } from "./external.ts";
+import { detectDisruptions, serviceState } from "./external.ts";
 import {
   blockTrip,
   courseName,
@@ -683,21 +684,51 @@ function sansBus(depuis: number, derniere = 0) {
     dates: [{ service_id: "S1", date: "20261221", exception_type: "1" }],
     active: new Map(),
   };
-  detectDisruptions(db, new Map([["1", [shape]]]), tt, {
-    urb: read,
-    sub: read,
-  }, now);
-  return db.prepare("SELECT lignes FROM disruptions WHERE kind = 'sans_bus'")
-    .all().map((r) => r.lignes);
+  const lines = new Map([["1", [shape]]]), reads = { urb: read, sub: read };
+  detectDisruptions(db, lines, tt, reads, now);
+  const lignes = (kind: string) =>
+    db.prepare("SELECT lignes FROM disruptions WHERE kind = ?").all(kind)
+      .map((r) => r.lignes);
+  return {
+    sansBus: lignes("sans_bus"),
+    panne: lignes("panne"),
+    etat: serviceState(lines, tt, reads, now),
+    // 3 h 10 (rien de prévu) et 9 h 10 le lendemain (pas de service).
+    nuit: serviceState(lines, tt, reads, now - 6 * 3600_000),
+    lendemain: serviceState(lines, tt, reads, now + 86_400_000),
+  };
 }
 
 Deno.test("detectDisruptions : ligne sans bus quand le flux a été lu pendant les 20 dernières minutes", () => {
-  assertEquals(sansBus(20), ["1"]);
+  assertEquals(sansBus(20).sansBus, ["1"]);
 });
 
 Deno.test("detectDisruptions : pas de ligne sans bus après un redémarrage ou une panne du flux", () => {
-  assertEquals(sansBus(2), []);
-  assertEquals(sansBus(60, 5), []);
+  assertEquals(sansBus(2).sansBus, []);
+  assertEquals(sansBus(60, 5).sansBus, []);
+});
+
+Deno.test("serviceState : sans aucun bus reçu, l'horaire distingue la panne de la fin du service", () => {
+  assertEquals(sansBus(60, 5).etat, { urb: "marche", sub: "marche" });
+  assertEquals(sansBus(60, 5).panne, []);
+  // Dernier bus il y a 10 h, 2 courses urbaines en cours, aucune suburbaine.
+  const r = sansBus(660, 600);
+  assertEquals(r.etat, { urb: "panne", sub: "arret" });
+  assertEquals([r.panne, r.sansBus], [["1"], []]);
+  assertEquals(r.nuit, { urb: "arret", sub: "arret" });
+  assertEquals(r.lendemain, { urb: "arret", sub: "arret" });
+});
+
+Deno.test("noteRead : un flux vide est une panne, pas une lecture", () => {
+  const min = 60_000, r = { since: 0, last: 0 };
+  noteRead(r, 0, 10 * min);
+  assertEquals(r, { since: 0, last: 0 });
+  noteRead(r, 5, 20 * min);
+  noteRead(r, 5, 22 * min);
+  assertEquals(r, { since: 20 * min, last: 22 * min });
+  noteRead(r, 0, 24 * min); // la panne commence
+  noteRead(r, 5, 30 * min); // les bus reviennent : tout recommence
+  assertEquals(r, { since: 30 * min, last: 30 * min });
 });
 
 Deno.test("findTrip : course après minuit du service de la veille, horaires en ms epoch", () => {

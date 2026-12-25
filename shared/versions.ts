@@ -97,6 +97,7 @@ const CHANGES: Change[] = [
   { type: "ajout", date: "2026-12-24", text: "Mises à jour : l'appli s'ouvre toujours, sans écran noir, et propose de redémarrer quand la nouvelle version est prête" },
   { type: "ajout", date: "2026-12-25", text: "Arrêt sans aucun bus en direct : les horaires prévus d'Optymo s'affichent à la place" },
   { type: "ajout", date: "2026-12-25", text: "Page Données : un réseau de neurones comparé à nos deux autres modèles, sans changer les heures affichées" },
+  { type: "correction", date: "2026-12-25", text: "Panne des positions d'Optymo : la carte le dit, sans la confondre avec la fin du service ni signaler les lignes « aucun bus en circulation »" },
 ];
 
 /** Toutes les versions, la plus récente d'abord. */

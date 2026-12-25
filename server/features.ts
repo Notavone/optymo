@@ -229,7 +229,10 @@ export function segmentFeatures(
   const a = shape.stops[i].code, b = shape.stops[i + 1].code;
   const key = `${a}|${b}`;
   const w = c.ext.weather.get(Math.floor(start / 3600_000));
-  const active = c.ext.disruptions.filter((d) => d.from <= q && q <= d.to);
+  // Une panne de positions ne ralentit pas les bus.
+  const active = c.ext.disruptions.filter((d) =>
+    d.kind !== "panne" && d.from <= q && q <= d.to
+  );
   return [
     hour,
     slot.startsWith("dim") ? 2 : slot.startsWith("sam") ? 1 : 0,
