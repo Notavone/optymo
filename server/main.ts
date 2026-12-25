@@ -137,6 +137,7 @@ const { recordStop, lastPages, feedReads, shapesByLine, reloadShapes } =
       ).catch((e) => console.error("recalage des tracés :", e.message))
         .finally(() => {
           tracks = loadTracks();
+          shared.delete("lignes");
           refreshTimetable(); // chaque nuit, et relié aux tracés du jour
         }),
   );
@@ -221,6 +222,7 @@ const refreshTimetable = () =>
   inWorker<Timetable | null>("refreshTimetable").then((t) => {
     if (t) [timetable, timetableAt] = [t, Date.now()];
     reloadShapes(); // le worker vient de relire les arrêts suburbains
+    shared.delete("lignes");
     // Premier démarrage pendant une panne de data.gouv.fr : ni horaires ni trajets, sans attendre demain.
     if (!timetable) setTimeout(refreshTimetable, 10 * 60_000);
     prepareTrips();
@@ -597,7 +599,9 @@ app.get("/api/bikes/:code/forecast", (req, res) => {
   });
 });
 
-app.get("/api/lines", (_, res) => {
+// Compressée et gardée jusqu'à la prochaine lecture des tracés ou des horaires : 0,3 s et 2 Mo sinon, à chaque visiteur. Une
+// heure au plus, car `currentLines` écarte les lignes sans réponse depuis 7 jours.
+const linesJson = () => {
   const shapes = shapesById();
   const names = new Map(
     (db.prepare("SELECT code, nom FROM stops").all() as {
@@ -605,7 +609,7 @@ app.get("/api/lines", (_, res) => {
       nom: string;
     }[]).map((s) => [s.code, s.nom]),
   );
-  res.json(
+  return gzipSync(JSON.stringify(
     currentLines(db, Date.now()).map((l) => {
       const path = JSON.parse(l.display_path ?? l.path);
       const stops = shapes.get(l.shape_id)?.stops ?? [];
@@ -630,7 +634,11 @@ app.get("/api/lines", (_, res) => {
         })),
       };
     }),
-  );
+  ));
+};
+app.get("/api/lines", (_, res) => {
+  res.set({ "Content-Type": "application/json", "Content-Encoding": "gzip" })
+    .send(share("lignes", 3600_000, linesJson));
 });
 
 // `accessible` : en fauteuil, d'après l'horaire officiel ; null si inconnu, absent tant que l'horaire n'est pas chargé.

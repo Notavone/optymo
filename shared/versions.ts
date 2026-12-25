@@ -102,6 +102,7 @@ const CHANGES: Change[] = [
   { type: "correction", date: "2026-12-25", text: "Arrêt : un bus déjà passé hors de son tracé n'est plus annoncé une seconde fois" },
   { type: "correction", date: "2026-12-25", text: "Page Données : comparaison avec Optymo plus rapide, calculée au plus une fois par heure" },
   { type: "correction", date: "2026-12-25", text: "Vélos : la station RTTB, interdite au public, n'apparaît plus sur la carte ni dans les trajets" },
+  { type: "correction", date: "2026-12-25", text: "Site plus rapide à ouvrir : pages et tracés des lignes compressés" },
 ];
 
 /** Toutes les versions, la plus récente d'abord. */

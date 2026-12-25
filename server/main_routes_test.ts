@@ -128,6 +128,15 @@ Deno.test("routes : positions des chauffeurs, comptes et limites", async (t) => 
       };
     };
 
+    await t.step(
+      "tracés : même réponse compressée à chaque appel",
+      async () => {
+        const first = await call("GET", "/api/lines");
+        assertEquals(first.json()[0].shape_id, "UN1");
+        assertEquals((await call("GET", "/api/lines")).text, first.text);
+      },
+    );
+
     await t.step("un bus hors service n'est jamais envoyé", async () => {
       const bus = (await call("GET", "/api/bus")).json() as {
         pupitre: string;

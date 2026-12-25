@@ -25,6 +25,9 @@ services:
       - "traefik.http.routers.optymo.rule=Host(`${OPTYMO_HOST}`)"
       - "traefik.http.routers.optymo.entrypoints=websecure"
       - "traefik.http.routers.optymo.tls.certresolver=letsencrypt"
+      # Pages et réponses compressées par Traefik ; celles que le serveur compresse déjà passent telles quelles.
+      - "traefik.http.routers.optymo.middlewares=optymo-gzip"
+      - "traefik.http.middlewares.optymo-gzip.compress=true"
       - "traefik.http.services.optymo.loadbalancer.server.port=${OPTYMO_PORT:-8000}"
 
 networks:
