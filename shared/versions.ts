@@ -98,6 +98,10 @@ const CHANGES: Change[] = [
   { type: "ajout", date: "2026-12-25", text: "Arrêt sans aucun bus en direct : les horaires prévus d'Optymo s'affichent à la place" },
   { type: "ajout", date: "2026-12-25", text: "Page Données : un réseau de neurones comparé à nos deux autres modèles, sans changer les heures affichées" },
   { type: "correction", date: "2026-12-25", text: "Panne des positions d'Optymo : la carte le dit, sans la confondre avec la fin du service ni signaler les lignes « aucun bus en circulation »" },
+  { type: "ajout", date: "2026-12-25", text: "Compte : vous pouvez le supprimer, avec tout ce qu'il contient" },
+  { type: "correction", date: "2026-12-25", text: "Arrêt : un bus déjà passé hors de son tracé n'est plus annoncé une seconde fois" },
+  { type: "correction", date: "2026-12-25", text: "Page Données : comparaison avec Optymo plus rapide, calculée au plus une fois par heure" },
+  { type: "correction", date: "2026-12-25", text: "Vélos : la station RTTB, interdite au public, n'apparaît plus sur la carte ni dans les trajets" },
 ];
 
 /** Toutes les versions, la plus récente d'abord. */

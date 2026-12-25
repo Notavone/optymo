@@ -19,7 +19,7 @@ With `--base=a.db,b.db` (databases written by `server/simulate.ts`, about 13 min
 Return its whole output word for word, in a code block, then these facts only:
 
 - the windows (F1, F2, F3) where `median`, `p90` or `bias` moves away from 0 after the change;
-- any row where `n` differs before and after: the two versions were then not scored on the same cases;
+- any row where `n` differs before and after: the two versions were then not scored on the same cases (always so for a ref older than 2026-12-25 above 10,000 test arrivals, see `MAX_TESTS` in `backtest.ts`);
 - whether the `ml` rows equal the `model` rows, which means the ML model is empty (too few days of data); same question for the `nn` rows (neural network, `-` for a version without it).
 
 Do not say whether the change is good: the main model decides.

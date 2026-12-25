@@ -52,13 +52,20 @@ export function rawToEta(raw: string, fetchedAt: Temporal.Instant): string | nul
 
 export type BikeStation = { code: string; nom: string; lat: number; lng: number };
 
-/** Stations e-VLS : variable JS `placesVLS` (chaîne JSON) de la page carte. Code = `id=` de `src` (st_…). */
+/** « RTTB » : publiée par Optymo, mais interdite au public. Ni affichée, ni proposée, ni relevée. */
+export const PRIVATE_STATION = "st_d18njfsdlg9eg0lfroig";
+
 export async function getBikeStations(): Promise<BikeStation[]> {
-  const html = await (await getOk("https://www.optymo.fr/carte-en-temps-reel/")).text();
+  return parseBikeStations(await (await getOk("https://www.optymo.fr/carte-en-temps-reel/")).text());
+}
+
+/** Stations e-VLS : variable JS `placesVLS` (chaîne JSON) de la page carte. Code = `id=` de `src` (st_…). */
+export function parseBikeStations(html: string): BikeStation[] {
   const m = html.match(/placesVLS\s*=\s*("(?:[^"\\]|\\.)*")/);
   if (!m) throw new Error("placesVLS introuvable");
   const places = JSON.parse(JSON.parse(m[1])) as { nom: string; lat: string; lng: string; src: string }[];
-  return places.map((p) => ({ code: new URL(p.src).searchParams.get("id")!, nom: p.nom, lat: Number(p.lat), lng: Number(p.lng) }));
+  return places.map((p) => ({ code: new URL(p.src).searchParams.get("id")!, nom: p.nom, lat: Number(p.lat), lng: Number(p.lng) }))
+    .filter((s) => s.code !== PRIVATE_STATION);
 }
 
 export async function fetchBikeStationHtml(code: string): Promise<string> {

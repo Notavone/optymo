@@ -1,6 +1,6 @@
 import { type FormEvent, useState } from "react";
 import { HttpError, type Line } from "../lib/api.ts";
-import { signIn, signOut, useFavorites, useUsername } from "../lib/favorites.ts";
+import { deleteAccount, signIn, signOut, useFavorites, useUsername } from "../lib/favorites.ts";
 import { href } from "../lib/route.ts";
 import FavoriteLines from "../components/FavoriteLines.tsx";
 import PlaceSettings from "../components/PlaceSettings.tsx";
@@ -13,6 +13,7 @@ import { card, type Colors, primary, secondary, textLink } from "../components/u
 const ERRORS: Record<number, string> = {
   400: "Pseudo ou mot de passe non accepté : vérifiez leur longueur et les caractères du pseudo.",
   401: "Pseudo ou mot de passe incorrect.",
+  403: "Mot de passe incorrect.",
   409: "Ce pseudo est déjà pris. Choisissez-en un autre.",
   429: "Trop d'essais. Réessayez dans 15 minutes.",
 };
@@ -39,6 +40,8 @@ export default function AccountView({ page, lines, colors }: { page?: string; li
   );
 }
 
+const input = "h-12 w-full rounded-md border border-trait px-3";
+
 function useSend() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -59,7 +62,6 @@ function AuthForm({ signup }: { signup: boolean }) {
     e.preventDefault();
     send(() => signIn(signup ? "register" : "login", name.trim(), password));
   };
-  const input = "h-12 w-full rounded-md border border-trait px-3";
   return (
     <form className={card} onSubmit={submit}>
       <h2 className="text-2xl">{signup ? "Créer un compte" : "Se connecter"}</h2>
@@ -100,6 +102,11 @@ function AuthForm({ signup }: { signup: boolean }) {
 function Profile({ username }: { username: string }) {
   const { stops, bikes } = useFavorites();
   const { busy, error, send } = useSend();
+  const [password, setPassword] = useState("");
+  const remove = (e: FormEvent) => {
+    e.preventDefault();
+    send(() => deleteAccount(username, password));
+  };
   return (
     <section className={card}>
       <h2 className="text-2xl break-words">{username}</h2>
@@ -108,8 +115,21 @@ function Profile({ username }: { username: string }) {
         <li><a className={`${textLink} inline-flex min-h-11 items-center`} href={href("arrets")}>Arrêts favoris : {stops.length}</a></li>
         <li><a className={`${textLink} inline-flex min-h-11 items-center`} href={href("velos")}>Stations favorites : {bikes.length}</a></li>
       </ul>
-      {error && <p className="mt-2 text-vide" role="alert">{error}</p>}
       <button type="button" className={`${secondary} mt-4`} disabled={busy} onClick={() => send(signOut)}>Se déconnecter</button>
+      <details className="mt-3">
+        <summary className="min-h-11 content-center font-semibold text-vide">Supprimer mon compte</summary>
+        <form onSubmit={remove}>
+          <p className="text-ardoise">
+            Vos favoris, Maison, Travail et vos trajets réguliers seront effacés. C'est définitif. Seuls vos autres appareils
+            déjà connectés garderont une copie de vos favoris.
+          </p>
+          <label htmlFor="delete-password" className="mt-3 mb-1.5 block font-semibold">Mot de passe</label>
+          <input id="delete-password" type="password" value={password} onChange={(e) => setPassword(e.target.value)}
+            required minLength={8} maxLength={200} autoComplete="current-password" className={input} />
+          <button className={`${secondary} mt-3`} disabled={busy}>Supprimer définitivement</button>
+        </form>
+      </details>
+      {error && <p className="mt-2 text-vide" role="alert">{error}</p>}
     </section>
   );
 }

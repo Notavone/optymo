@@ -1,5 +1,5 @@
 import { detectArrivals, type Shape, shapesFromDb } from "./collector.ts";
-import type { Db } from "./db.ts";
+import { type Db, transaction } from "./db.ts";
 import { passesOnPath } from "../shared/geoUtils.ts";
 import { type Coords, isSubStop } from "../shared/types.ts";
 import {
@@ -189,15 +189,4 @@ function replayArrivals(db: Db) {
     }
   });
   console.log(`arrêts suburbains : ${n} passages retrouvés`);
-}
-
-function transaction(db: Db, f: () => void) {
-  db.exec("BEGIN IMMEDIATE");
-  try {
-    f();
-    db.exec("COMMIT");
-  } catch (e) {
-    db.exec("ROLLBACK");
-    throw e;
-  }
 }

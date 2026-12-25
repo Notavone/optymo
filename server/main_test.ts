@@ -18,13 +18,20 @@ import {
   isRepeat,
   movingOn,
   noteRead,
+  onePerKey,
   positionTime,
   prunePassages,
   type Shape,
   untilNight,
   waitingAt,
 } from "./collector.ts";
-import { horodateToIso, parseBikeStation, parsePassages } from "./optymo.ts";
+import {
+  horodateToIso,
+  parseBikeStation,
+  parseBikeStations,
+  parsePassages,
+  PRIVATE_STATION,
+} from "./optymo.ts";
 import { stopPosition } from "../shared/busTrack.ts";
 import { serviceDate, upcoming } from "../shared/departures.ts";
 import { cutPath, measure, passesOnPath } from "../shared/geoUtils.ts";
@@ -283,6 +290,19 @@ Deno.test("timeline : arrêts suivants, attente au terminus, fin du tracé, coup
 // Réponse réelle de siv.optymo.fr/getinfo.php?id=st_d18jdcmrumbh8rh03r6g
 const BIKE_HTML =
   `<div style='font-family: Verdana, Arial, Helvetica, sans-serif; font-size: 12px;'><img src='css/vls.png' style='vertical-align: middle; display: inline-block;'/> <h3 style='vertical-align: middle; display: inline-block;'>ATRIA</h3><br />Vélos disponibles : <b>12/20</b><br /><p>Mise à jour : 11:46:41</p></div>`;
+
+Deno.test("parseBikeStations laisse de côté la station interdite au public", () => {
+  const places = ["st_a", PRIVATE_STATION].map((id) => ({
+    nom: id,
+    lat: "47.6",
+    lng: "6.8",
+    src: `https://siv.optymo.fr/getinfo.php?id=${id}`,
+  }));
+  const html = `var placesVLS = ${JSON.stringify(JSON.stringify(places))};`;
+  assertEquals(parseBikeStations(html), [
+    { code: "st_a", nom: "st_a", lat: 47.6, lng: 6.8 },
+  ]);
+});
 
 Deno.test("parseBikeStation lit vélos disponibles, capacité et heure de mise à jour", () => {
   const now = Temporal.Instant.from("2026-12-21T10:47:00Z"); // 11:47 à Paris
@@ -717,6 +737,24 @@ Deno.test("serviceState : sans aucun bus reçu, l'horaire distingue la panne de 
   assertEquals([r.panne, r.sansBus], [["1"], []]);
   assertEquals(r.nuit, { urb: "arret", sub: "arret" });
   assertEquals(r.lendemain, { urb: "arret", sub: "arret" });
+});
+
+Deno.test("onePerKey : les demandes simultanées partagent une exécution, erreur comprise", async () => {
+  let runs = 0;
+  const job = onePerKey((key: string) => {
+    runs++;
+    return key === "x" ? Promise.reject(new Error(key)) : Promise.resolve(key);
+  });
+  assertEquals(await Promise.all([job("a"), job("a"), job("b")]), [
+    "a",
+    "a",
+    "b",
+  ]);
+  assertEquals(runs, 2);
+  const failed = await Promise.allSettled([job("x"), job("x")]);
+  assertEquals(failed.map((r) => r.status), ["rejected", "rejected"]);
+  await job("a"); // finie : la suivante recommence
+  assertEquals(runs, 4);
 });
 
 Deno.test("noteRead : un flux vide est une panne, pas une lecture", () => {
@@ -1340,6 +1378,22 @@ Deno.test("returnTrip : au terminus, un bus non situé attend la course qu'il af
   assertEquals(au(17, "Alpha")!.from, a8h(17)); // en retard : part au plus tôt maintenant
   assertEquals(au(40, "Alpha"), null); // jamais parti : plus en service
   assertEquals(au(8, "Alpha/Cité Mairie"), null); // suburbain
+});
+
+Deno.test("returnTrip : un bus hors de son tracé et déjà parti n'est pas remis à son départ", async () => {
+  const tt = await horaires();
+  const passes = [passage("a", 0), passage("b", 2)];
+  const vers = (served?: string) =>
+    returnTrip(
+      emptyModel(),
+      TRACES,
+      { course: "Cité Mairie", t: a8h(3), served },
+      blockTrip(tt, passes, "Cité Mairie", a8h(3)),
+      null,
+    );
+  assertEquals(vers("b"), null); // annoncé à « a » alors qu'il y est déjà passé
+  assertEquals(vers("a")!.shape.shape_id, "UN1"); // encore au départ
+  assertEquals(vers()!.shape.shape_id, "UN1");
 });
 
 Deno.test("onOwnShape : sur un tronc commun, le bus va sur la variante de sa course", async () => {

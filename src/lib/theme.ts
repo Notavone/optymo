@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import { createListeners } from "./api.ts";
 
 export type Theme = "auto" | "clair" | "sombre";
 
@@ -16,14 +17,13 @@ function read(): Theme {
 }
 
 let current = read();
-const listeners = new Set<() => void>();
-const subscribe = (cb: () => void) => { listeners.add(cb); return () => { listeners.delete(cb); }; };
+const { notify, subscribe } = createListeners();
 
 /** Les couleurs suivent `data-theme` (styles.css) : aucun composant n'a besoin de connaître le thème. */
 function apply() {
   if (current === "sombre" || (current === "auto" && system.matches)) document.documentElement.dataset.theme = "sombre";
   else delete document.documentElement.dataset.theme;
-  listeners.forEach((l) => l());
+  notify();
 }
 
 system.addEventListener("change", apply);

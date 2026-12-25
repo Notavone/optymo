@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { type BikeDefect, dateTime, postJson, usePoll } from "../lib/api.ts";
+import { type BikeDefect, dateTime, HttpError, postJson, usePoll } from "../lib/api.ts";
 import { go, href } from "../lib/route.ts";
 import { card, Icon, primary, secondary, textLink } from "./ui.tsx";
 
@@ -53,7 +53,10 @@ const loadVotes = (): Votes => {
   }
 };
 
-const SEND_ERROR = "Envoi impossible. Vérifiez votre connexion et réessayez.";
+const sendMessage = (e: unknown) =>
+  e instanceof HttpError && e.status === 429
+    ? "Trop de signalements. Réessayez dans 15 min."
+    : "Envoi impossible. Vérifiez votre connexion et réessayez.";
 
 /** Signalement : on donne le numéro du vélo, puis on voit et on complète ses défauts. */
 export default function DefectReport({ bike }: { bike: string | null }) {
@@ -114,7 +117,7 @@ function Defects({ bike }: { bike: string }) {
     setNotice(null);
     postJson<{ id?: number }>(path, body)
       .then((res) => { done(res); reload(); })
-      .catch(() => setSendError({ at, msg: SEND_ERROR }))
+      .catch((e) => setSendError({ at, msg: sendMessage(e) }))
       .finally(() => setBusy(false));
   };
   const report = (label: string) =>

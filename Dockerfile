@@ -18,4 +18,6 @@ COPY shared shared
 RUN deno cache server/main.ts server/worker.ts server/tripWorker.ts
 COPY --from=site /app/dist dist
 EXPOSE 8000
+# Sans quoi Express montre le détail de ses erreurs aux visiteurs
+ENV NODE_ENV=production
 CMD ["deno", "task", "start"]

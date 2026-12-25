@@ -13,7 +13,7 @@ import {
   type TripAnswer,
   type TripQuery,
 } from "../shared/trips.ts";
-import type { Db } from "./db.ts";
+import { type Db, transaction } from "./db.ts";
 import {
   addDepart,
   hour,
@@ -246,16 +246,7 @@ export function createRepeatWatch(
   );
   const devicesOf = db.prepare("SELECT id FROM push_devices WHERE user_id = ?");
   /** Alertes et état ensemble : un arrêt entre les deux donnerait une seconde alerte. */
-  const together = (job: () => void) => {
-    db.exec("BEGIN IMMEDIATE");
-    try {
-      job();
-      db.exec("COMMIT");
-    } catch (e) {
-      db.exec("ROLLBACK");
-      throw e;
-    }
-  };
+  const together = (job: () => void) => transaction(db, job);
 
   async function look(row: Row) {
     const plan: Repeat = JSON.parse(row.plan), s: State = JSON.parse(row.state);

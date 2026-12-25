@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import { createListeners } from "./api.ts";
 
 // Réglage de cet appareil (localStorage) : montrer aussi les bus garés dans un dépôt.
 const KEY = "optymo-parked";
@@ -12,12 +13,11 @@ function read() {
 }
 
 let current = read();
-const listeners = new Set<() => void>();
-const subscribe = (cb: () => void) => { listeners.add(cb); return () => { listeners.delete(cb); }; };
+const { notify, subscribe } = createListeners();
 
 // Un autre onglet a changé le réglage.
 addEventListener("storage", (e) => {
-  if (e.key === KEY || e.key === null) { current = read(); listeners.forEach((l) => l()); }
+  if (e.key === KEY || e.key === null) { current = read(); notify(); }
 });
 
 export function setShowParked(show: boolean) {
@@ -27,7 +27,7 @@ export function setShowParked(show: boolean) {
   } catch {
     // Stockage refusé (navigation privée) : le réglage dure le temps de la visite.
   }
-  listeners.forEach((l) => l());
+  notify();
 }
 
 export const useShowParked = () => useSyncExternalStore(subscribe, () => current);

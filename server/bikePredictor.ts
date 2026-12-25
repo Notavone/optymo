@@ -1,4 +1,5 @@
 import type { Db } from "./db.ts";
+import { PRIVATE_STATION } from "./optymo.ts";
 import { median, slotOf } from "./predictor.ts";
 
 // Profil de remplissage des stations e-VLS : médiane des vélos disponibles par station et créneau
@@ -61,7 +62,7 @@ export function forecastBikes(m: BikeModel, code: string, available: number, cap
 }
 
 export function loadBikeObs(db: Db, from: string): BikeObs[] {
-  return (db.prepare("SELECT station_code, fetched_at, available, capacity FROM bike_status WHERE fetched_at >= ? ORDER BY fetched_at").all(from) as {
+  return (db.prepare("SELECT station_code, fetched_at, available, capacity FROM bike_status WHERE fetched_at >= ? AND station_code <> ? ORDER BY fetched_at").all(from, PRIVATE_STATION) as {
     station_code: string;
     fetched_at: string;
     available: number;

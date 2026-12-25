@@ -284,6 +284,21 @@ export function noteRead(r: FeedReads, count: number, now: number) {
   r.last = now;
 }
 
+/** `job` à raison d'une exécution à la fois par clé : une demande qui arrive pendant qu'elle tourne en reçoit le résultat. */
+export function onePerKey<T>(job: (key: string) => Promise<T>) {
+  const running = new Map<string, Promise<T>>();
+  return (key: string) => {
+    let p = running.get(key);
+    if (!p) {
+      p = job(key).finally(() => running.delete(key));
+      running.set(key, p);
+    }
+    return p;
+  };
+}
+
+const NO_SHAPE_MS = 3600_000;
+
 /** `onLines` : appelé quand des tracés ont été relus chez Optymo. */
 export function startCollector(db: Db, onLines: () => void = () => {}) {
   const shapesByLine = new Map<string, Shape[]>();
@@ -342,11 +357,15 @@ export function startCollector(db: Db, onLines: () => void = () => {}) {
     );
   }
 
+  const noShape = new Map<string, number>(); // lignes sans tracé (84) et quand Optymo l'a dit : redemandées une heure après
   /** Vrai si la ligne a des tracés aujourd'hui, null si la lecture a échoué. */
   async function refreshLine(ligne: string) {
     try {
       const shapes = await fetchLine(ligne);
-      if (!Array.isArray(shapes) || shapes.length === 0) return false;
+      if (!Array.isArray(shapes) || shapes.length === 0) {
+        noShape.set(ligne, Date.now());
+        return false;
+      }
       const now = new Date().toISOString();
       for (const sh of shapes) {
         upsertLine.run(
@@ -439,7 +458,10 @@ export function startCollector(db: Db, onLines: () => void = () => {}) {
           );
           if (res.changes === 0) continue;
           added++;
-          if (!shapesByLine.has(b.ligne)) unknown.add(b.ligne);
+          if (
+            !shapesByLine.has(b.ligne) &&
+            fetched - (noShape.get(b.ligne) ?? 0) > NO_SHAPE_MS
+          ) unknown.add(b.ligne);
           if (!prev) continue;
           const found = detectArrivals(
             shapesByLine.get(b.ligne) ?? [],
@@ -480,7 +502,8 @@ export function startCollector(db: Db, onLines: () => void = () => {}) {
     { fetched_at: string; passages: Passage[] }
   >();
 
-  async function recordStop(code: string) {
+  // Vingt visiteurs du même arrêt : une seule demande à Optymo, et la page enregistrée une fois.
+  const recordStop = onePerKey(async (code: string) => {
     const now = Temporal.Instant.fromEpochMilliseconds(Date.now());
     const passages = parsePassages(await fetchPassagesHtml(code), now);
     const at = iso(now);
@@ -499,7 +522,7 @@ export function startCollector(db: Db, onLines: () => void = () => {}) {
     const page = { fetched_at: at, passages };
     lastPages.set(code, page);
     return page;
-  }
+  });
 
   // Un arrêt toutes les 2 min / N, en boucle ; on ralentit après une erreur (429, réseau…).
   let i = 0;

@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 import type { PlaceKind, Repeat, SavedPlaces, SavedRepeat } from "../../shared/trips.ts";
-import { getJson, HttpError, postJson } from "./api.ts";
+import { createListeners, getJson, HttpError, postJson } from "./api.ts";
 import { deviceEndpoint, syncDevice } from "./notifications.ts";
 
 export type FavoriteKind = "stops" | "bikes" | "lines";
@@ -31,9 +31,7 @@ function setAccount(a: Account | null) {
   places = a?.places ?? NO_PLACES;
   repeats = a?.repeats ?? NO_REPEATS;
 }
-const listeners = new Set<() => void>();
-const notify = () => listeners.forEach((l) => l());
-const subscribe = (cb: () => void) => { listeners.add(cb); return () => { listeners.delete(cb); }; };
+const { notify, subscribe } = createListeners();
 
 // Un autre onglet a changé les favoris.
 addEventListener("storage", (e) => {
@@ -146,15 +144,20 @@ export const signIn = (action: "login" | "register", name: string, password: str
     syncDevice();
   });
 
+/** Plus de compte ici : ses favoris quittent ce navigateur. */
+function leave() {
+  // Un abonnement en cours a pu finir juste avant, sur l'ancienne session ; après, elle est fermée et ne rattache plus rien.
+  syncDevice();
+  setAccount(null);
+  save({ stops: [], bikes: [], lines: [] });
+  tabs?.postMessage("compte");
+}
+
 /** Déconnexion ; les favoris restent dans le compte et quittent ce navigateur, qui n'en reçoit plus les alertes. */
 export const signOut = () =>
   enqueue(async () => {
     await postJson("/api/auth/logout", { endpoint: await deviceEndpoint() });
-    // Un abonnement en cours a pu finir juste avant, sur l'ancienne session ; après, elle est fermée et ne rattache plus rien.
-    syncDevice();
-    setAccount(null);
-    save({ stops: [], bikes: [], lines: [] });
-    tabs?.postMessage("compte");
+    leave();
   });
 
 /** Écrit dans le compte `owner`, celui affiché au moment du choix, et garde la réponse. Erreur 409 s'il a changé. */
@@ -174,6 +177,9 @@ const write = <T>(owner: string, url: string, body: object, method: "POST" | "DE
     notify();
     tabs?.postMessage("lieux");
   });
+
+/** Supprime le compte et tout ce qu'il contient. */
+export const deleteAccount = (owner: string, password: string) => write(owner, "/api/auth/me", { password }, "DELETE", leave);
 
 /** Enregistre Maison ou Travail ; null le supprime. */
 export const savePlace = (owner: string, kind: PlaceKind, place: SavedPlaces[PlaceKind]) =>

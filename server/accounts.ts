@@ -1,5 +1,5 @@
 import { createHash, randomBytes, scrypt, timingSafeEqual } from "node:crypto";
-import type { Db } from "./db.ts";
+import { type Db, transaction } from "./db.ts";
 
 export type Favorites = { stops: string[]; bikes: string[]; lines: string[] };
 export type User = { id: number; username: string };
@@ -62,15 +62,27 @@ export async function login(
 const tokenHash = (token: string) =>
   createHash("sha256").update(token).digest("hex");
 
-/** Ouvre une session et rend son jeton ; seule son empreinte est en base. */
-export function openSession(db: Db, userId: number, now = Date.now()): string {
+/**
+ * Ouvre une session et rend son jeton ; seule son empreinte est en base. null si le compte a été supprimé pendant la
+ * connexion : son `id` peut déjà être celui d'un autre.
+ */
+export function openSession(
+  db: Db,
+  user: User,
+  now = Date.now(),
+): string | null {
   const token = randomBytes(32).toString("hex");
   db.prepare("DELETE FROM sessions WHERE expires_at <= ?")
     .run(new Date(now).toISOString());
-  db.prepare(
-    "INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)",
-  ).run(tokenHash(token), userId, new Date(now + SESSION_MS).toISOString());
-  return token;
+  const { changes } = db.prepare(
+    "INSERT INTO sessions (token_hash, user_id, expires_at) SELECT ?, id, ? FROM users WHERE id = ? AND username = ?",
+  ).run(
+    tokenHash(token),
+    new Date(now + SESSION_MS).toISOString(),
+    user.id,
+    user.username,
+  );
+  return changes ? token : null;
 }
 
 export function userOf(db: Db, token: string, now = Date.now()): User | null {
@@ -83,6 +95,27 @@ export function userOf(db: Db, token: string, now = Date.now()): User | null {
 
 export function closeSession(db: Db, token: string) {
   db.prepare("DELETE FROM sessions WHERE token_hash = ?").run(tokenHash(token));
+}
+
+/**
+ * Supprime le compte et tout ce qui lui appartient. Ses appareils restent abonnés, sans compte, pour leurs propres alertes. Ses
+ * signalements restent, sans auteur : SQLite peut redonner son `id` à un autre compte. Une table de plus avec `user_id` va ici.
+ */
+export function deleteAccount(db: Db, userId: number) {
+  transaction(db, () => {
+    for (
+      const sql of [
+        "UPDATE push_devices SET user_id = NULL WHERE user_id = ?", // efface aussi les alertes de ses trajets réguliers
+        "UPDATE reports SET user_id = NULL WHERE user_id = ?",
+        "DELETE FROM notifications WHERE user_id = ?",
+        "DELETE FROM repeats WHERE user_id = ?",
+        "DELETE FROM places WHERE user_id = ?",
+        "DELETE FROM favorites WHERE user_id = ?",
+        "DELETE FROM sessions WHERE user_id = ?",
+        "DELETE FROM users WHERE id = ?",
+      ]
+    ) db.prepare(sql).run(userId);
+  });
 }
 
 /**

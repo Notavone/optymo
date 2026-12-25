@@ -53,6 +53,7 @@ export type BacktestRow = { key: string; model: Summary; ml: Summary; nn: Summar
 export type Backtest = {
   from: string; split: string; to: string; trainSegments: number; testArrivals: number;
   overall: BacktestRow; byBucket: BacktestRow[]; byHour: BacktestRow[]; byLigne: BacktestRow[];
+  optymo: Accuracy; // ses annonces sur la même période de test
 } | null;
 export type Group = { key: string } & NonNullable<Summary>;
 export type Accuracy = { predictions: number; matched: number; overall: Summary; byBucket: Group[]; byHour: Group[]; byLigne: Group[] };
@@ -97,6 +98,15 @@ export async function getJson<T>(url: string, timeoutMs = 30_000): Promise<T> {
 }
 
 /** Réponse en erreur du serveur ; une panne de réseau reste une erreur ordinaire. */
+/** Abonnés d'un état gardé hors de React, pour `useSyncExternalStore`. */
+export function createListeners() {
+  const listeners = new Set<() => void>();
+  return {
+    notify: () => listeners.forEach((l) => l()),
+    subscribe: (cb: () => void) => { listeners.add(cb); return () => { listeners.delete(cb); }; },
+  };
+}
+
 export class HttpError extends Error {
   status: number;
   constructor(status: number, url: string) {

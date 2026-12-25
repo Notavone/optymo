@@ -325,12 +325,14 @@ export function onOwnShape(
  * (`from`, ms). Au bout de son tracé, le bus attend l'heure de cette course : sa pause (0 à 20 min selon le terminus et
  * l'heure) est donc celle de l'horaire, qu'un bus en retard écourte. null s'il rentre au dépôt ou si rien ne le dit.
  * `run` : sa course en cours (`blockTrip`). `located` : sa place sur son tracé (`onOwnShape`). Sans elle, c'est la course affichée
- * qui est attendue : au terminus, un bus qui affiche déjà le retour n'est souvent situé sur aucun tracé.
+ * qui est attendue : au terminus, un bus qui affiche déjà le retour n'est souvent situé sur aucun tracé. `served` : le dernier
+ * arrêt desservi sur cette course. Plus loin que le premier, le bus roule déjà, hors de son tracé : null, plutôt que de le
+ * remettre au départ.
  */
 export function returnTrip(
   model: Model,
   shapes: Map<string, Shape>,
-  bus: { course: string; t: number },
+  bus: { course: string; t: number; served?: string },
   run: Trip | null,
   located: { shape: Shape; along: number; trip: Trip | null } | null,
 ) {
@@ -340,7 +342,8 @@ export function returnTrip(
   if (!trip || !shape) return null;
   const start = (x: Trip) => x.midnight + x.gtfs.dep * 1000;
   if (!located) {
-    return start(trip) > bus.t - LATE_MS
+    const waits = !bus.served || bus.served === shape.stops[0]?.code;
+    return waits && start(trip) > bus.t - LATE_MS
       ? { trip, shape, from: Math.max(bus.t, start(trip)) }
       : null;
   }

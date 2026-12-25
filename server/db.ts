@@ -1,4 +1,5 @@
 import { DatabaseSync } from "node:sqlite";
+import { PRIVATE_STATION } from "./optymo.ts";
 
 export function openDb(path = "data/optymo.db") {
   if (path !== ":memory:") Deno.mkdirSync("data", { recursive: true });
@@ -184,7 +185,21 @@ export function openDb(path = "data/optymo.db") {
   ) {
     if (!cols.has(c)) db.exec(`ALTER TABLE lines ADD COLUMN ${c} TEXT`);
   }
+  // Enregistrée avant le 25/12/2026 : retirée avant que les trajets lisent les stations.
+  db.prepare("DELETE FROM bike_stations WHERE code = ?").run(PRIVATE_STATION);
   return db;
 }
 
 export type Db = DatabaseSync;
+
+/** Tout ou rien : un arrêt du serveur ou une erreur au milieu n'en laisse aucune partie en base. */
+export function transaction(db: Db, job: () => void) {
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    job();
+    db.exec("COMMIT");
+  } catch (e) {
+    db.exec("ROLLBACK");
+    throw e;
+  }
+}

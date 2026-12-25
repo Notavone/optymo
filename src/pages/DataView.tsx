@@ -1,6 +1,6 @@
 import { type ReactNode, useState } from "react";
 import { Bar, BarChart, CartesianGrid, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { type Accuracy, type Backtest, type BacktestRow, type BikeRowStats, dateTime, type Group, type Punctuality, type Stats, type Summary, usePoll } from "../lib/api.ts";
+import { type Backtest, type BacktestRow, type BikeRowStats, dateTime, type Group, type Punctuality, type Stats, type Summary, usePoll } from "../lib/api.ts";
 import { card, Icon } from "../components/ui.tsx";
 import { VERSIONS } from "../../shared/versions.ts";
 
@@ -55,9 +55,9 @@ function merge(optymo: Group[] = [], ours: BacktestRow[] = []): Row[] {
   }));
 }
 
-/** Heures (clés "00"–"23", heure de Paris) dans l'ordre des 24 h glissantes : la plus ancienne d'abord, l'heure actuelle en dernier. */
-function rolling24h(rows: Row[]): Row[] {
-  const now = Number(new Date().toLocaleString("fr-FR", { timeZone: "Europe/Paris", hour: "2-digit", hourCycle: "h23" }).slice(0, 2));
+/** Heures (clés "00"–"23", heure de Paris) des 24 h avant `to` : la plus ancienne d'abord, celle de `to` en dernier. */
+function rolling24h(rows: Row[], to = ""): Row[] {
+  const now = Number(new Date(to).toLocaleString("fr-FR", { timeZone: "Europe/Paris", hour: "2-digit", hourCycle: "h23" }).slice(0, 2));
   const age = (k: string) => (now - Number(k) + 24) % 24;
   return [...rows].sort((a, b) => age(b.key) - age(a.key));
 }
@@ -416,7 +416,7 @@ function LinesSection({ lines }: { lines: Stats["lines"] }) {
 
 /** Le résultat en une phrase, tiré des indicateurs affichés. */
 function verdict(row: Row, series: Series[]) {
-  if (!row.optymo) return "Comparaison en cours de calcul…";
+  if (!row.optymo) return "Aucune annonce d'Optymo à comparer sur cette période";
   const wins = METRICS.map((m) => winner(row, m.key, series));
   const optymo = wins.filter((w) => w === "optymo").length;
   const ours = wins.filter((w) => w !== null && w !== "optymo").length;
@@ -429,13 +429,8 @@ function verdict(row: Row, series: Series[]) {
 function BusComparison({ days, stats }: { days: number; stats: Stats | null }) {
   const [metric, setMetric] = useState<Metric>("median");
   const { data: bt, error: btError } = usePoll<Backtest>(`/api/model/backtest?days=${days}`, 10 * 60_000);
-  // Optymo noté sur la même fenêtre que Optymouais (après la date de coupure du backtest).
-  const accUrl = bt ? `/api/accuracy?from=${encodeURIComponent(bt.split)}&to=${encodeURIComponent(bt.to)}` : null;
-  const { data: acc, error } = usePoll<Accuracy>(accUrl, 5 * 60_000, true);
   // Par heure : notés sur les dernières 24 h glissantes (entraînés sur la période choisie avant elles).
   const { data: bt24, error: bt24Error } = usePoll<Backtest>(`/api/model/backtest?days=${days}&testHours=24`, 10 * 60_000);
-  const acc24Url = bt24 ? `/api/accuracy?from=${encodeURIComponent(bt24.split)}&to=${encodeURIComponent(bt24.to)}` : null;
-  const { data: acc24 } = usePoll<Accuracy>(acc24Url, 5 * 60_000, true);
 
   if (btError) return <p className={`${card} text-vide`} role="alert">Comparaison indisponible. Nouvel essai dans 10 min, ou rechargez la page.</p>;
   if (!bt) {
@@ -445,13 +440,14 @@ function BusComparison({ days, stats }: { days: number; stats: Stats | null }) {
       </p>
     );
   }
-  const row: Row = { key: "all", optymo: acc?.overall ?? null, ours: bt.overall.model, ml: bt.overall.ml, nn: bt.overall.nn };
+  const { optymo } = bt;
+  const row: Row = { key: "all", optymo: optymo.overall, ours: bt.overall.model, ml: bt.overall.ml, nn: bt.overall.nn };
   // Tant qu'une correction (ML ou neurones) est vide, elle donne exactement nos chiffres : inutile de les répéter.
   const empty = SERIES.filter((x) => (x.key === "ml" || x.key === "nn") && METRICS.every((m) => row[x.key]?.[m.key] === row.ours?.[m.key]));
   const series = SERIES.filter((x) => !empty.includes(x));
   const shared = { metric, series };
   const ml = stats?.ml;
-  const hours = acc?.byHour.length ?? 0;
+  const hours = optymo.byHour.length;
 
   return (
     <>
@@ -488,8 +484,8 @@ function BusComparison({ days, stats }: { days: number; stats: Stats | null }) {
             </p>
             <p>
               Prévisions évaluées : {series.map((x) => `${row[x.key] ? fmt(row[x.key]!.n) : "–"} pour ${x.label}`).join(", ")}.
-              Optymo est relevé toutes les 2 min par arrêt, les bus toutes les 30 s : nous avons donc plus de prévisions
-              pour les mêmes passages.
+              Optymo est relevé toutes les 2 min par arrêt, les bus toutes les 30 s : le nombre de prévisions diffère donc
+              pour les mêmes passages. Au-delà de 10 000 passages, nous ne notons qu'une partie des positions des bus, prise sur toute la période.
             </p>
             {ml && (
               <p>
@@ -509,13 +505,12 @@ function BusComparison({ days, stats }: { days: number; stats: Stats | null }) {
         )}
       </section>
 
-      {error && <p className="text-vide" role="alert">Les résultats d'Optymo sont indisponibles. Nouvel essai dans 5 min.</p>}
       <Overview row={row} baseline={bt.overall.baseline} onMetric={setMetric} {...shared} />
       <CompareSection {...shared} title="Selon l'attente" keyLabel="Attente" note="Plus le bus est loin, plus son arrivée est difficile à prévoir."
-        label={(k) => `${k.replace("-", " à ")} min`} rows={merge(acc?.byBucket, bt.byBucket)} />
-      <CompareSection {...shared} title="Selon l'heure" keyLabel="Heure" loading={!bt24 && !bt24Error} note="Dernières 24 h, l'heure actuelle à droite."
-        label={(k) => `${Number(k)} h`} rows={rolling24h(merge(acc24?.byHour, bt24?.byHour))} />
-      <CompareSection {...shared} title="Selon la ligne" keyLabel="Ligne" label={(k) => k} rows={merge(acc?.byLigne, bt.byLigne)} />
+        label={(k) => `${k.replace("-", " à ")} min`} rows={merge(optymo.byBucket, bt.byBucket)} />
+      <CompareSection {...shared} title="Selon l'heure" keyLabel="Heure" loading={!bt24 && !bt24Error} note="Dernières 24 h, la plus récente à droite."
+        label={(k) => `${Number(k)} h`} rows={rolling24h(merge(bt24?.optymo.byHour, bt24?.byHour), bt24?.to)} />
+      <CompareSection {...shared} title="Selon la ligne" keyLabel="Ligne" label={(k) => k} rows={merge(optymo.byLigne, bt.byLigne)} />
     </>
   );
 }

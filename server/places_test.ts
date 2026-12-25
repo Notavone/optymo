@@ -73,13 +73,13 @@ Deno.test("lieux : chacun les siens, plus rien sans session ni après un changem
   const db = openDb(":memory:");
   const a = (await register(db, "alice", "motdepasse1"))!;
   const b = (await register(db, "basile", "motdepasse2"))!;
-  const token = openSession(db, a.id);
+  const token = openSession(db, a)!;
   setPlace(db, userOf(db, token)!.id, { kind: "maison", ...GARE });
   assertEquals(listPlaces(db, b.id), { maison: null, travail: null });
   removePlace(db, b.id, "maison");
   assertEquals(listPlaces(db, a.id).maison, GARE);
   closeSession(db, token);
   assertEquals(userOf(db, token), null);
-  const other = userOf(db, openSession(db, b.id))!;
+  const other = userOf(db, openSession(db, b)!)!;
   assertEquals(listPlaces(db, other.id), { maison: null, travail: null });
 });

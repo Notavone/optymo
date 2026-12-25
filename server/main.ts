@@ -5,6 +5,7 @@ import express from "express";
 import {
   addFavorites,
   closeSession,
+  deleteAccount,
   isFor,
   listFavorites,
   login,
@@ -232,6 +233,7 @@ const prepareTrips = () =>
     .catch((e) => console.error("trajets :", e.message));
 // Entraînement après les horaires : sans eux, le ML n'aurait pas la variable de retard pendant toute une heure.
 refreshTimetable().then(() => {
+  backtestCache.clear(); // calculés sans eux
   refreshCounts(); // la ponctualité a besoin des horaires
   retrain();
 });
@@ -495,6 +497,9 @@ app.use("/api", (req, res, next) => {
 // `parked` : dans un dépôt (depots.ts) et pas sur sa ligne, qui peut le longer ; le site le masque, sauf réglage contraire.
 // Hors service ailleurs qu'au dépôt, un bus n'est pas envoyé du tout : il peut être garé chez son chauffeur.
 app.get("/api/bus", (_, res) => {
+  res.json(share("carte", LIVE_MS, busesOnMap));
+});
+function busesOnMap() {
   const duty = busesOnDuty();
   const rows = liveBuses(10).filter((b) => duty.has(b.pupitre) || inDepot(b));
   const recent = minutesAgo(5);
@@ -502,7 +507,7 @@ app.get("/api/bus", (_, res) => {
     seenBuses(rows.filter((b) => b.horodate > recent))
       .map((me) => [me.b.pupitre, estimatedPosition(me)]),
   );
-  res.json(rows.flatMap(({ rn, ...b }, i) => {
+  return rows.flatMap(({ rn, ...b }, i) => {
     if (rn !== 1) return [];
     const p = rows[i + 1];
     const prev = p?.pupitre === b.pupitre
@@ -510,8 +515,8 @@ app.get("/api/bus", (_, res) => {
       : null;
     const at = estimated.get(b.pupitre) ?? null;
     return [{ ...b, prev, estimated: at, parked: !at && inDepot(b) }];
-  }));
-});
+  });
+}
 
 // Stations e-VLS et leur dernier relevé de moins de 10 min (null sinon : un vieux compte passerait pour l'état actuel).
 const BIKES_SQL = `
@@ -710,21 +715,28 @@ type LiveBus = {
   rn: number;
 };
 
-// Bus en service (`onDuty`), recalculés toutes les 10 s au plus : une heure de positions à relire.
-let dutyCache = { at: 0, buses: new Set<string>() };
-function busesOnDuty() {
-  const now = Date.now();
-  if (now - dutyCache.at < 10_000) return dutyCache.buses;
-  const trails = busTrails(60);
-  dutyCache = {
-    at: now,
-    buses: new Set(
-      trails.filter((t) => onDuty(shapesByLine.get(t[0].ligne) ?? [], t, now))
-        .map((t) => t[0].pupitre),
-    ),
-  };
-  return dutyCache.buses;
+// Calculs sur les bus en direct, partagés par tous les visiteurs pendant `ms` : placer les bus sur leurs tracés prend 40 ms, et
+// chaque carte ouverte le redemandait. Vidés par un signalement, visible aussitôt.
+const LIVE_MS = 5000; // les positions changent toutes les 30 s
+const shared = new Map<string, { until: number; value: unknown }>();
+function share<T>(key: string, ms: number, compute: () => T): T {
+  const now = Date.now(), known = shared.get(key);
+  if (known && now < known.until) return known.value as T;
+  const value = compute();
+  shared.set(key, { until: now + ms, value });
+  return value;
 }
+
+// Bus en service (`onDuty`) : une heure de positions à relire.
+const busesOnDuty = () =>
+  share("service", 10_000, () => {
+    const now = Date.now();
+    return new Set(
+      busTrails(60)
+        .filter((t) => onDuty(shapesByLine.get(t[0].ligne) ?? [], t, now))
+        .map((t) => t[0].pupitre),
+    );
+  });
 
 // Positions de chaque bus, de moins de `minutes` min, la plus récente d'abord. INDEXED BY : sans lui, SQLite relit tout l'historique
 // pour trier par bus. 1 min de marge : une position peut être datée un peu après sa collecte.
@@ -833,6 +845,40 @@ function seenBuses(buses = liveBuses(), passes = recentPasses()): Seen[] {
   });
 }
 
+// Les bus en direct : leurs passages, leur place (`seenBuses`) et leur course suivante. Ensemble : gardées à part, un bus qui
+// change de course entre les deux calculs serait annoncé deux fois.
+const liveNow = () =>
+  share("bus", LIVE_MS, () => {
+    const buses = liveBuses(), passes = recentPasses();
+    const all = seenBuses(buses, passes);
+    return { passes, all, next: nextTrips(buses, passes, all) };
+  });
+
+// Course suivante de chaque bus (`returnTrip`), avec sa place (null : non situé).
+function nextTrips(
+  buses: LiveBus[],
+  passes: Map<string, ArrivalRow[]>,
+  all: Seen[],
+) {
+  const shapes = shapesById();
+  return buses.flatMap((b) => {
+    if (b.rn !== 1) return [];
+    const me = all.find((x) => x.b.pupitre === b.pupitre) ?? null;
+    const next = returnTrip(
+      model,
+      shapes,
+      {
+        course: b.course,
+        t: Date.parse((me?.b ?? b).horodate),
+        served: lastPass(b, passes)?.stop_code,
+      },
+      me ? me.run : runOf(b, passes),
+      me,
+    );
+    return next ? [{ b, me, next }] : [];
+  });
+}
+
 // Même position que la précédente : le bus attend.
 const isStill = ({ b, prev }: Pick<Seen, "b" | "prev">) =>
   prev !== null && prev.lat === b.lat && prev.lng === b.lng;
@@ -937,8 +983,7 @@ function estimate(me: Seen, all: Seen[], target: number) {
 // terminus, pas son départ. Ailleurs, jamais avant l'arrêt précédent : l'annonce Optymo mêlée à chaque prévision les
 // croisait parfois (31 s au plus).
 app.get("/api/bus/:pupitre/next", (req, res) => {
-  const passes = recentPasses();
-  const all = seenBuses(liveBuses(), passes);
+  const { passes, all } = liveNow();
   // Bus hors service : inconnu ici aussi, comme pour `/api/bus`.
   const me = busesOnDuty().has(req.params.pupitre)
     ? all.find((x) => x.b.pupitre === req.params.pupitre)
@@ -990,8 +1035,7 @@ app.get("/api/bus/:pupitre/next", (req, res) => {
 // sur le suivant (`returnTrip`), sans attendre qu'il ait fait demi-tour. `after` : destination qu'il doit d'abord atteindre.
 app.get("/api/stops/:code/predictions", (req, res) => {
   const code = req.params.code;
-  const buses = liveBuses(), passes = recentPasses();
-  const all = seenBuses(buses, passes);
+  const { all, next } = liveNow();
   const now = Date.now();
   const out = [];
   for (const me of all) {
@@ -1016,19 +1060,9 @@ app.get("/api/stops/:code/predictions", (req, res) => {
       after: null as string | null,
     });
   }
-  const shapes = shapesById();
-  for (const b of buses) {
-    if (b.rn !== 1) continue;
-    const me = all.find((x) => x.b.pupitre === b.pupitre) ?? null;
-    const r = returnTrip(
-      model,
-      shapes,
-      { course: b.course, t: Date.parse((me?.b ?? b).horodate) },
-      me ? me.run : runOf(b, passes),
-      me,
-    );
-    const target = r ? r.shape.stops.findIndex((s) => s.code === code) : -1;
-    const p = r && predict(model, r.shape, 0, r.from, target, r.trip);
+  for (const { b, me, next: r } of next) {
+    const target = r.shape.stops.findIndex((s) => s.code === code);
+    const p = predict(model, r.shape, 0, r.from, target, r.trip);
     if (!p || p.eta - now > 45 * 60_000) continue;
     const eta = Math.max(p.eta, now);
     out.push({
@@ -1052,15 +1086,12 @@ app.get("/api/stops/:code/predictions", (req, res) => {
 });
 
 // Courses suivies en direct, pour les trajets : nos prévisions aux arrêts devant chaque bus sur sa course en cours, puis à ceux
-// de la suivante, comme ci-dessus. Gardées 15 s : toutes les recherches du moment s'en servent.
+// de la suivante, comme ci-dessus.
 const tripOf = (me: Seen) =>
   [me.run, me.trip].find((x) => x?.gtfs.shape_id === me.shape.shape_id);
-let liveCache: { at: number; trips: Live[] } | null = null;
-function liveTrips(): Live[] {
-  const now = Date.now();
-  if (liveCache && now - liveCache.at < 15_000) return liveCache.trips;
-  const buses = liveBuses(), passes = recentPasses(), shapes = shapesById();
-  const all = seenBuses(buses, passes);
+const liveTrips = () => share("courses", 15_000, findLiveTrips);
+function findLiveTrips(): Live[] {
+  const now = Date.now(), { all, next } = liveNow();
   const trips = new Map<string, Live>();
   const add = (trip: Trip, pupitre: string, etas: [string, number][]) => {
     const key = `${trip.gtfs.id}|${trip.midnight}`;
@@ -1089,20 +1120,7 @@ function liveTrips(): Live[] {
       ),
     );
   }
-  for (const b of buses) {
-    if (b.rn !== 1) continue;
-    const me = all.find((x) => x.b.pupitre === b.pupitre) ?? null;
-    const r = returnTrip(
-      model,
-      shapes,
-      { course: b.course, t: Date.parse((me?.b ?? b).horodate) },
-      me ? me.run : runOf(b, passes),
-      me,
-    );
-    if (!r) continue;
-    // Déjà en route, mais hors de son tracé : `returnTrip` le remettrait au départ. L'horaire est bien plus juste.
-    const last = me ? undefined : lastPass(b, passes);
-    if (last && last.stop_code !== r.shape.stops[0].code) continue;
+  for (const { b, next: r } of next) {
     add(
       r.trip,
       b.pupitre,
@@ -1112,8 +1130,7 @@ function liveTrips(): Live[] {
       }),
     );
   }
-  liveCache = { at: now, trips: [...trips.values()] };
-  return liveCache.trips;
+  return [...trips.values()];
 }
 
 // Vélos prévus à chaque station de `from` à `until`, tous les quarts d'heure : prévision jusqu'à 3 h (supposé, à mesurer avec
@@ -1270,14 +1287,16 @@ app.post("/api/stops/:code/reports", (req, res) => {
     userOf(db, tokenOf(req))?.id ?? null,
     now,
   );
+  shared.clear();
   res.json({ ok: true });
 });
 
-// Backtest : entraîne sur les premiers 70 % de la période, évalue sur les 30 % suivants.
-// Recalculé au plus toutes les 10 min (worker.ts), en mémoire.
+// Backtest : entraîne sur les premiers 70 % de la période, évalue sur les 30 % suivants, avec l'erreur d'Optymo sur les mêmes
+// jours (`optymo`). Gardé une heure : chaque calcul occupe environ une minute le worker, qui fait aussi les entraînements.
+type Backtest = ReturnType<typeof import("./worker.ts").runBacktest>;
 const backtestCache = new Map<
   string,
-  { at: number; result: Promise<unknown> }
+  { at: number; result: Promise<Backtest>; done?: Backtest }
 >();
 app.get("/api/model/backtest", async (req, res) => {
   const days = Number(req.query.days ?? 7);
@@ -1286,7 +1305,7 @@ app.get("/api/model/backtest", async (req, res) => {
   const key = `${days}|${testHours}`;
   // Le calcul en cours est gardé aussi : deux visiteurs ne le lancent pas deux fois.
   let cached = backtestCache.get(key);
-  if (!cached || Date.now() - cached.at > 10 * 60_000) {
+  if (!cached || Date.now() - cached.at > 3600_000) {
     cached = {
       at: Date.now(),
       result: inWorker("runBacktest", days, testHours),
@@ -1294,7 +1313,12 @@ app.get("/api/model/backtest", async (req, res) => {
     backtestCache.set(key, cached);
   }
   try {
-    res.json(await cached.result);
+    cached.done = await cached.result;
+    // Pas encore de passages : à refaire à la prochaine demande.
+    if (!cached.done && backtestCache.get(key) === cached) {
+      backtestCache.delete(key);
+    }
+    res.json(cached.done);
   } catch (e) {
     if (backtestCache.get(key) === cached) backtestCache.delete(key);
     res.status(500).json({ error: (e as Error).message });
@@ -1338,21 +1362,16 @@ app.get("/api/stats", (req, res) => {
   });
 });
 
-// Erreur des estimations Optymo : arrivée réelle (détectée par GPS) - heure annoncée.
-// `from`/`to` (ISO) restreignent aux annonces faites dans la fenêtre de test du backtest, pour comparer à Optymouais.
-app.get("/api/accuracy", async (req, res) => {
-  const days = Number(req.query.days ?? 7);
-  const [qFrom, qTo] = [req.query.from, req.query.to].map((v) =>
-    typeof v === "string" && ISO_RE.test(v) ? v : null
-  );
-  const until = qTo && qTo < minutesAgo(30) ? qTo : minutesAgo(30);
-  try {
-    res.json(
-      await inWorker("accuracy", qFrom ?? minutesAgo(days * 1440), until),
-    );
-  } catch (e) {
-    res.status(500).json({ error: (e as Error).message });
+// L'erreur d'Optymo sur la période de test d'un backtest, demandée à part par l'ancienne version du site, qu'un appareil garde
+// jusqu'à sa prochaine ouverture. Rien n'est calculé ici : une période libre chargeait toute la base en mémoire.
+app.get("/api/accuracy", (req, res) => {
+  const { from, to } = req.query;
+  for (const { done } of backtestCache.values()) {
+    if (done && done.split === from && done.to === to) {
+      return void res.json(done.optymo);
+    }
   }
+  res.status(404).json({ error: "période inconnue" });
 });
 
 // Défauts signalés par les usagers, par numéro de vélo.
@@ -1371,6 +1390,9 @@ app.post("/api/bike-defects/vote/:id", (req, res) => {
   if (!db.prepare("SELECT 1 FROM bike_defects WHERE id = ?").get(id)) {
     return void res.status(404).json({ error: "défaut inconnu" });
   }
+  if (tooManyTries(`defaut|${req.ip}`)) {
+    return void res.status(429).json({ error: "trop de signalements" });
+  }
   voteDefect(db, id, req.body.present);
   res.json({ ok: true });
 });
@@ -1383,6 +1405,9 @@ app.post("/api/bike-defects/:bike", (req, res) => {
   }
   if (!label || label.length > 300) {
     return void res.status(400).json({ error: "libellé invalide" });
+  }
+  if (tooManyTries(`defaut|${req.ip}`)) {
+    return void res.status(429).json({ error: "trop de signalements" });
   }
   res.json({ id: reportDefect(db, req.params.bike, label) });
 });
@@ -1415,11 +1440,13 @@ async (req: express.Request, res: express.Response) => {
     return void res.status(429).json({ error: "trop d'essais" });
   }
   const user = await open(db, username, password);
-  if (!user) {
+  // La session avant toute écriture : elle vérifie que le compte existe encore.
+  const token = user && openSession(db, user);
+  if (!token) {
     return void res.status(failure.status).json({ error: failure.error });
   }
   addFavorites(db, user.id, favorites);
-  res.cookie(COOKIE, openSession(db, user.id), {
+  res.cookie(COOKIE, token, {
     httpOnly: true,
     sameSite: "lax",
     secure: req.secure,
@@ -1458,6 +1485,26 @@ const ownerOf = (
   else res.status(401).json({ error: "non connecté" });
   return null;
 };
+// Suppression du compte, mot de passe à l'appui : la session seule peut être celle d'un appareil prêté. 403 et non 401, que le
+// site prend pour une session finie. Le calcul du mot de passe d'abord : rien ne change plus ensuite.
+app.delete("/api/auth/me", async (req, res) => {
+  const { username, password } = req.body ?? {};
+  if (!validCredentials(username, password)) {
+    return void res.status(400).json({ error: "mot de passe invalide" });
+  }
+  if (tooManyTries(req.ip ?? "")) {
+    return void res.status(429).json({ error: "trop d'essais" });
+  }
+  const proven = await login(db, username, password);
+  const user = ownerOf(req, res);
+  if (!user) return;
+  if (proven?.id !== user.id) {
+    return void res.status(403).json({ error: "mot de passe faux" });
+  }
+  deleteAccount(db, user.id);
+  res.clearCookie(COOKIE);
+  res.json({ ok: true });
+});
 // Sans `username` : page ouverte avant qu'il soit envoyé.
 app.post("/api/favorites", (req, res) => {
   const user = ownerOf(req, res, true);
@@ -1682,6 +1729,7 @@ function runAlerts() {
       db.exec("COMMIT"); // même après une erreur : ce qui est fait reste juste
     } catch (e) {
       db.exec("ROLLBACK"); // laissée ouverte, elle bloquerait toutes les suivantes
+      // deno-lint-ignore no-unsafe-finally -- voulu : sans COMMIT, cette erreur passe avant celle du contrôle
       throw e;
     }
   }

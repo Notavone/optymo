@@ -2,7 +2,7 @@
 // Calculs lourds hors du thread principal : node:sqlite est synchrone, et une requête longue y bloquait tout le serveur
 // (API et collecte). Connexion SQLite à part : en WAL, ses lectures n'attendent pas les écritures du collecteur.
 import { matchSnapshot } from "../shared/accuracy.ts";
-import { backtest, bucketOf, parisHour, summarize as summary } from "./backtest.ts";
+import { backtest, bucketOf, firstIndex, parisHour, summarize as summary } from "./backtest.ts";
 import { bikeBacktest, trainBikeMl } from "./bikeMl.ts";
 import { loadBikeObs, trainBikeModel } from "./bikePredictor.ts";
 import { shapesFromDb } from "./collector.ts";
@@ -66,7 +66,7 @@ export async function alignLines() {
 }
 
 // Backtest : testHours > 0, notés sur les N dernières heures, entraînés sur les `days` jours d'avant ;
-// sinon 70 % / 30 % de la période.
+// sinon 70 % / 30 % de la période. `optymo` : l'erreur de ses annonces sur la même période de test.
 export function runBacktest(days: number, testHours: number) {
   const r = db.prepare("SELECT MIN(arrived_at) AS a, MAX(arrived_at) AS b FROM arrivals WHERE arrived_at > ?")
     .get(minutesAgo(days * 1440 + testHours * 60)) as { a: string | null; b: string | null };
@@ -76,7 +76,8 @@ export function runBacktest(days: number, testHours: number) {
       ? Math.max(Date.parse(r.a), Date.parse(r.b) - testHours * 3600_000)
       : Date.parse(r.a) + 0.7 * (Date.parse(r.b) - Date.parse(r.a)),
   ).toISOString();
-  return backtest(db, shapesFromDb(db), r.a, split, r.b, timetable);
+  const optymo = accuracy(split, r.b < minutesAgo(30) ? r.b : minutesAgo(30));
+  return { ...backtest(db, shapesFromDb(db), r.a, split, r.b, timetable), optymo };
 }
 
 const ML_WINDOWS = [[0.4, 0.55], [0.55, 0.7], [0.7, 1]];
@@ -124,9 +125,9 @@ export function validateBikeMl(days: number) {
 
 // Erreur des estimations Optymo : arrivée réelle (détectée par GPS) - heure annoncée, sur les annonces faites entre
 // `since` et `until`. Seules les annonces relatives ("approche", "N min") à 30 min max, et dont l'issue est connue
-// (heure annoncée + 30 min dépassée), sont évaluées.
-// shortcut: charge toutes les annonces de la période en mémoire ; à passer en agrégats SQL si ça devient lent.
+// (heure annoncée + 30 min dépassée), sont évaluées. Lues page par page : 30 jours d'annonces prenaient 1,5 Go de mémoire.
 function accuracy(since: string, until: string) {
+  type Row = { stop_code: string; ligne: string; dest: string; fetched_at: string; eta_at: string };
   const rows = db.prepare(`
     SELECT stop_code, ligne, lower(destination) AS dest, fetched_at, eta_at
     FROM passages
@@ -134,7 +135,7 @@ function accuracy(since: string, until: string) {
       AND (raw LIKE '%approche%' OR raw LIKE '% min%')
       AND eta_at <= strftime('%Y-%m-%dT%H:%M:%fZ', fetched_at, '+30 minutes')
     ORDER BY stop_code, fetched_at, ligne, dest, rank`)
-    .all(since, until, minutesAgo(30)) as { stop_code: string; ligne: string; dest: string; fetched_at: string; eta_at: string }[];
+    .iterate(since, until, minutesAgo(30)) as Iterable<Row>;
 
   const arrivals = new Map<string, string[]>(); // "arrêt|ligne|destination" -> heures triées
   for (const a of db.prepare(
@@ -143,28 +144,17 @@ function accuracy(since: string, until: string) {
     const key = `${a.stop_code}|${a.ligne}|${a.dest}`;
     (arrivals.get(key) ?? arrivals.set(key, []).get(key)!).push(a.arrived_at);
   }
-  const firstAtOrAfter = (list: string[], t: string) => {
-    let lo = 0, hi = list.length;
-    while (lo < hi) {
-      const mid = (lo + hi) >> 1;
-      if (list[mid] < t) lo = mid + 1;
-      else hi = mid;
-    }
-    return lo;
-  };
 
   const groups = { all: new Map<string, number[]>(), bucket: new Map<string, number[]>(), hour: new Map<string, number[]>(), ligne: new Map<string, number[]>() };
   const add = (m: Map<string, number[]>, k: string, v: number) => (m.get(k) ?? m.set(k, []).get(k)!).push(v);
-  let matched = 0;
-  // Regroupe les lignes consécutives d'une même page (arrêt, relevé, ligne, destination) et les associe.
-  for (let i = 0; i < rows.length;) {
-    const r0 = rows[i];
-    let j = i;
-    while (j < rows.length && rows[j].stop_code === r0.stop_code && rows[j].fetched_at === r0.fetched_at &&
-      rows[j].ligne === r0.ligne && rows[j].dest === r0.dest) j++;
-    const group = rows.slice(i, j);
+  let predictions = 0, matched = 0;
+  // Annonces d'une même page (arrêt, relevé, ligne, destination), associées aux passages.
+  const score = (group: Row[]) => {
+    const r0 = group[0];
+    predictions += group.length;
     const list = arrivals.get(`${r0.stop_code}|${r0.ligne}|${r0.dest}`) ?? [];
-    const from = firstAtOrAfter(list, new Date(Date.parse(r0.fetched_at) - 60_000).toISOString());
+    const since = new Date(Date.parse(r0.fetched_at) - 60_000).toISOString();
+    const from = firstIndex(list, (at) => at >= since);
     const matches = matchSnapshot(group.map((r) => Date.parse(r.eta_at)), list.slice(from, from + group.length + 5).map(Date.parse));
     group.forEach((r, k) => {
       const actual = matches[k];
@@ -177,12 +167,21 @@ function accuracy(since: string, until: string) {
       add(groups.hour, parisHour(Date.parse(r.fetched_at)), errMin);
       add(groups.ligne, r.ligne, errMin);
     });
-    i = j;
+  };
+  let group: Row[] = [];
+  for (const r of rows) {
+    const same = group[0];
+    if (same && (r.stop_code !== same.stop_code || r.fetched_at !== same.fetched_at || r.ligne !== same.ligne || r.dest !== same.dest)) {
+      score(group);
+      group = [];
+    }
+    group.push(r);
   }
+  if (group.length) score(group);
   const summarize = (m: Map<string, number[]>) =>
     [...m.entries()].sort(([a], [b]) => a.localeCompare(b, "fr", { numeric: true })).map(([key, errs]) => ({ key, ...summary(errs)! }));
   return {
-    predictions: rows.length,
+    predictions,
     matched,
     overall: summary(groups.all.get("all") ?? []),
     byBucket: summarize(groups.bucket),
@@ -231,7 +230,7 @@ export function counts(days: number) {
   };
 }
 
-const jobs: Record<string, (...args: never[]) => unknown> = { counts, train, refreshTimetable, alignLines, runBacktest, accuracy, validateMl, validateBikeMl };
+const jobs: Record<string, (...args: never[]) => unknown> = { counts, train, refreshTimetable, alignLines, runBacktest, validateMl, validateBikeMl };
 
 // Une erreur est renvoyée à l'appelant au lieu de tuer le worker.
 self.onmessage = async ({ data: { id, kind, args } }: MessageEvent<{ id: number; kind: string; args: never[] }>) => {

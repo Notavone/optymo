@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { getJson, postJson } from "./api.ts";
+import { createListeners, getJson, postJson } from "./api.ts";
 
 /**
  * Notifications sur cet appareil. `unsupported` : navigateur incapable (ou `npm run dev`, sans service worker) ;
@@ -15,8 +15,7 @@ const supported = import.meta.env.PROD && "serviceWorker" in navigator && "PushM
 let state: PushState | undefined = supported
   ? undefined
   : isIos && !matchMedia("(display-mode: standalone)").matches ? "install" : "unsupported";
-const listeners = new Set<() => void>();
-const subscribe = (cb: () => void) => { listeners.add(cb); return () => { listeners.delete(cb); }; };
+const { notify, subscribe } = createListeners();
 export const useNotifications = () => useSyncExternalStore(subscribe, () => state);
 
 /** Abonnement actuel du navigateur, même si l'autorisation a été retirée depuis ; met `state` à jour. */
@@ -26,7 +25,7 @@ async function look(): Promise<PushSubscription | null> {
   const subscription = await registration?.pushManager.getSubscription() ?? null;
   const { permission } = Notification;
   state = permission === "denied" ? "denied" : subscription && permission === "granted" ? "on" : "off";
-  listeners.forEach((l) => l());
+  notify();
   return subscription;
 }
 

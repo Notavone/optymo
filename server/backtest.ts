@@ -57,6 +57,20 @@ export function summarize(errs: number[]) {
   };
 }
 
+/** Rang du premier élément à partir duquel `reached` est vrai, dans une liste triée (sa longueur s'il n'y en a aucun). */
+export function firstIndex<T>(list: T[], reached: (x: T) => boolean) {
+  let lo = 0, hi = list.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (reached(list[mid])) hi = mid;
+    else lo = mid + 1;
+  }
+  return lo;
+}
+
+// Passages notés au plus, environ 300 000 prévisions : sans limite, 30 jours occupaient le worker plus de 10 min.
+const MAX_TESTS = 10_000;
+
 type Pos = {
   pupitre: string;
   ligne: string;
@@ -76,6 +90,7 @@ type Pos = {
  * L'annonce d'un bus est retrouvée comme en direct, en alignant la page sur tous les bus de la ligne (`announcementsOf`).
  * `ml` = le modèle de médianes corrigé par le modèle ML (features.ts) appris sur la même période, avec le même
  * post-traitement ; ses variables ne voient que les passages finis avant chaque position.
+ * Au-delà de `MAX_TESTS` passages, une position sur n est notée, prise sur toute la période de test.
  * `nn` = la même chose avec un réseau de neurones (nn.ts), pour comparaison : jamais servi en direct. `withNn` = false
  * l'omet, son entraînement est le plus long.
  */
@@ -160,14 +175,20 @@ export function backtest(
       .map((r) => Date.parse(r.eta_at));
 
   const arrBy = Map.groupBy(allArr, (a) => a.pupitre);
+  /** Passages du bus dans les `minutes` avant sa position `p`. */
+  const passesBefore = (p: Pos, minutes: number) => {
+    const list = arrBy.get(p.pupitre) ?? [];
+    return list.slice(
+      firstIndex(list, (a) => a.t > p.t - minutes * 60_000),
+      firstIndex(list, (a) => a.t > p.t),
+    );
+  };
   const along = new Map<string, number | null>(); // cache projection "pupitre|t|shape"
   const alongOf = (p: Pos, shape: Shape) => {
     const ck = `${p.pupitre}|${p.t}|${shape.shape_id}`;
     if (!along.has(ck)) {
       // Dernier arrêt desservi, comme en direct (`locate` dans main.ts).
-      const last = arrBy.get(p.pupitre)?.findLast((a) =>
-        a.t <= p.t && a.t > p.t - 20 * 60_000 && a.course === p.course
-      );
+      const last = passesBefore(p, 20).findLast((a) => a.course === p.course);
       const after = last?.shape_id === shape.shape_id
         ? shape.stops.find((s) => s.code === last.stop_code)?.along
         : undefined;
@@ -181,52 +202,47 @@ export function backtest(
   const tripAt = (p: Pos, shape: Shape, al: number) => {
     const k = `${p.pupitre}|${p.t}`;
     if (!runs.has(k)) {
-      const passes = arrBy.get(p.pupitre)?.filter((a) =>
-        a.t <= p.t && a.t > p.t - 60 * 60_000
+      runs.set(
+        k,
+        blockTrip(timetable, passesBefore(p, 60), p.course, p.t),
       );
-      runs.set(k, blockTrip(timetable, passes ?? [], p.course, p.t));
     }
     return tripOn(timetable, runs.get(k)!, shape, al, p.t);
   };
 
-  // Autres bus vus à t (dernière position de moins de 5 min, comme en direct), placés sur le tracé de leur prochain
-  // passage : l'annonce d'un bus se retrouve en alignant la page sur tous ceux de sa ligne et destination.
-  const testBy = new Map<string, typeof test>();
-  for (const a of test) {
-    (testBy.get(a.pupitre) ?? testBy.set(a.pupitre, []).get(a.pupitre)!).push(
-      a,
-    );
-  }
+  // Bus d'une ligne et destination vus à t (dernière position de moins de 5 min, comme en direct), placés sur le tracé de leur
+  // prochain passage : l'annonce d'un bus se retrouve en alignant la page sur eux tous.
+  const testBy = Map.groupBy(test, (a) => a.pupitre);
   const seenCache = new Map<
-    number,
+    string,
     { p: Pos; shape: Shape; al: number; trip: Trip | null }[]
   >();
-  const seenAt = (t: number) => {
-    if (seenCache.has(t)) return seenCache.get(t)!;
+  const seenAt = ({ t, ligne, course }: Pos) => {
+    const key = `${t}|${ligne}|${course}`, known = seenCache.get(key);
+    if (known) return known;
     const out = [];
     for (const [pupitre, list] of positions) {
-      const p = list.findLast((x) => x.t <= t);
-      if (!p || p.t <= t - 5 * 60_000) continue;
-      const next = testBy.get(pupitre)?.find((a) =>
-        a.t >= p.t && a.course === p.course
-      );
-      const shape = next && next.t - p.t <= HORIZON_MS
-        ? shapes.get(next.shape_id)
-        : undefined;
+      const p = list[firstIndex(list, (x) => x.t > t) - 1];
+      if (
+        !p || p.t <= t - 5 * 60_000 || p.ligne !== ligne || p.course !== course
+      ) continue;
+      const later = testBy.get(pupitre) ?? [];
+      const next = later.slice(
+        firstIndex(later, (a) => a.t >= p.t),
+        firstIndex(later, (a) => a.t > p.t + HORIZON_MS),
+      ).find((a) => a.course === course);
+      const shape = shapes.get(next?.shape_id ?? "");
       const al = shape ? alongOf(p, shape) : null;
       if (shape && al !== null) {
         out.push({ p, shape, al, trip: tripAt(p, shape, al) });
       }
     }
-    seenCache.set(t, out);
+    seenCache.set(key, out);
     return out;
   };
   // Nos estimations à l'arrêt `stop` pour les autres bus de la ligne et destination de `p` (null : n'y vont pas).
   const othersTo = (model: Model, stop: string, p: Pos) =>
-    seenAt(p.t).filter((x) =>
-      x.p.pupitre !== p.pupitre && x.p.ligne === p.ligne &&
-      x.p.course === p.course
-    ).map((x) =>
+    seenAt(p).filter((x) => x.p.pupitre !== p.pupitre).map((x) =>
       predict(
         model,
         x.shape,
@@ -273,6 +289,9 @@ export function backtest(
   );
   const add = (m: Map<string, number[]>, k: string, v: number) =>
     (m.get(k) ?? m.set(k, []).get(k)!).push(v);
+  // Une position sur n, pas un passage sur n : deux passages éloignés n'ont aucune position en commun, et il fallait en
+  // calculer 10 fois plus pour noter autant de cas (30 jours).
+  const every = Math.ceil(test.length / MAX_TESTS);
   for (const a of test) {
     const shape = shapes.get(a.shape_id);
     const list = positions.get(a.pupitre);
@@ -288,6 +307,7 @@ export function backtest(
       list[k].t >= Math.max(a.t - HORIZON_MS, Date.parse(split));
       k--
     ) {
+      if (k % every) continue;
       const p = list[k];
       const al = alongOf(p, shape);
       if (al === null) continue;
@@ -303,6 +323,12 @@ export function backtest(
       const still = prev?.course === p.course && prev.lat === p.lat &&
         prev.lng === p.lng && next >= 0;
       const scheduled = tripAt(p, shape, al);
+      // Lues une fois pour tous les modèles : c'était un quart du temps de calcul.
+      const code = shape.stops[next]?.code;
+      const etas = etasAt(a.stop_code, p.fetched, shape.ligne, a.course);
+      const etasNext = still
+        ? etasAt(code, p.fetched, shape.ligne, a.course)
+        : [];
       for (const name of Object.keys(models)) {
         // La référence distance / vitesse reste brute : elle mesure l'apport de l'historique seul.
         const trip = name !== "baseline" ? scheduled : null;
@@ -313,19 +339,15 @@ export function backtest(
         if (!res) continue;
         let eta = res.eta;
         if (name !== "baseline") {
-          const code = shape.stops[next]?.code;
           eta = withOptymo(
             res.eta,
             p.t,
-            {
-              etas: etasAt(a.stop_code, p.fetched, shape.ligne, a.course),
-              others: othersTo(models[name], a.stop_code, p),
-            },
+            { etas, others: othersTo(models[name], a.stop_code, p) },
             still
               ? {
                 ours: predict(models[name], shape, al, p.t, next, trip, factor)!
                   .eta,
-                etas: etasAt(code, p.fetched, shape.ligne, a.course),
+                etas: etasNext,
                 others: othersTo(models[name], code, p),
               }
               : null,

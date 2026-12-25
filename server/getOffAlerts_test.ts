@@ -466,6 +466,7 @@ Deno.test("descente : rien n'arrive plus après une annulation ou un remplacemen
   b.db.exec("DELETE FROM getoff_alerts");
   followBus(b.db, b.id, b.see(2.1, 300), "D", served);
   b.run(300, 300);
+  Deno.mkdirSync("data", { recursive: true });
   const dir = Deno.makeTempDirSync({ dir: "data" });
   try {
     const vapid = loadVapid(`${dir}/vapid.json`);

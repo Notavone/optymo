@@ -6,7 +6,7 @@ Le serveur enregistre en continu les données publiques d'Optymo dans une base S
 
 Les itinéraires sont calculés par le serveur, sans service payant. L'adresse tapée est envoyée au géocodeur de l'IGN, et les lieux (commerces, écoles…) sont cherchés dans le navigateur ; la position de l'appareil ne va qu'à notre serveur, seulement si « Ma position » est choisie, et n'est enregistrée que pour un trajet régulier ou un lieu du compte.
 
-Sans compte : mode sombre, horaires des arrêts favoris hors ligne, partage d'un trajet, alertes « Partez maintenant » et « Descendez au prochain arrêt ». Avec un compte (pseudo et mot de passe) : lieux Maison et Travail, trajets réguliers et alertes des lignes favorites, sur tous ses appareils.
+Sans compte : mode sombre, horaires des arrêts favoris hors ligne, partage d'un trajet, alertes « Partez maintenant » et « Descendez au prochain arrêt ». Avec un compte (pseudo et mot de passe) : lieux Maison et Travail, trajets réguliers et alertes des lignes favorites, sur tous ses appareils. Le compte se supprime depuis sa page, avec tout ce qu'il contient.
 
 ## Prérequis
 
@@ -36,10 +36,12 @@ La variable d'environnement `OPTYMO_PORT` change le port du serveur ; lui donner
 
 | Commande | Rôle |
 | --- | --- |
-| `deno test --allow-read --allow-write=data --allow-env=ECE_KEYLOG` | tests du serveur et du code partagé |
+| `deno task test` | tests du serveur et du code partagé |
 | `deno lint` | analyse du code Deno |
 | `deno check server/main.ts` | vérification des types du serveur |
 | `npm run build` | vérification des types du site, puis construction |
+
+GitHub les lance toutes à chaque envoi (`.github/workflows/controles.yml`), sans rien déployer.
 
 ## Structure
 

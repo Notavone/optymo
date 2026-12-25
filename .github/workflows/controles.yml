@@ -1,0 +1,28 @@
+# À chaque envoi : analyse, types et tests du serveur, puis construction du site. Rien n'est déployé.
+name: Contrôles
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  serveur:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: 2.9.9 # comme le Dockerfile
+      - run: deno lint
+      - run: deno check server/main.ts server/worker.ts server/tripWorker.ts
+      - run: deno task test
+  site:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22 # comme le Dockerfile
+          cache: npm
+      - run: npm ci
+      - run: npm run build
