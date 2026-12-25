@@ -1,4 +1,4 @@
-// Horaires prévus gardés sur l'appareil pour s'afficher sans réseau : envoyés par `departures` (server/timetable.ts), lus par
+// Horaires prévus, affichés sans réseau (gardés sur l'appareil) ou sans bus en direct : envoyés par `departures` (server/timetable.ts), lus par
 // src/components/OfflineStop.tsx.
 
 /** Départs par ligne et destination. `at` en minutes : la première depuis 1970, les suivantes depuis la précédente (deux fois plus court). */

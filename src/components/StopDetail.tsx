@@ -5,7 +5,7 @@ import { type Arrival, type Arrivals, minutesTo } from "../lib/arrivals.ts";
 import { HttpError, type Line, type Next, nextUrl, postJson, time, useNow, usePoll } from "../lib/api.ts";
 import { useShownAlong } from "./BusMarker.tsx";
 import { StopLine } from "./LineStops.tsx";
-import OfflineStop from "./OfflineStop.tsx";
+import OfflineStop, { PlannedStop } from "./OfflineStop.tsx";
 import { href } from "../lib/route.ts";
 import { type Colors, Icon, LineBadge, secondary, Updated } from "./ui.tsx";
 
@@ -168,12 +168,19 @@ export default function StopDetail({ code, accessible, arrivals, lines, colors, 
           Optymo n'affiche aucun bus à cet arrêt en ce moment. Heures calculées d'après le GPS.
         </p>
       )}
-      {isSubStop(code) && (
+      {isSubStop(code) && rows.length > 0 && (
         <p className="rounded-md bg-azur-50 px-3 py-2 text-sm">
           Arrêt suburbain : Optymo n'y annonce pas de temps d'attente. Heures calculées d'après le GPS des bus en route.
         </p>
       )}
-      {rows.length === 0 && !searching && <p className="py-4 text-ardoise">{isSubStop(code) ? "Aucun bus en route vers cet arrêt pour le moment." : "Aucun bus annoncé à cet arrêt pour le moment."}</p>}
+      {rows.length === 0 && !searching && (
+        <>
+          <p className="rounded-md bg-or/20 px-3 py-2" role="status">
+            <b>Aucun bus en direct vers cet arrêt pour le moment.</b> Voici les horaires prévus, sans garantie que ces bus roulent.
+          </p>
+          <PlannedStop key={code} code={code} colors={colors} />
+        </>
+      )}
       {rows.length > 0 && (
         <>
           {/* Sur la carte d'un téléphone, la place va à la liste : les bus se voient déjà derrière. */}

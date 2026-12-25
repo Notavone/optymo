@@ -30,7 +30,7 @@ function FavoriteStop({ stop, colors, current }: { stop: Stop; colors: Colors; c
             {minutesTo(Date.parse(p.eta_at), now) || "< 1"} min
           </span>
         ))}
-        {predictions?.length === 0 && <span className="text-ardoise">Aucun bus en route</span>}
+        {predictions?.length === 0 && <span className="text-ardoise">Aucun bus en route, voir les horaires prévus</span>}
       </span>
     </a>
   );
@@ -74,11 +74,11 @@ function StopPage({ stop, lines, colors }: { stop: Stop; lines: Line[]; colors: 
       {!arrivals.offline && (
         <>
           <MiniMap stop={stop} lines={lines} buses={buses ?? []} coming={coming} colors={colors} />
-          <p className="max-w-prose text-sm text-ardoise">
+          {arrivals.rows.length > 0 && <p className="max-w-prose text-sm text-ardoise">
             Le grand chiffre est notre estimation, calculée d'après la position GPS du bus. {isSubStop(stop.code)
               ? "Elle ne couvre que les bus déjà en route."
               : "Elle couvre les bus en route et leur trajet suivant, après le terminus ; pour les départs d'après, seule l'annonce d'Optymo est connue."} Touchez un bus pour le suivre sur la carte.
-          </p>
+          </p>}
         </>
       )}
     </article>
