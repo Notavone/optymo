@@ -49,7 +49,7 @@ export type Next = {
 };
 export const nextUrl = (pupitre: string) => `/api/bus/${encodeURIComponent(pupitre)}/next`;
 export type Summary = { n: number; median: number; p90: number; bias: number; within2: number; early: number } | null;
-export type BacktestRow = { key: string; model: Summary; ml: Summary; baseline: Summary };
+export type BacktestRow = { key: string; model: Summary; ml: Summary; nn: Summary; baseline: Summary };
 export type Backtest = {
   from: string; split: string; to: string; trainSegments: number; testArrivals: number;
   overall: BacktestRow; byBucket: BacktestRow[]; byHour: BacktestRow[]; byLigne: BacktestRow[];

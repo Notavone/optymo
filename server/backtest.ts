@@ -6,9 +6,12 @@ import {
   type Ctx,
   delayIndex,
   mlFactor,
+  mlSamples,
+  nnFactor,
   paceFactor,
   paceIndex,
   paceObs,
+  trainBusNn,
   trainMl,
 } from "./features.ts";
 import {
@@ -16,6 +19,7 @@ import {
   loadArrivals,
   type Model,
   predict,
+  type SegmentFactor,
   stillStopIndex,
   trainModel,
 } from "./predictor.ts";
@@ -72,6 +76,8 @@ type Pos = {
  * L'annonce d'un bus est retrouvée comme en direct, en alignant la page sur tous les bus de la ligne (`announcementsOf`).
  * `ml` = le modèle de médianes corrigé par le modèle ML (features.ts) appris sur la même période, avec le même
  * post-traitement ; ses variables ne voient que les passages finis avant chaque position.
+ * `nn` = la même chose avec un réseau de neurones (nn.ts), pour comparaison : jamais servi en direct. `withNn` = false
+ * l'omet, son entraînement est le plus long.
  */
 export function backtest(
   db: Db,
@@ -80,14 +86,20 @@ export function backtest(
   split: string,
   to: string,
   timetable: Timetable | null = null,
+  withNn = true,
 ) {
   const trainArr = loadArrivals(db, from, split);
   const base = trainModel(trainArr, shapes);
   const ext = loadExternal(db, Date.parse(from));
-  const ml = trainMl(trainArr, shapes, timetable, ext, Date.parse(split));
+  const now = Date.parse(split);
+  const samples = mlSamples(trainArr, shapes, timetable, ext, now);
+  const ml = trainMl(trainArr, shapes, timetable, ext, now, samples);
+  const trained = withNn ? trainBusNn(samples) : null;
+  const nets = trained?.map((r) => r.net) ?? [];
   const models: Record<string, Model> = {
     model: base,
     ml: base,
+    ...(trained && { nn: base }),
     baseline: emptyModel(), // distance / vitesse fixe, pour mesurer l'apport de l'historique
   };
   const allArr = loadArrivals(db, from, to);
@@ -224,6 +236,31 @@ export function backtest(
         x.trip,
       )?.eta ?? null
     );
+  // Facteur de chaque segment pour une position, gardé d'un arrêt visé à l'autre : les heures de passage aux segments
+  // d'avant sont les mêmes. Un bus à la fois (`test` est trié par bus), pour la mémoire.
+  let factors = new Map<string, SegmentFactor>(), factorsBus = "";
+  const factorAt = (name: string, p: Pos, shape: Shape) => {
+    if (factorsBus !== p.pupitre) {
+      [factors, factorsBus] = [new Map(), p.pupitre];
+    }
+    const k = `${name}|${p.t}|${shape.shape_id}`, known = factors.get(k);
+    if (known) return known;
+    const bus = `${p.pupitre}|${p.course}`;
+    const corrected = name === "ml"
+      ? mlFactor(ml, ctx, shape, p.t, bus)
+      : name === "nn"
+      ? nnFactor(nets, ctx, shape, p.t, bus)
+      : undefined;
+    // Correction vide : le modèle de médianes à l'allure récente, comme en direct.
+    const f = corrected ?? paceFactor(ctx.pace, shape, p.t);
+    const seen: [start: number, factor: number][] = [];
+    const kept: SegmentFactor = (i, start) => {
+      if (seen[i]?.[0] !== start) seen[i] = [start, f(i, start)];
+      return seen[i][1];
+    };
+    factors.set(k, kept);
+    return kept;
+  };
   // Erreurs par modèle, par découpage ("all", délai, heure, ligne) puis par clé.
   const dims = ["all", "bucket", "hour", "ligne"] as const;
   const errors = Object.fromEntries(
@@ -269,10 +306,8 @@ export function backtest(
       for (const name of Object.keys(models)) {
         // La référence distance / vitesse reste brute : elle mesure l'apport de l'historique seul.
         const trip = name !== "baseline" ? scheduled : null;
-        const factor = name === "ml"
-          ? mlFactor(ml, ctx, shape, p.t, `${p.pupitre}|${p.course}`)
-          : name === "model"
-          ? paceFactor(ctx.pace, shape, p.t)
+        const factor = name !== "baseline"
+          ? factorAt(name, p, shape)
           : undefined;
         const res = predict(models[name], shape, al, p.t, target, trip, factor);
         if (!res) continue;
@@ -325,8 +360,9 @@ export function backtest(
       validLoss: ml.validLoss,
       baseLoss: ml.baseLoss,
     },
+    nn: trained?.map(({ net: _, ...r }) => r) ?? null,
     overall: rows("all")[0] ??
-      { key: "all", model: null, ml: null, baseline: null },
+      { key: "all", model: null, ml: null, nn: null, baseline: null },
     byBucket: rows("bucket"),
     byHour: rows("hour"),
     byLigne: rows("ligne"),

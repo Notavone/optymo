@@ -99,8 +99,8 @@ export const seeded =
   () => ((seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff) /
     0x7fffffff);
 
-const huberGrad = (r: number, d: number) => (r > d ? d : r < -d ? -d : r);
-const huberLoss = (
+export const huberGrad = (r: number, d: number) => (r > d ? d : r < -d ? -d : r);
+export const huberLoss = (
   r: number,
   d: number,
 ) => (Math.abs(r) <= d ? r * r / 2 : d * (Math.abs(r) - d / 2));

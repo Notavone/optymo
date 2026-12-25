@@ -8,6 +8,7 @@ import {
   predictGbm,
   trainGbm,
 } from "./ml.ts";
+import { type Nn, predictNn, trainNn } from "./nn.ts";
 import {
   type ArrivalRow,
   type Model,
@@ -294,20 +295,28 @@ export const emptyMl = (): MlModel => ({
   trainedAt: 0,
 });
 
+export type Samples = {
+  X: number[][]; // FEATURES
+  ids: string[][]; // ligne et segment, pour le réseau de neurones
+  y: number[];
+  w: number[];
+  order: number[];
+};
+
 /**
- * Entraîne la correction sur des passages triés par (pupitre, t).
+ * Échantillons d'entraînement tirés de passages triés par (pupitre, t), pour les arbres comme pour le réseau.
  * Chaque segment donne un échantillon par délai d'anticipation (0, 5, 10, 20 min) : variables vues à `début - délai`.
  * Médianes de référence (cible, allures, log_base) apprises sans le jour de l'échantillon (`dayFold`) : apprises avec,
  * elles incluent le temps à prévoir. Les segments sans historique hors de leur jour sont écartés (`paceObs`) : avec un
  * seul jour de données, le modèle reste vide et les prévisions sont celles des médianes.
  */
-export function trainMl(
+export function mlSamples(
   arrivals: ArrivalRow[],
   shapes: Map<string, Shape>,
   timetable: Timetable | null,
   ext: External,
   now: number,
-): MlModel {
+): Samples {
   const folds = Array.from(
     { length: FOLDS },
     (_, f) => trainModel(arrivals.filter((a) => dayFold(a.t) !== f), shapes),
@@ -317,6 +326,7 @@ export function trainMl(
   const delays = delayIndex(arrivals, shapes, timetable);
   const ctxs: Ctx[] = folds.map((model) => ({ model, pace, delays, ext }));
   const X: number[][] = [],
+    ids: string[][] = [],
     y: number[] = [],
     w: number[] = [],
     order: number[] = [];
@@ -331,11 +341,25 @@ export function trainMl(
           delay: delayAt(delays, obs.bus, q),
         }),
       );
+      ids.push([obs.ligne, obs.key]);
       y.push(obs.lr);
       w.push(Math.pow(0.5, (now - obs.end) / HALF_LIFE_MS));
       order.push(obs.end);
     }
   }
+  return { X, ids, y, w, order };
+}
+
+/** Entraîne la correction par arbres ; `samples` : déjà calculés, s'ils servent aussi au réseau. */
+export function trainMl(
+  arrivals: ArrivalRow[],
+  shapes: Map<string, Shape>,
+  timetable: Timetable | null,
+  ext: External,
+  now: number,
+  samples = mlSamples(arrivals, shapes, timetable, ext, now),
+): MlModel {
+  const { X, y, w, order } = samples;
   const r = trainGbm(X, y, w, order);
   return {
     gbm: r.model,
@@ -346,6 +370,41 @@ export function trainMl(
   };
 }
 
+// Le réseau reçoit l'heure en sinus et cosinus : 23 h 59 et 0 h 01 se suivent.
+const nnInput = ([hour, ...rest]: number[]) => [
+  Math.sin(hour * Math.PI / 12),
+  Math.cos(hour * Math.PI / 12),
+  ...rest,
+];
+
+/**
+ * Correction par réseaux de neurones (nn.ts), apprise sur les mêmes échantillons que les arbres. Backtest seulement.
+ * Moyenne de 3 réseaux au départ différent : seul, un réseau dépendait trop de son tirage.
+ */
+export function trainBusNn({ X, ids, y, w, order }: Samples) {
+  const inputs = X.map(nnInput);
+  return [1, 2, 3].map((seed) =>
+    trainNn(inputs, ids, y, w, order, [4, 8], seed)
+  );
+}
+
+/** Facteur de chaque segment d'une prévision faite à `t`, d'après la correction (log-ratio) `of` de ses variables. */
+const factorOf = (
+  c: Ctx,
+  shape: Shape,
+  t: number,
+  bus: string,
+  of: (x: number[], i: number) => number,
+): SegmentFactor => {
+  const st = { bus, delay: delayAt(c.delays, bus, t) };
+  return (i, start) => {
+    const x = segmentFeatures(c, shape, i, Math.max(start, t), t, st);
+    return Math.exp(
+      Math.max(-MAX_CORRECTION, Math.min(MAX_CORRECTION, of(x, i))),
+    );
+  };
+};
+
 /** Correction ML d'une prévision faite à `t` pour un bus sur `shape`, à passer à `predict`. */
 export function mlFactor(
   ml: MlModel,
@@ -355,14 +414,31 @@ export function mlFactor(
   bus: string,
 ): SegmentFactor | undefined {
   if (!ml.gbm.trees.length) return undefined;
-  const st = { bus, delay: delayAt(c.delays, bus, t) };
-  return (i, start) => {
-    const x = segmentFeatures(c, shape, i, Math.max(start, t), t, st);
-    return Math.exp(
-      Math.max(
-        -MAX_CORRECTION,
-        Math.min(MAX_CORRECTION, predictGbm(ml.gbm, x)),
-      ),
-    );
-  };
+  return factorOf(c, shape, t, bus, (x) => predictGbm(ml.gbm, x));
+}
+
+/** Même chose avec la moyenne des réseaux de neurones ; un réseau vide compte pour une correction nulle. */
+export function nnFactor(
+  nets: Nn[],
+  c: Ctx,
+  shape: Shape,
+  t: number,
+  bus: string,
+): SegmentFactor | undefined {
+  if (nets.every((n) => !n.theta.length)) return undefined;
+  return factorOf(
+    c,
+    shape,
+    t,
+    bus,
+    (x, i) => {
+      const input = nnInput(x);
+      const ids = [
+        shape.ligne,
+        `${shape.stops[i].code}|${shape.stops[i + 1].code}`,
+      ];
+      return nets.reduce((s, n) => s + predictNn(n, input, ids), 0) /
+        nets.length;
+    },
+  );
 }

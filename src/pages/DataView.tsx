@@ -6,16 +6,18 @@ import { VERSIONS } from "../../shared/versions.ts";
 
 const fmt = (n: number) => n.toLocaleString("fr-FR", { maximumFractionDigits: 1 });
 const signed = (n: number) => (Math.abs(n) < 0.05 ? "0" : `${n > 0 ? "+" : ""}${fmt(n)}`);
-// Optymo, la référence, en gris ; nos deux modèles en couleur (bleu et orange, distincts aussi pour les daltoniens).
+// Optymo, la référence, en gris ; nos modèles en couleur (bleu, orange et magenta, distincts aussi pour les daltoniens).
 const OPTYMO = "#8d99ab";
 const OURS = "var(--color-courbe)";
 const ML = "#e8742c";
-type SeriesKey = "optymo" | "ours" | "ml";
+const NN = "#cc3f8f";
+type SeriesKey = "optymo" | "ours" | "ml" | "nn";
 type Series = { key: SeriesKey; label: string; color: string };
 const SERIES: Series[] = [
   { key: "optymo", label: "Optymo", color: OPTYMO },
   { key: "ours", label: "Optymouais", color: OURS },
   { key: "ml", label: "Optymouais ML", color: ML },
+  { key: "nn", label: "Optymouais neurones", color: NN },
 ];
 
 type Metric = "median" | "p90" | "bias" | "within2" | "early";
@@ -32,7 +34,7 @@ const show = (v: number, m: Metric) => `${m === "bias" ? signed(v) : fmt(v)} ${u
 // Plus petit = meilleur, sauf la part de prévisions fiables ; pour le biais, c'est l'écart à zéro qui compte. Arrondi comme affiché : pas de vainqueur à égalité visible.
 const score = (s: Summary, m: Metric) => (s ? (m === "within2" ? -1 : 1) * Math.abs(Math.round(s[m] * 10)) : Infinity);
 
-type Row = { key: string; optymo: Summary; ours: Summary; ml: Summary };
+type Row = { key: string; optymo: Summary; ours: Summary; ml: Summary; nn: Summary };
 /** La série gagnante d'une ligne pour une métrique : strictement meilleure que les autres, et pas seule en lice. */
 const winner = (r: Row, m: Metric, series: Series[]) => {
   const s = series.map((x) => score(r[x.key], m));
@@ -49,6 +51,7 @@ function merge(optymo: Group[] = [], ours: BacktestRow[] = []): Row[] {
     optymo: optymo.find((g) => g.key === key) ?? null,
     ours: ours.find((r) => r.key === key)?.model ?? null,
     ml: ours.find((r) => r.key === key)?.ml ?? null,
+    nn: ours.find((r) => r.key === key)?.nn ?? null,
   }));
 }
 
@@ -97,17 +100,20 @@ function CompareSection({ title, note, keyLabel, label, rows, metric, series, lo
       {rows.length === 0 ? <p className="text-ardoise">{loading ? "Calcul en cours…" : "Pas encore de données."}</p> : (
         <>
           <Legend series={series} />
-          <ResponsiveContainer width="100%" height={240} className="mt-3">
-            <BarChart data={chart} barGap={2} barCategoryGap="22%" margin={{ top: 4, right: 0, bottom: 0, left: 0 }}>
-              <CartesianGrid vertical={false} stroke="var(--color-trait)" />
-              <XAxis dataKey="key" tickLine={false} axisLine={{ stroke: "var(--color-axe)" }} tick={tick} />
-              <YAxis width={58} tickLine={false} axisLine={false} tick={tick} tickFormatter={(v: number) => `${v.toLocaleString("fr-FR", { maximumFractionDigits: 2 })} ${unit(metric)}`} />
-              {metric === "bias" && <ReferenceLine y={0} stroke="var(--color-ardoise)" />}
-              <Tooltip cursor={{ fill: "var(--color-azur-50)" }} separator=" : "
-                formatter={(v, k) => [show(Number(v), metric), SERIES.find((x) => x.key === k)?.label]} />
-              {series.map((x) => <Bar key={x.key} dataKey={x.key} fill={x.color} maxBarSize={24} radius={[4, 4, 0, 0]} isAnimationActive={false} />)}
-            </BarChart>
-          </ResponsiveContainer>
+          {/* Sur téléphone, le graphique défile plutôt que d'avoir des barres d'un pixel. */}
+          <div className="mt-3 overflow-x-auto">
+            <ResponsiveContainer width="100%" minWidth={58 + 7 * chart.length * series.length} height={240}>
+              <BarChart data={chart} barGap={2} barCategoryGap="22%" margin={{ top: 4, right: 0, bottom: 0, left: 0 }}>
+                <CartesianGrid vertical={false} stroke="var(--color-trait)" />
+                <XAxis dataKey="key" tickLine={false} axisLine={{ stroke: "var(--color-axe)" }} tick={tick} />
+                <YAxis width={58} tickLine={false} axisLine={false} tick={tick} tickFormatter={(v: number) => `${v.toLocaleString("fr-FR", { maximumFractionDigits: 2 })} ${unit(metric)}`} />
+                {metric === "bias" && <ReferenceLine y={0} stroke="var(--color-ardoise)" />}
+                <Tooltip cursor={{ fill: "var(--color-azur-50)" }} separator=" : "
+                  formatter={(v, k) => [show(Number(v), metric), SERIES.find((x) => x.key === k)?.label]} />
+                {series.map((x) => <Bar key={x.key} dataKey={x.key} fill={x.color} maxBarSize={24} radius={[4, 4, 0, 0]} isAnimationActive={false} />)}
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
           <details className="mt-2">
             <summary className={summary}>Voir les chiffres</summary>
             <div className="overflow-x-auto">
@@ -146,8 +152,11 @@ function CompareSection({ title, note, keyLabel, label, rows, metric, series, lo
 function Overview({ row, baseline, metric, onMetric, series }: {
   row: Row; baseline: Summary; metric: Metric; onMetric: (m: Metric) => void; series: Series[];
 }) {
-  const cols = series.length === 3 ? "sm:grid-cols-[1fr_repeat(3,7.5rem)]" : "sm:grid-cols-[1fr_repeat(2,8.5rem)]";
+  // À quatre, les valeurs restent sous le texte jusqu'aux grands écrans : à côté, il n'aurait plus de place.
+  const four = series.length === 4;
+  const cols = four ? "sm:grid-cols-4 lg:grid-cols-[1fr_repeat(4,9.5rem)]" : series.length === 3 ? "sm:grid-cols-[1fr_repeat(3,7.5rem)]" : "sm:grid-cols-[1fr_repeat(2,8.5rem)]";
   const small = series.length === 3 ? "grid-cols-3" : "grid-cols-2";
+  const value = four ? "pl-7 lg:pl-0 lg:text-right" : "pl-7 sm:pl-0 sm:text-right";
   return (
     <section className={card}>
       <h3 className="text-xl">Les cinq indicateurs</h3>
@@ -159,7 +168,7 @@ function Overview({ row, baseline, metric, onMetric, series }: {
           return (
             <label key={m.key}
               className={`grid cursor-pointer gap-x-3 gap-y-2 rounded-md px-3 py-3 has-focus-visible:outline-3 has-focus-visible:outline-azur-600 ${small} ${cols} ${on ? "bg-azur-100" : "hover:bg-azur-50"}`}>
-              <span className="col-span-full flex gap-3 sm:col-span-1">
+              <span className={`col-span-full flex gap-3 ${four ? "lg:col-span-1" : "sm:col-span-1"}`}>
                 <input type="radio" name="metric" checked={on} onChange={() => onMetric(m.key)} className="mt-1 size-4 shrink-0 accent-azur-600 outline-none" />
                 <span>
                   <span className="block font-semibold">{m.label}</span>
@@ -170,9 +179,9 @@ function Overview({ row, baseline, metric, onMetric, series }: {
                 </span>
               </span>
               {series.map((x) => (
-                <span key={x.key} className="pl-7 sm:pl-0 sm:text-right">
-                  <span className="flex items-center gap-1.5 text-sm text-ardoise sm:justify-end">
-                    <span className="size-2.5 rounded-[3px]" style={{ background: x.color }} />{x.label}
+                <span key={x.key} className={value}>
+                  <span className={`flex items-center gap-1.5 text-sm text-ardoise ${four ? "lg:justify-end" : "sm:justify-end"}`}>
+                    <span className="size-2.5 shrink-0 rounded-[3px]" style={{ background: x.color }} />{x.label}
                   </span>
                   <span className="font-display text-2xl font-bold whitespace-nowrap">
                     <Best on={w === x.key}>{row[x.key] ? show(row[x.key]![m.key], m.key) : "–"}</Best>
@@ -436,10 +445,10 @@ function BusComparison({ days, stats }: { days: number; stats: Stats | null }) {
       </p>
     );
   }
-  const row: Row = { key: "all", optymo: acc?.overall ?? null, ours: bt.overall.model, ml: bt.overall.ml };
-  // Tant que la correction ML est vide, elle donne exactement nos chiffres : inutile de les afficher deux fois.
-  const mlEmpty = METRICS.every((m) => row.ml?.[m.key] === row.ours?.[m.key]);
-  const series = mlEmpty ? SERIES.filter((x) => x.key !== "ml") : SERIES;
+  const row: Row = { key: "all", optymo: acc?.overall ?? null, ours: bt.overall.model, ml: bt.overall.ml, nn: bt.overall.nn };
+  // Tant qu'une correction (ML ou neurones) est vide, elle donne exactement nos chiffres : inutile de les répéter.
+  const empty = SERIES.filter((x) => (x.key === "ml" || x.key === "nn") && METRICS.every((m) => row[x.key]?.[m.key] === row.ours?.[m.key]));
+  const series = SERIES.filter((x) => !empty.includes(x));
   const shared = { metric, series };
   const ml = stats?.ml;
   const hours = acc?.byHour.length ?? 0;
@@ -447,7 +456,7 @@ function BusComparison({ days, stats }: { days: number; stats: Stats | null }) {
   return (
     <>
       <section>
-        <p className="font-display text-3xl leading-tight font-bold text-balance sm:text-4xl">{verdict(row, series)}</p>
+        <p className="font-display text-3xl leading-tight font-bold text-balance sm:text-4xl">{/* Sans le réseau : personne ne voit ses prévisions. */ verdict(row, series.filter((x) => x.key !== "nn"))}</p>
         {hours > 0 && hours < 6 && (
           <p className="mt-3 max-w-prose rounded-md bg-or/20 px-3 py-2 text-sm">
             Résultat provisoire : les bus comparés ne couvrent que {hours} heure{hours > 1 ? "s" : ""} de la journée.
@@ -465,6 +474,10 @@ function BusComparison({ days, stats }: { days: number; stats: Stats | null }) {
             <li>
               <b className="font-semibold">Optymouais ML</b> : la même, corrigée par apprentissage automatique selon l'allure récente des bus,
               le retard sur l'horaire, la météo, le calendrier et les perturbations.
+            </li>
+            <li>
+              <b className="font-semibold">Optymouais neurones</b> : la même, corrigée par un petit réseau de neurones, qui apprend aussi les
+              habitudes de chaque ligne et de chaque tronçon. Il sert à la comparaison, jamais aux heures affichées sur le site.
             </li>
           </ul>
           <div className="mt-2 max-w-prose space-y-2 text-sm text-ardoise">
@@ -489,9 +502,9 @@ function BusComparison({ days, stats }: { days: number; stats: Stats | null }) {
             )}
           </div>
         </details>
-        {mlEmpty && (
+        {empty.length > 0 && (
           <p className="mt-1 max-w-prose text-sm text-ardoise">
-            Optymouais ML n'apparaît pas : faute d'historique suffisant sur cette période, il donne les mêmes chiffres que Optymouais.
+            Mêmes chiffres que Optymouais sur cette période, donc pas affiché : {empty.map((x) => x.label).join(", ")}.
           </p>
         )}
       </section>

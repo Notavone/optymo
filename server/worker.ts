@@ -94,7 +94,7 @@ export function validateMl(days: number) {
   type S = ReturnType<typeof summary>;
   const windows = ML_WINDOWS.map(([s, e]) => {
     const split = new Date(a + s * span).toISOString(), to = new Date(a + e * span).toISOString();
-    const bt = backtest(db, shapes, r.a!, split, to, timetable);
+    const bt = backtest(db, shapes, r.a!, split, to, timetable, false); // sans le réseau, qui ne sert pas en direct
     const optymo = accuracy(split, to);
     const pick = (row: Record<string, unknown> | undefined) => ({ model: (row?.model ?? null) as S, ml: (row?.ml ?? null) as S });
     return {

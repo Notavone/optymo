@@ -13,7 +13,7 @@ const root = resolve(import.meta.dirname!, "../../..");
 const WINDOWS = [[0.4, 0.55], [0.55, 0.7], [0.7, 1]]; // ML_WINDOWS de server/worker.ts, non importable : il ouvre la vraie base
 
 type Score = { n: number; median: number; p90: number; bias: number; within2: number; early: number } | null;
-type Row = { key: string; model: Score; ml: Score };
+type Row = { key: string; model: Score; ml: Score; nn?: Score }; // nn : absent avant le 2026-12-25
 type Result = { overall: Row; byBucket: Row[] };
 type Fenetre = { nom: string; de: string; split: string; a: string };
 type Job = { dir: string; db: string; from: string; split: string; to: string };
@@ -80,7 +80,7 @@ async function mainSim(dirs: string[], bases: string[], fenetres?: string) {
   console.log("Moyenne des tirages, avant → après (écart). Erreurs en minutes.");
   for (const nom of new Set(jobs.map((j) => j.nom))) {
     const ks = jobs.flatMap((j, k) => j.nom === nom ? [k] : []);
-    for (const m of ["model", "ml"] as const) {
+    for (const m of ["model", "ml", "nn"] as const) {
       const cells = (["p90", "median", "bias"] as const).map((c) => {
         const [x, y] = dirs.map((_, d) => mean(ks.map((k) => res[d * jobs.length + k].overall[m]?.[c] ?? NaN)));
         return `${c} ${x.toFixed(3)} → ${y.toFixed(3)}${c === "bias" ? "" : ` (${(100 * (y / x - 1)).toFixed(1)} %)`}`.padEnd(34);
@@ -125,11 +125,12 @@ async function main(...args: string[]) {
     const line = (cells: string[]) => console.log(cells.map((c, i) => c.padEnd([4, 6, 8][i] ?? 15)).join(" ").trimEnd());
     line(["fen.", "modèle", "délai", ...cols.map(([k]) => k)]);
     WINDOWS.forEach((_, i) => {
-      const row = (name: "model" | "ml", key: string, x?: Row, y?: Row) =>
-        line([`F${i + 1}`, name, key, ...cols.map(([k, d]) => [x, y].map((r) => r?.[name]?.[k].toFixed(d) ?? "-").join(" → "))]);
+      const row = (name: "model" | "ml" | "nn", key: string, x?: Row, y?: Row) =>
+        line([`F${i + 1}`, name, key, ...cols.map(([k, d]) => [x, y].map((r) => r?.[name]?.[k]?.toFixed(d) ?? "-").join(" → "))]);
       row("model", "tous", before[i].overall, after[i].overall);
       for (const y of after[i].byBucket) row("model", y.key, before[i].byBucket.find((x) => x.key === y.key), y);
       row("ml", "tous", before[i].overall, after[i].overall);
+      row("nn", "tous", before[i].overall, after[i].overall);
     });
   } finally {
     Deno.removeSync(tmp, { recursive: true });
