@@ -299,8 +299,12 @@ export function onePerKey<T>(job: (key: string) => Promise<T>) {
 
 const NO_SHAPE_MS = 3600_000;
 
-/** `onLines` : appelé quand des tracés ont été relus chez Optymo. */
-export function startCollector(db: Db, onLines: () => void = () => {}) {
+/** `onLines` : appelé quand des tracés ont été relus chez Optymo ; `onPositions` : après chaque lecture des positions, même en échec. */
+export function startCollector(
+  db: Db,
+  onLines: () => void = () => {},
+  onPositions: () => void = () => {},
+) {
   const shapesByLine = new Map<string, Shape[]>();
   const stops = arrets.map((a) => ({
     code: stopCode(a.src),
@@ -494,6 +498,7 @@ export function startCollector(db: Db, onLines: () => void = () => {}) {
     } catch (e) {
       console.error("positions:", (e as Error).message);
     }
+    onPositions();
   }
 
   // Dernière page lue par arrêt, même vide : une page vide ne laisse aucune ligne en base.

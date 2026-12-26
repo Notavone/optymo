@@ -15,7 +15,7 @@ const freePort = () => {
 
 async function withServer(
   seed: (db: ReturnType<typeof openDb>) => void,
-  job: (url: string) => Promise<void>,
+  job: (url: string, dbFile: string) => Promise<void>,
 ) {
   const dir = Deno.makeTempDirSync({ dir: "data", prefix: "test-" });
   Deno.mkdirSync(`${dir}/data`);
@@ -31,7 +31,7 @@ async function withServer(
       "--allow-read",
       "--allow-write=data",
       "--allow-env",
-      `--allow-net=0.0.0.0:${port},[::]:${port}`,
+      `--allow-net=0.0.0.0:${port},[::]:${port},127.0.0.1:${port}`,
       `${root}server/main.ts`,
     ],
     cwd: dir,
@@ -52,7 +52,7 @@ async function withServer(
       if (over || i > 200) throw new Error("le serveur ne démarre pas");
       await new Promise((r) => setTimeout(r, 200));
     }
-    await job(url);
+    await job(url, `${dir}/data/optymo.db`);
   } finally {
     if (!over) server.kill();
     await server.status;
@@ -106,7 +106,7 @@ function seed(db: ReturnType<typeof openDb>) {
 }
 
 Deno.test("routes : positions des chauffeurs, comptes et limites", async (t) => {
-  await withServer(seed, async (url) => {
+  await withServer(seed, async (url, dbFile) => {
     const call = async (
       method: string,
       path: string,
@@ -184,6 +184,39 @@ Deno.test("routes : positions des chauffeurs, comptes et limites", async (t) => 
       return r.cookie;
     };
     const lea = await account("lea"), tom = await account("tom");
+
+    await t.step(
+      "flux : un signalement de confiance arrive aussitôt",
+      async () => {
+        assertEquals(
+          (await call("GET", "/api/live?u=/api/auth/me")).status,
+          400,
+        );
+        const db = openDb(dbFile);
+        db.exec("UPDATE users SET trusted = 1 WHERE username = 'tom'");
+        db.close();
+        const r = await fetch(`${url}/api/live?u=/api/stops/c/predictions`);
+        assert(
+          r.headers.get("content-type")?.startsWith("text/event-stream"),
+        );
+        const reader = r.body!.pipeThrough(new TextDecoderStream()).getReader();
+        // Le 30 : premier attendu, le 10 est derrière lui.
+        const report = { pupitre: "30", present: true };
+        assertEquals(
+          (await call("POST", "/api/stops/c/reports", report, tom)).status,
+          200,
+        );
+        const late = setTimeout(() => reader.cancel(), 10_000);
+        let text = "";
+        while (!text.includes('"pupitre":"30"')) {
+          const { value, done } = await reader.read();
+          if (done) throw new Error("rien reçu");
+          text += value;
+        }
+        clearTimeout(late);
+        await reader.cancel();
+      },
+    );
 
     await t.step("sans compte : 401 ; compte d'un autre : 409", async () => {
       for (const [method, path, body] of writes) {

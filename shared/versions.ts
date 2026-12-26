@@ -104,6 +104,7 @@ const CHANGES: Change[] = [
   { type: "correction", date: "2026-12-25", text: "Vélos : la station RTTB, interdite au public, n'apparaît plus sur la carte ni dans les trajets" },
   { type: "correction", date: "2026-12-25", text: "Site plus rapide à ouvrir : pages et tracés des lignes compressés" },
   { type: "correction", date: "2026-12-26", text: "Itinéraires : le meilleur trajet d'abord, avec moins de marche, et des temps à pied et à vélo plus justes, montées comprises" },
+  { type: "correction", date: "2026-12-26", text: "Bus, arrêts et vélos : nouvelles données affichées dès leur réception, avec moins de requêtes" },
 ];
 
 /** Toutes les versions, la plus récente d'abord. */

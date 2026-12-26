@@ -59,6 +59,7 @@ import {
 import { detectDisruptions, loadExternal, serviceState } from "./external.ts";
 import { inDepot, onDuty, withoutTwin } from "./depots.ts";
 import { createLineAlerts, type LineAlert } from "./lineAlerts.ts";
+import { createLive } from "./live.ts";
 import {
   type Ctx,
   delayIndex,
@@ -140,6 +141,12 @@ const { recordStop, lastPages, feedReads, shapesByLine, reloadShapes } =
           shared.delete("lignes");
           refreshTimetable(); // chaque nuit, et relié aux tracés du jour
         }),
+    () => {
+      shared.delete("carte"); // sinon calculés avant ces positions
+      shared.delete("bus");
+      live.push();
+      live.pushPages();
+    },
   );
 const app = express();
 // Derrière Traefik (docker-compose.yml) : vraie IP des visiteurs et HTTPS, lus dans ses en-têtes. En accès direct, un
@@ -1282,7 +1289,7 @@ app.post("/api/stops/:code/reports", (req, res) => {
   const seen = shapesById().get(last?.shape_id ?? "");
   const rank = (c?: string) => seen?.stops.findIndex((s) => s.code === c) ?? -1;
   const shape = seen && rank(code) > rank(last?.stop_code) ? seen : me.shape;
-  addReport(
+  const weight = addReport(
     db,
     {
       stop_code: code,
@@ -1296,6 +1303,8 @@ app.post("/api/stops/:code/reports", (req, res) => {
     now,
   );
   shared.clear();
+  // Signaleur de confiance : montré à tous tout de suite, les autres au prochain relevé GPS.
+  if (weight === 1) live.push();
   res.json({ ok: true });
 });
 
@@ -1569,6 +1578,15 @@ app.get("/api/service", (_, res) => {
   if (service) return void res.json(service);
   res.status(503).json({ error: "état du service pas encore cherché" });
 });
+
+// Données en direct (live.ts). Le serveur s'appelle lui-même : ce qu'une route refuse ou cache l'est aussi dans le flux.
+const live = createLive(async (path) => {
+  const r = await fetch(`http://127.0.0.1:${port}${path}`, {
+    signal: AbortSignal.timeout(30_000),
+  });
+  return { status: r.status, text: await r.text() };
+});
+app.get("/api/live", live.open);
 
 // Notifications (notifications.ts), avec ou sans compte. Une route qui en a besoin retrouve l'appareil avec `deviceOf(db, req.body)`.
 let vapid: Vapid | null = null;

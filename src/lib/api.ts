@@ -1,4 +1,6 @@
 import { useEffect, useState } from "react";
+import { LIVE_RE } from "../../shared/live.ts";
+import { subscribe } from "./live.ts";
 
 export type LatLng = { lat: number | string; lng: number | string };
 /** `along` : distance (m) de l'arrêt le long de `path`. */
@@ -152,10 +154,13 @@ export function onReturn(f: () => void) {
   };
 }
 
+const LIVE_MS = 40_000; // le serveur envoie toutes les 30 s
+
 /**
  * Charge `url` puis la recharge toutes les `everyMs` (0 = une seule fois) ; `reload` la recharge tout de suite.
  * Au retour sur l'appli, recharge aussi des données périmées ou en erreur. `at` : heure du dernier chargement réussi.
  * Au changement d'adresse, `data` redevient null (sinon un arrêt afficherait les bus du précédent), sauf avec `keep`.
+ * Une route de `LIVE_RE` arrive par le flux (`live.ts`) : elle n'est redemandée que s'il se tait.
  */
 export function usePoll<T>(url: string | null, everyMs = 0, keep = false) {
   const [state, setState] = useState<{ url: string | null; data: T | null; at: number | null; error: string | null }>({ url: null, data: null, at: null, error: null });
@@ -164,21 +169,31 @@ export function usePoll<T>(url: string | null, everyMs = 0, keep = false) {
     if (!url) return;
     let latest = 0; // seule la dernière requête compte : une ancienne, coupée par la mise en veille, échoue après coup
     let started = 0; // 0 = à recharger dès le retour
+    let loaded = false, heard = 0; // `heard` : dernier message du flux
+    const fail = (e: unknown) => {
+      started = 0;
+      setState((s) => ({ url, ...(s.url === url || keep ? { data: s.data, at: s.at } : { data: null, at: null }), error: String((e as Error).message ?? e) }));
+    };
+    const show = (data: T) => { loaded = true; setState({ url, data, at: Date.now(), error: null }); };
     const load = () => {
       const n = ++latest;
       started = Date.now();
       // Délai un peu plus court que la période : sinon la requête suivante masquerait l'échec. Période d'une heure : délai ordinaire.
-      getJson<T>(url, everyMs && everyMs < 3600_000 ? everyMs - 2000 : undefined).then((data) => { if (n === latest) setState({ url, data, at: Date.now(), error: null }); })
-        .catch((e) => {
-          if (n !== latest) return;
-          started = 0;
-          setState((s) => ({ url, ...(s.url === url || keep ? { data: s.data, at: s.at } : { data: null, at: null }), error: String(e.message ?? e) }));
-        });
+      getJson<T>(url, everyMs && everyMs < 3600_000 ? everyMs - 2000 : undefined).then((data) => { if (n === latest) show(data); })
+        .catch((e) => { if (n === latest) fail(e); });
     };
     load();
     const off = onReturn(() => { if (!started || (everyMs && Date.now() - started >= everyMs)) load(); });
-    const id = everyMs ? setInterval(load, everyMs) : undefined;
-    return () => { latest = -1; off(); clearInterval(id); };
+    const id = everyMs ? setInterval(() => { if (Date.now() - heard > LIVE_MS) load(); }, everyMs) : undefined;
+    const leave = everyMs && LIVE_RE.test(url) ? subscribe(url, ({ status, data }) => {
+      if (status !== 200) return fail(new Error(`${status} ${url}`));
+      if (data === undefined && !loaded) return; // rien de neuf, mais notre premier chargement a échoué ou n'est pas fini
+      heard = started = Date.now();
+      if (data === undefined) return setState((s) => ({ ...s, at: heard, error: null }));
+      latest++; // une requête partie avant ne doit pas la remplacer
+      show(data as T);
+    }) : undefined;
+    return () => { latest = -1; off(); clearInterval(id); leave?.(); };
   }, [url, everyMs, keep, rev]);
   const fresh = state.url === url || (keep && url !== null);
   return { data: fresh ? state.data : null, at: fresh ? state.at : null, error: fresh ? state.error : null, reload: () => setRev((r) => r + 1) };

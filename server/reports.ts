@@ -47,7 +47,7 @@ const addArrival = (db: Db, r: Omit<Report, "present" | "weight">) =>
     "INSERT OR IGNORE INTO arrivals (pupitre, ligne, course, shape_id, stop_code, arrived_at) VALUES (?, ?, ?, ?, ?, ?)",
   ).run(r.pupitre, r.ligne, r.course, r.shape_id, r.stop_code, r.at);
 
-/** Enregistre un signalement ; la même réponse du même compte pour ce bus dans les 10 min ne compte qu'une fois. */
+/** Enregistre un signalement ; la même réponse du même compte pour ce bus dans les 10 min ne compte qu'une fois. Rend son poids, null s'il est ignoré. */
 export function addReport(
   db: Db,
   r: Omit<Report, "at" | "present" | "weight"> & { present: boolean },
@@ -59,7 +59,7 @@ export function addReport(
     userId !== null && db.prepare(
       "SELECT 1 FROM reports WHERE user_id = ? AND pupitre = ? AND stop_code = ? AND present = ? AND at > ?",
     ).get(userId, r.pupitre, r.stop_code, present, isoAt(now - REPEAT_MS))
-  ) return;
+  ) return null;
   const weight = weightOf(db, userId);
   db.prepare(`
     INSERT INTO reports (at, stop_code, pupitre, ligne, course, shape_id, present, user_id, weight)
@@ -75,6 +75,7 @@ export function addReport(
     weight,
   );
   if (r.present && weight === 1) addArrival(db, { ...r, at });
+  return weight;
 }
 
 /** Signalements depuis `since`, le plus fiable puis le plus récent en dernier. */
