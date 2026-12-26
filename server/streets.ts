@@ -1,6 +1,8 @@
+import type { Relief } from "./relief.ts";
 import { gap, type P, project, toLatLng, toXY, type Way } from "./roadMatch.ts";
 
-// Distances et trajets par les rues d'OpenStreetMap, à pied, en fauteuil et à vélo, pour les itinéraires.
+// Distances et trajets par les rues d'OpenStreetMap, à pied, en fauteuil et à vélo, pour les itinéraires. Une montée compte comme
+// des mètres de plus : les distances cherchées sont des mètres « équivalents à plat », différents dans les deux sens.
 
 export type Mode = "foot" | "wheel" | "bike";
 export type Point = { lat: number; lng: number };
@@ -17,6 +19,8 @@ export type Streets = {
   b: Uint32Array;
   len: Float64Array;
   access: Uint8Array;
+  slope: Float32Array; // pente de a vers b, 0 si elle est inconnue
+  climb: Record<Mode, number>; // mètres à plat que vaut un mètre de montée
   around: Lists; // tronçons par nœud
   grid: Lists & { x0: number; y0: number; cols: number; rows: number }; // tronçons par case de 100 m
   // Brouillon des recherches : une valeur ne compte que si seen = gen, ce qui évite de tout effacer à chaque appel.
@@ -29,6 +33,7 @@ export type Streets = {
 const FOOT = 1, BIKE_AB = 2, BIKE_BA = 4, WHEEL = 8; // à vélo : de a vers b, de b vers a
 // Voies ouvertes à pied avant `dropIslands` : toutes, et celles qu'un fauteuil ne peut pas prendre.
 const WAY = 16, BARRED = 32;
+const ALLEY = 64; // allée de parking ou d'accès à un bâtiment
 const MASK = {
   foot: FOOT,
   wheel: WHEEL,
@@ -38,6 +43,8 @@ const MASK = {
 };
 const CELL_M = 100;
 const MAX_ANCHOR_M = 300;
+/** Jusqu'où préférer une vraie rue à une allée située à `d` m : l'allée mène souvent à l'arrière du lieu, par un long détour. */
+const pastAlley = (d: number) => Math.min(2 * d, d + 30, MAX_ANCHOR_M);
 
 const NOT_STREET =
   /^(bus_stop|platform|proposed|construction|elevator|raceway|rest_area|services)$/;
@@ -51,9 +58,16 @@ const CYCLEWAYS = [
   "cycleway:both",
 ];
 
+/** Interdite aux voitures seulement : une voie de bus, ou une rue privée qui a un nom (zones d'activité). */
+const walkedAnyway = (t: Record<string, string>) =>
+  t.access === "no"
+    ? GRANTED.test(t.bus) || GRANTED.test(t.psv)
+    : !!t.name && /^(residential|service|unclassified)$/.test(t.highway);
+
 function onFoot(t: Record<string, string>) {
   if (GRANTED.test(t.foot)) return true;
-  if (CLOSED.test(t.foot) || CLOSED.test(t.access)) return false;
+  if (CLOSED.test(t.foot)) return false;
+  if (CLOSED.test(t.access) && !walkedAnyway(t)) return false;
   return !FAST.test(t.highway) || /^(yes|both|left|right)$/.test(t.sidewalk);
 }
 
@@ -135,34 +149,50 @@ function dropIslands(s: Streets, ab: number, ba: number) {
   });
 }
 
-/** Réseau des rues et chemins : les réponses d'Overpass mises bout à bout, elles partagent les mêmes nœuds. */
-export function buildStreets(ways: Way[]): Streets {
+/** Pont ou tunnel : les altitudes sont celles du sol, au-dessous ou au-dessus. */
+const offGround = (t: Record<string, string>) =>
+  [t.bridge, t.tunnel].some((v) => v && v !== "no");
+
+/**
+ * Réseau des rues et chemins : les réponses d'Overpass mises bout à bout, elles partagent les mêmes nœuds. Sans `relief`, tout
+ * est plat.
+ */
+export function buildStreets(
+  ways: Way[],
+  relief: Relief | null = null,
+  climb: Record<Mode, number> = { foot: 0, wheel: 0, bike: 0 },
+): Streets {
   const rank = new Map<number, number>(); // nœud OSM → rang
-  const xs: number[] = [], ys: number[] = [];
+  const xs: number[] = [], ys: number[] = [], zs: number[] = [];
   const as: number[] = [], bs: number[] = [];
-  const lens: number[] = [], rights: number[] = [];
+  const lens: number[] = [], rights: number[] = [], slopes: number[] = [];
   for (const { nodes, geometry, tags } of ways) {
     if (NOT_STREET.test(tags.highway)) continue;
     const [ab, ba] = byBike(tags);
     const walk = !onFoot(tags)
       ? 0
       : FOOT | WAY | (byWheel(tags) ? WHEEL : BARRED);
-    const right = walk | (ab ? BIKE_AB : 0) | (ba ? BIKE_BA : 0);
+    let right = walk | (ab ? BIKE_AB : 0) | (ba ? BIKE_BA : 0);
     if (!right) continue;
+    if (/^(driveway|parking_aisle)$/.test(tags.service)) right |= ALLEY;
+    const flat = offGround(tags);
     let last = -1;
     nodes.forEach((id, i) => {
       let n = rank.get(id);
       if (n === undefined) {
         rank.set(id, n = xs.length);
-        const [x, y] = toXY(geometry[i].lat, geometry[i].lon);
+        const { lat, lon } = geometry[i], [x, y] = toXY(lat, lon);
         xs.push(x);
         ys.push(y);
+        zs.push(relief?.(lat, lon) ?? 0);
       }
       if (i) {
         as.push(last);
         bs.push(n);
-        lens.push(gap([xs[last], ys[last]], [xs[n], ys[n]]));
+        const len = gap([xs[last], ys[last]], [xs[n], ys[n]]);
+        lens.push(len);
         rights.push(right);
+        slopes.push(flat ? 0 : (zs[n] - zs[last]) / len || 0); // NaN : altitude inconnue, ou longueur nulle
       }
       last = n;
     });
@@ -196,6 +226,8 @@ export function buildStreets(ways: Way[]): Streets {
     b,
     len: Float64Array.from(lens),
     access,
+    slope: Float32Array.from(slopes),
+    climb,
     around: group(x.length, (add) =>
       a.forEach((n, e) => {
         add(n, e);
@@ -215,18 +247,23 @@ export function buildStreets(ways: Way[]): Streets {
 
 const nodeAt = (s: Streets, n: number): P => [s.x[n], s.y[n]];
 
-/** Place un point sur la rue la plus proche ouverte à ce mode ; null s'il n'y en a pas à moins de 300 m. */
+/**
+ * Place un point sur la rue la plus proche ouverte à ce mode ; null s'il n'y en a pas à moins de 300 m. `nearest` : même une
+ * allée, sans lui préférer une vraie rue (voir `pastAlley`).
+ */
 export function anchor(
   s: Streets,
   mode: keyof typeof MASK,
   p: Point,
+  nearest = false,
 ): Anchor | null {
   const { start, items, x0, y0, cols, rows } = s.grid;
   const from = toXY(p.lat, p.lng);
   const cx = Math.floor(from[0] / CELL_M) - x0;
   const cy = Math.floor(from[1] / CELL_M) - y0;
   const mask = MASK[mode];
-  let best: Anchor | null = null, max = MAX_ANCHOR_M;
+  let best: Anchor | null = null, street: Anchor | null = null;
+  let max = MAX_ANCHOR_M; // au-delà, plus rien à trouver
   // Cases par anneaux autour du point : avant l'anneau r, tout ce qui est à moins de (r − 1) × 100 m a été vu.
   for (let r = 0; (r - 1) * CELL_M < max; r++) {
     for (let i = Math.max(0, cx - r); i <= Math.min(cols - 1, cx + r); i++) {
@@ -241,54 +278,77 @@ export function anchor(
             nodeAt(s, s.a[seg]),
             nodeAt(s, s.b[seg]),
           );
-          if (best ? d >= max : d > max) continue;
-          best = {
+          const alley = !nearest && s.access[seg] & ALLEY;
+          const before: Anchor | null = alley ? best : street;
+          if (d > max || (before && d >= before.d)) continue;
+          const found = {
             p: { lat: p.lat, lng: p.lng },
             seg,
             at: t * s.len[seg],
             q,
             d,
           };
-          max = d;
+          if (!alley) street = found;
+          if (!best || d < best.d) best = found;
+          max = best === street ? best.d : pastAlley(best.d);
         }
       }
     }
   }
-  return best;
+  return street && street.d <= max ? street : best;
 }
 
 // Écarts tolérés entre la rue où un lieu est placé et une voie plus proche. Un escalier : la précision des coordonnées. Un bout
 // de chemin isolé : souvent un trottoir que la carte ne relie pas à sa rue (jusqu'à 3,1 m aux arrêts, le 24/12/2026).
 const BARRED_GAP_M = 1, ISLAND_GAP_M = 5;
-/** En fauteuil : rien n'indique d'obstacle entre ce lieu et `wheel`, la rue où il est placé. */
-export function verified(s: Streets, wheel: Anchor | null) {
+/** En fauteuil : rien n'indique d'obstacle entre ce lieu et la première voie praticable, allée comprise. */
+export function verified(s: Streets, p: Point) {
+  const wheel = anchor(s, "wheel", p, true);
   if (!wheel) return false;
   const closer = (mode: "way" | "barred") =>
-    wheel.d - (anchor(s, mode, wheel.p)?.d ?? wheel.d);
+    wheel.d - (anchor(s, mode, p, true)?.d ?? wheel.d);
   return closer("barred") <= BARRED_GAP_M && closer("way") <= ISLAND_GAP_M;
 }
 
-type Rights = [ab: number, ba: number]; // droits à avoir pour suivre un tronçon de a vers b, et de b vers a
-const rightsOf = (mode: Mode, backwards: boolean): Rights =>
-  mode !== "bike"
-    ? [MASK[mode], MASK[mode]]
-    : backwards
-    ? [BIKE_BA, BIKE_AB]
-    : [BIKE_AB, BIKE_BA];
+/** Droits à avoir pour suivre un tronçon de a vers b, et de b vers a ; `climb` : voir `Streets`, négatif à rebours. */
+type Travel = { ab: number; ba: number; climb: number };
+const reversed = ({ ab, ba, climb }: Travel): Travel => ({
+  ab: ba,
+  ba: ab,
+  climb: -climb,
+});
+function travelOf(s: Streets, mode: Mode, backwards: boolean) {
+  const [ab, ba] = mode === "bike"
+    ? [BIKE_AB, BIKE_BA]
+    : [MASK[mode], MASK[mode]];
+  const travel = { ab, ba, climb: s.climb[mode] };
+  return backwards ? reversed(travel) : travel;
+}
+/** Mètres équivalents à plat d'un mètre du tronçon, de a vers b (`ahead`) ou de b vers a. */
+const rate = (s: Streets, seg: number, ahead: boolean, { climb }: Travel) =>
+  1 + Math.max(0, (ahead ? climb : -climb) * s.slope[seg]);
 
 /**
- * Bouts du tronçon que l'on peut rejoindre depuis un point, et leur distance (m). Avec les droits échangés : les bouts
- * d'où l'on peut arriver au point. Un point placé juste sur un bout y est déjà, quel que soit le sens de la rue.
+ * Bouts du tronçon que l'on peut rejoindre depuis un point, et leur distance (m). Avec `reversed` : les bouts d'où l'on
+ * peut arriver au point. Un point placé juste sur un bout y est déjà, quel que soit le sens de la rue.
  */
-function ends(s: Streets, { seg, at }: Anchor, [ab, ba]: Rights) {
+function ends(s: Streets, { seg, at }: Anchor, travel: Travel) {
   const rest = s.len[seg] - at, right = s.access[seg];
   return [
-    { node: s.a[seg], m: at, open: at === 0 || right & ba },
-    { node: s.b[seg], m: rest, open: rest === 0 || right & ab },
+    {
+      node: s.a[seg],
+      m: at * rate(s, seg, false, travel),
+      open: at === 0 || right & travel.ba,
+    },
+    {
+      node: s.b[seg],
+      m: rest * rate(s, seg, true, travel),
+      open: rest === 0 || right & travel.ab,
+    },
   ].filter((e) => e.open);
 }
-const endsTo = (s: Streets, to: Anchor, [ab, ba]: Rights) =>
-  ends(s, to, [ba, ab]);
+const endsTo = (s: Streets, to: Anchor, travel: Travel) =>
+  ends(s, to, reversed(travel));
 
 // File de priorité (tas binaire) : distances et nœuds, réutilisée d'une recherche à l'autre.
 const keys: number[] = [], queued: number[] = [];
@@ -328,13 +388,13 @@ function search(
   from: Anchor,
   to: (Anchor | null)[],
   maxM: number,
-  rights: Rights,
+  travel: Travel,
 ) {
   const { a, b, len, access, dist, prev, seen } = s;
   const { start, items } = s.around;
   const gen = ++s.gen, max = maxM - from.d;
   const goals = new Set(
-    to.flatMap((t) => t ? endsTo(s, t, rights).map((e) => e.node) : []),
+    to.flatMap((t) => t ? endsTo(s, t, travel).map((e) => e.node) : []),
   );
   keys.length = queued.length = 0;
   const reach = (node: number, d: number, before: number) => {
@@ -344,15 +404,16 @@ function search(
     prev[node] = before;
     push(d, node);
   };
-  for (const e of ends(s, from, rights)) reach(e.node, e.m, -1);
+  for (const e of ends(s, from, travel)) reach(e.node, e.m, -1);
   while (keys.length && goals.size) {
     const d = keys[0], node = pop();
     if (d > dist[node]) continue; // déjà atteint par un chemin plus court
     goals.delete(node);
     for (let k = start[node]; k < start[node + 1]; k++) {
       const e = items[k], forward = a[e] === node;
-      if (access[e] & rights[forward ? 0 : 1]) {
-        reach(forward ? b[e] : a[e], d + len[e], node);
+      if (access[e] & (forward ? travel.ab : travel.ba)) {
+        const m = len[e] * rate(s, e, forward, travel);
+        reach(forward ? b[e] : a[e], d + m, node);
       }
     }
   }
@@ -364,16 +425,19 @@ function arrive(
   from: Anchor,
   to: Anchor,
   maxM: number,
-  rights: Rights,
+  travel: Travel,
 ) {
-  const options = endsTo(s, to, rights)
+  const options = endsTo(s, to, travel)
     .filter((e) => s.seen[e.node] === s.gen)
     .map((e) => ({ m: s.dist[e.node] + e.m, last: e.node }));
   const ahead = to.at - from.at;
   if (
     to.seg === from.seg &&
-    (!ahead || s.access[to.seg] & rights[ahead > 0 ? 0 : 1])
-  ) options.push({ m: Math.abs(ahead), last: -1 });
+    (!ahead || s.access[to.seg] & (ahead > 0 ? travel.ab : travel.ba))
+  ) {
+    const m = Math.abs(ahead) * rate(s, to.seg, ahead > 0, travel);
+    options.push({ m, last: -1 });
+  }
   if (!options.length) return null;
   const { m, last } = options.reduce((x, y) => y.m < x.m ? y : x);
   const meters = from.d + m + to.d;
@@ -381,8 +445,8 @@ function arrive(
 }
 
 /**
- * Mètres par les rues de `from` à chaque point de `to`, écarts aux rues compris ; null au-delà de `maxM` ou sans chemin.
- * `backwards` : de chaque point vers `from`, ce qui diffère à vélo (sens uniques).
+ * Mètres équivalents à plat par les rues de `from` à chaque point de `to`, écarts aux rues compris ; null au-delà de `maxM` ou
+ * sans chemin. `backwards` : de chaque point vers `from`, ce qui diffère par les montées et, à vélo, par les sens uniques.
  */
 export function distances(
   s: Streets,
@@ -392,12 +456,12 @@ export function distances(
   maxM: number,
   backwards = false,
 ): (number | null)[] {
-  const rights = rightsOf(mode, backwards);
-  search(s, from, to, maxM, rights);
-  return to.map((t) => t && (arrive(s, from, t, maxM, rights)?.meters ?? null));
+  const travel = travelOf(s, mode, backwards);
+  search(s, from, to, maxM, travel);
+  return to.map((t) => t && (arrive(s, from, t, maxM, travel)?.meters ?? null));
 }
 
-/** Trajet le plus court de `from` à `to`, de même longueur que `distances` ; null au-delà de `maxM` ou sans chemin. */
+/** Le trajet compté par `distances`, et sa vraie longueur ; null au-delà de `maxM` (équivalents à plat) ou sans chemin. */
 export function route(
   s: Streets,
   mode: Mode,
@@ -405,15 +469,18 @@ export function route(
   to: Anchor,
   maxM: number,
 ): { meters: number; path: Point[] } | null {
-  const rights = rightsOf(mode, false);
-  search(s, from, [to], maxM, rights);
-  const end = arrive(s, from, to, maxM, rights);
+  const travel = travelOf(s, mode, false);
+  search(s, from, [to], maxM, travel);
+  const end = arrive(s, from, to, maxM, travel);
   if (!end) return null;
   const pts = [to.q];
   for (let n = end.last; n >= 0; n = s.prev[n]) pts.push(nodeAt(s, n));
   pts.push(from.q);
   return {
-    meters: end.meters,
+    meters: pts.reduce(
+      (m, p, i) => i ? m + gap(pts[i - 1], p) : m,
+      from.d + to.d,
+    ),
     path: [from.p, ...pts.reverse().map(toLatLng), to.p],
   };
 }

@@ -435,6 +435,17 @@ Deno.test("trajet régulier : bus en avance, raté ; « arriver à » n'est plus
   assert(b.textes.some((x) => x.endsWith("Arrivée vers 09:00.")));
 });
 
+Deno.test("trajet régulier : déjà en retard, le premier arrivé est pris, même s'il n'est pas en tête", async () => {
+  const b = banc("2026-12-23T03:00");
+  b.appareil("x");
+  b.enregistre({ arriveBy: true, time: "08:35" });
+  await b.avance("2026-12-23T08:09");
+  b.tt = horaire([COURSES[1], course("c", 545)]);
+  b.retouche = (x) => x.toReversed(); // la course de 9 h 05 d'abord, puis celle de 8 h 50
+  const out = await b.avance("2026-12-23T12:00");
+  assertEquals(out[0][2], "Nouveau départ à 08:40");
+});
+
 Deno.test("trajet régulier : compromis sans autre trajet, peu de recherches ; plus aucune une fois parti", async () => {
   const b = banc("2026-12-23T06:00");
   b.appareil("x");
@@ -706,6 +717,19 @@ Deno.test("trajet régulier : une correspondance serrée est évitée à peu de 
     "12-23T08:40",
   ]);
   assert(b.textes.every((x) => x.endsWith("Accès en fauteuil non garanti.")));
+
+  // 6 min de marche de plus : la correspondance serrée reste.
+  const c = banc("2026-12-23T07:00");
+  c.appareil("x");
+  c.enregistre();
+  c.retouche = ([x, y]) => [
+    serre(x, true, t("2026-12-23T08:55")),
+    { ...serre(y, false, t("2026-12-23T09:00")), walk: x.walk + 360 },
+  ];
+  assertEquals((await c.avance("2026-12-23T12:00")).map(([h]) => h), [
+    "12-23T08:00",
+    "12-23T08:10",
+  ]);
 });
 
 Deno.test("trajet régulier : saisies refusées, 10 par compte", () => {

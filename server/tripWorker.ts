@@ -37,6 +37,7 @@ import {
   tripWindow,
   withLive,
 } from "./journeys.ts";
+import { readRelief, refreshRelief, reliefDate } from "./relief.ts";
 import {
   downloadPaths,
   parseRoads,
@@ -63,20 +64,23 @@ import {
   unzip,
 } from "./timetable.ts";
 
-// Supposées, pas mesurées : un marcheur moyen, un vélo électrique en ville avec ses arrêts aux feux.
-const SPEED = { foot: 4.5 / 3.6, wheel: 4.5 / 3.6, bike: 15 / 3.6 }; // m/s
+// Vitesse et montée réglées ensemble sur les durées de Google Maps (27 trajets dans Belfort, le 25/12/2026) ; en fauteuil,
+// supposées comme à pied.
+const SPEED = { foot: 4.4 / 3.6, wheel: 4.4 / 3.6, bike: 17 / 3.6 }; // m/s à plat
+const CLIMB_S = { foot: 2.5, wheel: 2.5, bike: 2.5 }; // secondes de plus par mètre de montée
 const TAKE_MS = 2 * 60_000; // décrocher un vélo Optymo
 const DOCK_MS = 60_000; // et le raccrocher
 const DETOUR = 1.3; // chemin réel / vol d'oiseau, quand les rues manquent
 
-const TO_STOP_M = 2000; // marche maximale au départ et à l'arrivée
-const TO_STATION_M = 1500;
-const BETWEEN_M = 500; // et en cours de route
+// En mètres équivalents à plat (streets.ts) : une montée de 100 m en vaut 300 à pied et 1 200 à vélo.
+const TO_STOP_M = 2300; // marche maximale au départ et à l'arrivée
+const TO_STATION_M = 1700;
+const BETWEEN_M = 550; // et en cours de route
 const RIDE_MIN_M = 300; // en deçà, prendre un vélo est plus long que marcher
-const RIDE_MAX_M = 12_000;
-const WALK_MAX_M = 5000; // à pied de bout en bout, sauf si c'est le seul mode demandé
-const WALK_ONLY_MAX_M = 15_000;
-const OWN_MAX_M = 30_000;
+const RIDE_MAX_M = 14_000;
+const WALK_MAX_M = 5500; // à pied de bout en bout, sauf si c'est le seul mode demandé
+const WALK_ONLY_MAX_M = 18_000;
+const OWN_MAX_M = 41_000; // la plus grande : `street` s'en sert pour tous les modes
 
 type Spot = TripPoint & Record<Mode, Anchor | null> & { verified: boolean }; // `verified` : voir streets.ts
 type Station = Spot & { code: string; nom: string };
@@ -104,20 +108,26 @@ function spot(s: Streets | null, { lat, lng }: TripPoint): Spot {
     foot: at("foot"),
     wheel,
     bike: at("bike"),
-    verified: !!s && verified(s, wheel),
+    verified: !!s && verified(s, { lat, lng }),
   };
 }
 
-/** Mètres de `from` à chaque lieu par les rues, à vol d'oiseau majoré si elles manquent ; null au-delà de `max`. */
+/**
+ * Mètres (équivalents à plat) de `from` à chaque lieu par les rues, à vol d'oiseau majoré si elles manquent ; null au-delà de
+ * `max`. `backwards` : de chaque lieu à `from`.
+ */
 function metersTo(
   s: Streets | null,
   mode: Mode,
   from: Spot,
   to: Spot[],
   max: number,
+  backwards = false,
 ) {
   const a = from[mode];
-  const real = s && a ? distances(s, mode, a, to.map((x) => x[mode]), max) : [];
+  const real = s && a
+    ? distances(s, mode, a, to.map((x) => x[mode]), max, backwards)
+    : [];
   return to.map((x, i) => {
     if (s && a && x[mode]) return real[i];
     const m = DETOUR * haversineDistance(from.lat, from.lng, x.lat, x.lng);
@@ -127,43 +137,67 @@ function metersTo(
 // Arrondie : des fractions de ms, additionnées dans un autre ordre, faisaient arriver un trajet trop tard d'un cheveu.
 const ms = (mode: Mode, meters: number) =>
   Math.round(meters / SPEED[mode] * 1000);
-/** [rang, durée] des lieux à moins de `max` m à pied ou en fauteuil. */
+/** [rang, durée] des lieux à moins de `max` m à pied ou en fauteuil ; `backwards` : pour en venir. */
 const around = (
   s: Streets | null,
   from: Spot,
   to: Spot[],
   max: number,
   mode: Mode = "foot",
+  backwards = false,
 ): [number, number][] =>
-  metersTo(s, mode, from, to, max).flatMap((m, i) =>
+  metersTo(s, mode, from, to, max, backwards).flatMap((m, i) =>
     m === null ? [] : [[i, ms(mode, m)]]
   );
+/**
+ * Pareil, en cours de route : `Net` n'a qu'une durée pour l'aller et le retour.
+ * shortcut: moyenne des deux sens, fausse de la moitié de la montée ; une durée par sens dans `Net` si des correspondances en pente
+ * sont ratées.
+ */
+function nearby(s: Streets | null, a: Spot, to: Spot[], mode: Mode = "foot") {
+  const back = metersTo(s, mode, a, to, BETWEEN_M, true);
+  return metersTo(s, mode, a, to, BETWEEN_M).flatMap((
+    m,
+    i,
+  ): [number, number][] =>
+    m === null || back[i] === null ? [] : [[i, ms(mode, (m + back[i]) / 2)]]
+  );
+}
 
-/** Rues sur le disque, relues si l'un des deux fichiers a changé. Sans les chemins, les rues seules. */
+/** Rues sur le disque, relues si l'un des fichiers a changé. Sans les chemins, les rues seules ; sans les altitudes, à plat. */
 async function loadStreets(): Promise<Streets | null> {
   const files = [roadsOnDisk, pathsOnDisk];
   const dates = await Promise.all(files.map((f) => f.modified()));
   if (dates[0] === null) return null;
-  const key = dates.join();
+  const key = [...dates, await reliefDate()].join();
   if (streets?.key === key) return streets.value;
   try {
     const ways: Way[] = [];
     for (const [i, f] of files.entries()) {
       if (dates[i] !== null) ways.push(...parseRoads(await f.read()));
     }
-    streets = { key, value: buildStreets(ways) };
+    const climb = (mode: Mode) => CLIMB_S[mode] * SPEED[mode];
+    streets = {
+      key,
+      value: buildStreets(ways, await readRelief(), {
+        foot: climb("foot"),
+        wheel: climb("wheel"),
+        bike: climb("bike"),
+      }),
+    };
   } catch (e) {
     console.error("rues des trajets :", (e as Error).message);
   }
   return streets?.value ?? null;
 }
 
-/** Horaires, rues et tracés à jour. Les recherches se servent des anciens pendant ce temps, et n'attendent pas Overpass. */
+/** Horaires, rues et tracés à jour. Les recherches se servent des anciens pendant ce temps, et n'attendent ni Overpass ni l'IGN. */
 export async function prepare(tt: Timetable) {
   timetable = tt;
   await build();
   const before = streets?.key;
   await refreshRoads(pathsOnDisk, downloadPaths, Date.now());
+  await refreshRelief(Date.now());
   await loadStreets();
   if (streets?.key !== before) await build();
 }
@@ -207,9 +241,7 @@ async function build() {
   const between = (mode: Mode) =>
     stops.map((a, i) =>
       used.has(i)
-        ? around(s, a, stops, BETWEEN_M, mode).filter(([j]) =>
-          j !== i && used.has(j)
-        )
+        ? nearby(s, a, stops, mode).filter(([j]) => j !== i && used.has(j))
         : []
     );
   ready = {
@@ -221,7 +253,7 @@ async function build() {
     net: {
       foot: between("foot"),
       docks: stations.map((a) =>
-        around(s, a, stops, BETWEEN_M).filter(([j]) => used.has(j))
+        nearby(s, a, stops).filter(([j]) => used.has(j))
       ),
       ride: stations.map((a) =>
         metersTo(s, "bike", a, stations, RIDE_MAX_M).map((m) =>
@@ -275,9 +307,11 @@ export function trips(
   const runs = has.has("bus") ? runsIn(span) : [];
 
   const from = spot(s, q.from), to = spot(s, q.to);
-  const access = (p: Spot): Access => ({
-    stops: has.has("bus") ? around(s, p, stops, TO_STOP_M, onFoot) : [],
-    stations: has.has("velo") ? around(s, p, stations, TO_STATION_M) : [],
+  const access = (p: Spot, back: boolean): Access => ({
+    stops: has.has("bus") ? around(s, p, stops, TO_STOP_M, onFoot, back) : [],
+    stations: has.has("velo")
+      ? around(s, p, stations, TO_STATION_M, "foot", back)
+      : [],
   });
   const direct = (mode: Mode, max: number) => {
     const [m] = metersTo(s, mode, from, [to], max);
@@ -316,8 +350,8 @@ export function trips(
   const problem: Problem = {
     runs,
     net: q.wheelchair ? wheelNet : net,
-    from: access(from),
-    to: access(to),
+    from: access(from, false),
+    to: access(to, true),
     walk: direct(
       onFoot,
       modes.join() === "pied" ? WALK_ONLY_MAX_M : WALK_MAX_M,

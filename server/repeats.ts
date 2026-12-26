@@ -21,6 +21,7 @@ import {
   planOf,
   type State as AlertState,
 } from "./departAlerts.ts";
+import { UNSURE_MS } from "./journeys.ts";
 import { notify } from "./notifications.ts";
 import { listPlaces } from "./places.ts";
 import { isHoliday } from "./predictor.ts";
@@ -203,12 +204,19 @@ export function placeChanged(
   }
 }
 
-/** Le premier trajet que proposerait le site à cette heure, sauf si un autre évite une correspondance serrée à peu de frais. */
+/**
+ * Le premier trajet que proposerait le site à cette heure, sauf si un autre évite une correspondance serrée à peu de frais : ni
+ * beaucoup plus tard, ni avec plus de 5 min de marche en plus. `late` : on n'arrivera déjà plus à l'heure, donc au plus tôt.
+ */
 function choose(
   { trips }: TripAnswer,
   { at, arriveBy }: TripQuery,
   now: number,
+  late: boolean,
 ) {
+  const unsure = (t: Trip) => t.legs.some((l) => l.unsure);
+  const arrival = (t: Trip) => Date.parse(t.end) + (unsure(t) ? UNSURE_MS : 0);
+  if (late) trips = trips.toSorted((a, b) => arrival(a) - arrival(b));
   const wanted = Date.parse(at);
   const [best, ...others] = trips.filter((t) =>
     arriveBy
@@ -217,10 +225,10 @@ function choose(
   );
   const cost = (t: Trip) => arriveBy ? -Date.parse(t.start) : Date.parse(t.end);
   const tight = (t: Trip) => t.legs.some((l) => l.kind === "bus" && l.tight);
-  const unsure = (t: Trip) => t.legs.some((l) => l.unsure);
   return best && tight(best) &&
       others.find((t) =>
         !tight(t) && (unsure(best) || !unsure(t)) &&
+        t.walk <= best.walk + 5 * 60 &&
         cost(t) - cost(best) <= TIGHT_MS
       ) || best;
 }
@@ -301,7 +309,7 @@ export function createRepeatWatch(
         same?.plan !== row.plan || same.state !== row.state ||
         same.next_at !== row.next_at
       ) return null;
-      if (answer) return choose(answer, q, now);
+      if (answer) return choose(answer, q, now, plan.arriveBy && !arriveBy);
       next(clock() + MIN);
       return null;
     };

@@ -92,7 +92,7 @@ Deno.test("fauteuil : lieu sur un escalier ou un îlot, le bout de chemin jusqu'
     way([[10, 50, 3], [11, 90, 3]], { highway: "footway" }), // trottoir que la carte ne relie pas à la rue
     way([[12, 50, 20], [13, 90, 20]], { highway: "footway" }), // îlot loin de la rue
   ]);
-  const sur = (p: XY) => verified(s, anchor(s, "wheel", at(...p)));
+  const sur = (p: XY) => verified(s, at(...p));
   assertEquals(sur([100, 5]), true);
   assertEquals(sur([100, -60]), true); // en retrait de la rue, sans rien de plus proche
   assertEquals(sur([300, 0]), true); // au pied de l'escalier
@@ -102,7 +102,19 @@ Deno.test("fauteuil : lieu sur un escalier ou un îlot, le bout de chemin jusqu'
   assertEquals(sur([150, 50]), false);
   assertEquals(sur([70, 4]), true);
   assertEquals(sur([70, 20]), false);
-  assertEquals(verified(s, null), false); // aucune rue à moins de 300 m
+  assertEquals(sur([100, -400]), false); // aucune rue à moins de 300 m
+  // L'allée la plus proche compte, même si le trajet part de la rue d'à côté : coupée du réseau, puis reliée.
+  const allee = (nodes: [number, ...XY][]) =>
+    buildStreets([
+      way([[1, 0, 0], [2, 300, 0], [5, 600, 0]]),
+      way(nodes, { highway: "service", service: "driveway" }),
+    ]);
+  const coupee = allee([[3, 100, 55], [4, 200, 55]]);
+  assertEquals(anchor(coupee, "wheel", at(150, 35))?.seg, 0);
+  assertEquals(verified(coupee, at(150, 35)), false);
+  const reliee = allee([[2, 300, 0], [3, 200, 55], [4, 100, 55]]);
+  assertEquals(anchor(reliee, "wheel", at(150, 35))?.seg, 0);
+  assertEquals(verified(reliee, at(150, 35)), true);
 });
 
 Deno.test("sens unique : contresens cyclables, sens inversé et ronds-points", () => {
@@ -140,6 +152,20 @@ Deno.test("sens unique : un point au droit du carrefour part et arrive par toute
   assertEquals(meters(s, "bike", EAST, corner), 105);
 });
 
+Deno.test("lieu placé sur une vraie rue plutôt que sur une allée, si elle n'est pas beaucoup plus loin", () => {
+  const s = buildStreets([
+    way([[1, 0, 0], [2, 300, 0]]),
+    way([[1, 0, 0], [3, 0, 100]]),
+    way([[3, 0, 100], [4, 300, 100]], {
+      highway: "service",
+      service: "driveway",
+    }),
+  ]);
+  const y = (north: number) =>
+    Math.round(anchor(s, "foot", at(150, north))!.q[1] - toXY(47.62, 6.86)[1]);
+  assertEquals([y(30), y(60), y(64), y(66), y(100)], [0, 0, 0, 100, 100]);
+});
+
 Deno.test("droits de passage selon le mode", () => {
   const cases: [Record<string, string>, boolean, boolean][] = [ // à pied, à vélo
     [{ highway: "steps" }, true, false],
@@ -154,6 +180,11 @@ Deno.test("droits de passage selon le mode", () => {
     [{ access: "private" }, false, false],
     [{ access: "private", foot: "yes" }, true, false],
     [{ access: "no", bicycle: "designated" }, false, true],
+    [{ access: "no", bus: "yes" }, true, false],
+    [{ highway: "busway", access: "no", psv: "yes" }, true, false],
+    [{ access: "no", bus: "yes", foot: "no" }, false, false],
+    [{ access: "private", name: "Rue A" }, true, false],
+    [{ access: "private", name: "Rue A", highway: "footway" }, false, false],
     [{ highway: "trunk" }, false, false],
     [{ highway: "trunk", sidewalk: "both" }, true, false],
     [{ highway: "motorway_link" }, false, false],
@@ -216,7 +247,8 @@ Deno.test("route : part et arrive aux points d'origine, en passant par les carre
   const s = block({ oneway: "yes" });
   const from = place(s, "bike", [200, -10]), to = place(s, "bike", [100, -10]);
   const r = route(s, "bike", from, to, 5000)!;
-  assertEquals(r.meters, distances(s, "bike", from, [to], 5000)[0]);
+  const [m] = distances(s, "bike", from, [to], 5000);
+  assertAlmostEquals(r.meters, m!, 1e-6);
   const round = (p: { lat: number; lng: number }) => [
     Math.round((p.lng - 6.86) * 74_950),
     Math.round((p.lat - 47.62) * 111_195),
@@ -236,11 +268,35 @@ Deno.test("route : part et arrive aux points d'origine, en passant par les carre
   assertEquals(route(s, "bike", to, from, 5000)!.path.length, 4);
 });
 
+const CLIMB = { foot: 5, wheel: 5, bike: 17 };
+
+Deno.test("relief : seules les montées coûtent, dans le sens du trajet, sauf sur un pont ou sans altitude", () => {
+  const z = (_: number, lng: number) => (lng - 6.86) * 74_950 / 10; // 10 % vers l'est
+  const build = (tags = {}, relief = z) =>
+    buildStreets([way([[1, 0, 0], [2, 300, 0]], tags)], relief, CLIMB);
+  const s = build();
+  assertEquals(meters(s, "foot", WEST, EAST), 150); // 100 m et 10 m de montée
+  assertEquals(meters(s, "foot", EAST, WEST), 100);
+  assertEquals(meters(s, "foot", EAST, WEST, true), 150);
+  assertEquals(meters(s, "bike", [0, 0], EAST), 540);
+  const [from, to] = [place(s, "foot", WEST), place(s, "foot", EAST)];
+  assertAlmostEquals(route(s, "foot", from, to, 5000)!.meters, 100, 0.1); // vraie longueur
+  assertEquals(meters(build({ bridge: "viaduct" }), "foot", WEST, EAST), 100);
+  assertEquals(meters(build({ tunnel: "no" }), "foot", WEST, EAST), 150);
+  const unknown = build({}, (a, lng) => lng > 6.861 ? NaN : z(a, lng));
+  assertEquals(meters(unknown, "foot", WEST, EAST), 100);
+});
+
 /**
  * Calcul de référence : les points sont insérés dans leur rue la plus proche, puis Floyd-Warshall entre tous les nœuds.
- * Renvoie la distance de chaque point à chaque autre, Infinity sans chemin.
+ * Renvoie la distance de chaque point à chaque autre, Infinity sans chemin. `z` : altitude des carrefours.
  */
-function naive(ways: Way[], mode: Mode, points: XY[]) {
+function naive(
+  ways: Way[],
+  mode: "foot" | "bike",
+  points: XY[],
+  z: (lat: number, lng: number) => number,
+) {
   const ids = [...new Set(ways.flatMap((w) => w.nodes))];
   const n = ids.length + points.length;
   const d = Array.from(
@@ -254,6 +310,7 @@ function naive(ways: Way[], mode: Mode, points: XY[]) {
       b: toXY(b.lat, b.lon),
       ab: mode === "foot" || tags.oneway !== "-1",
       ba: mode === "foot" || tags.oneway !== "yes",
+      rise: z(b.lat, b.lon) - z(a.lat, a.lon),
       on: nodes.map((id, t) => ({ t, node: ids.indexOf(id) })),
     }));
   const offsets = points.map(([x, y], i) => {
@@ -264,12 +321,18 @@ function naive(ways: Way[], mode: Mode, points: XY[]) {
     first.street.on.push({ t: first.t, node: ids.length + i });
     return first.d;
   });
-  for (const { a, b, ab, ba, on } of streets) {
+  for (const { a, b, ab, ba, rise, on } of streets) {
     on.sort((u, v) => u.t - v.t);
     for (let i = 1; i < on.length; i++) {
-      const [u, v] = [on[i - 1], on[i]], m = (v.t - u.t) * gap(a, b);
-      if (ab || !m) d[u.node][v.node] = Math.min(d[u.node][v.node], m);
-      if (ba || !m) d[v.node][u.node] = Math.min(d[v.node][u.node], m);
+      const [u, v] = [on[i - 1], on[i]], part = v.t - u.t;
+      const cost = (up: number) =>
+        part * (gap(a, b) + CLIMB[mode] * Math.max(0, up));
+      if (ab || !part) {
+        d[u.node][v.node] = Math.min(d[u.node][v.node], cost(rise));
+      }
+      if (ba || !part) {
+        d[v.node][u.node] = Math.min(d[v.node][u.node], cost(-rise));
+      }
     }
   }
   for (let k = 0; k < n; k++) {
@@ -311,16 +374,19 @@ Deno.test("distances et route : identiques à un calcul naïf sur de petits rés
       const [x, y] = nodes[pick(nodes.length)];
       return [x + pick(200) - 100, y + pick(200) - 100];
     });
-    const s = buildStreets(ways);
+    // Un réseau sur deux est vallonné.
+    const z = (lat: number, lng: number) =>
+      round % 2 * (20 * Math.sin(lat * 1500) + 15 * Math.cos(lng * 900));
+    const s = buildStreets(ways, z, CLIMB);
     for (const mode of ["foot", "bike"] as const) {
-      const expected = naive(ways, mode, points);
+      const expected = naive(ways, mode, points, z);
       const anchors: Anchor[] = points.map((p) => place(s, mode, p));
       const same = (found: number | null, wanted: number, what: string) => {
         const where = `réseau ${round}, ${mode}, ${what}`;
         if (wanted > maxM) assertEquals(found, null, where);
         else {
           assert(found !== null, where);
-          assertAlmostEquals(found, wanted, 1e-6, where);
+          assertAlmostEquals(found, wanted, 1e-3, where); // pentes en float32
         }
         seen[wanted > maxM ? "far" : "found"]++;
       };
@@ -331,8 +397,10 @@ Deno.test("distances et route : identiques à un calcul naïf sur de petits rés
           same(there[j], expected[i][j], `${i} → ${j}`);
           same(back[j], expected[j][i], `${j} → ${i} à rebours`);
           const r = route(s, mode, from, to, maxM);
-          assertEquals(r?.meters ?? null, there[j]);
+          assertEquals(r === null, there[j] === null);
           if (!r) return;
+          if (round % 2) assert(r.meters <= there[j]! + 1e-3);
+          else assertAlmostEquals(r.meters, there[j]!, 1e-6);
           const xy = r.path.map((p) => toXY(p.lat, p.lng));
           const length = xy.reduce(
             (m, p, k) => k ? m + gap(xy[k - 1], p) : 0,

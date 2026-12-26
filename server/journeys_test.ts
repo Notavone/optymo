@@ -463,6 +463,82 @@ Deno.test("fauteuil : départ non vérifié, les bus connus passent encore devan
   ]]);
 });
 
+Deno.test("ordre : 10 min de marche en moins passent avant 6 min de gagnées, dans les deux sens de recherche", () => {
+  const partir = findJourneys(probleme([
+    course("a", "1", [[0, 13], [9, 23]]),
+    course("b", "2", [[1, 15], [9, 17]]),
+  ], { from: { stops: [[0, 2 * MIN], [1, 12 * MIN]], stations: [] } }));
+  assertEquals(partir.map((j) => [j.lines, ...minutes(j)]), [
+    ["1>", 9, 26],
+    ["2>", 1, 20],
+  ]);
+  const arriver = findJourneys(probleme([
+    course("a", "1", [[0, 10], [9, 20]]),
+    course("b", "2", [[0, 16], [8, 18]]),
+  ], {
+    to: { stops: [[9, 3 * MIN], [8, 13 * MIN]], stations: [] },
+    at: at(60),
+    arriveBy: true,
+  }));
+  assertEquals(arriver.map((j) => [j.lines, ...minutes(j)]), [
+    ["1>", 6, 23],
+    ["2>", 12, 31],
+  ]);
+});
+
+Deno.test("ordre : un bus qui part quand on serait déjà arrivé à pied passe après la marche", () => {
+  const essai = (depart: number, p: Partial<Problem> = {}) =>
+    findJourneys(probleme(
+      [course("a", "1", [[0, depart], [9, depart + 10]])],
+      { walk: 50 * MIN, pied: true, ...p },
+    )).map((j) => j.key.split("|")[0]).map((k) => k === "pied" ? k : "bus");
+  assertEquals(essai(50), ["bus", "pied"]); // départ à 46 min
+  assertEquals(essai(60), ["pied", "bus"]);
+  // « Arriver à » 9 h : à pied, on part à 8 h 10.
+  const arriver = { at: at(60), arriveBy: true };
+  assertEquals(essai(0, arriver), ["bus", "pied"]); // arrivée à 13 min
+  assertEquals(essai(-6, arriver), ["pied", "bus"]);
+});
+
+Deno.test("ordre : une longue marche passe après les bus suivants ; seul un vélo Optymo compte comme un bus", () => {
+  const bus = [10, 25, 40].map((m) =>
+    course(`${m}`, "1", [[0, m], [9, m + 12]])
+  );
+  const js = findJourneys(probleme(bus, { walk: 75 * MIN, pied: true }));
+  assertEquals(js.map((j) => j.lines), ["1>", "1>", "1>", ""]);
+  // Bus : arrivée à 13 min, avec 5 min de marche. Le vélo Optymo arrive 2 min après avec autant de marche ; le vélo personnel, 9 min
+  // après sans marcher : lui ne compte pas comme un bus.
+  const stops = {
+    from: { stops: [[0, 2 * MIN]], stations: [[0, MIN]] },
+    to: { stops: [[9, 3 * MIN]], stations: [[1, 4 * MIN]] },
+  } as Partial<Problem>;
+  const essai = (p: Partial<Problem>) =>
+    lignes(findJourneys(
+      probleme([course("a", "1", [[0, 4], [9, 10]])], { ...p, ...stops }),
+    ));
+  assertEquals(essai(VELO), ["1>", "bike>"]);
+  assertEquals(essai({ own: 22 * MIN }), ["own>", "1>"]);
+});
+
+Deno.test("un bus de plus pour 5 min de marche en moins et une arrivée plus tardive : pas proposé", () => {
+  const js = findJourneys(probleme([
+    course("a", "1", [[0, 10], [8, 20]]),
+    course("b", "2", [[8, 25], [9, 27]]),
+  ], { to: { stops: [[8, 7.5 * MIN], [9, 2.5 * MIN]], stations: [] } }));
+  assertEquals(lignes(js), ["1>"]);
+});
+
+Deno.test("fauteuil : 6 min de rue en plus ne font pas passer un accès inconnu devant un trajet sûr", () => {
+  const js = findJourneys(probleme([
+    fauteuil(course("a", "1", [[0, 10], [9, 20]]), null),
+    fauteuil(course("b", "2", [[1, 10], [9, 20]]), true),
+  ], {
+    from: { stops: [[0, 2 * MIN], [1, 8 * MIN]], stations: [] },
+    wheelchair: acces(),
+  }));
+  assertEquals(js.map((j) => [j.lines, j.unsure]), [["2>", 0], ["1>", 1]]);
+});
+
 const NOMS: Names = {
   stops: Array.from({ length: 10 }, (_, i) => `Arrêt ${i}`),
   stations: ["st_0", "st_1", "st_2"],

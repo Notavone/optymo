@@ -84,7 +84,7 @@ There is no Portainer stack in place, despite the README. Default commit: `main`
 
    ```bash
    ssh optymo "set -e; E=/opt/optymo/essai-$C; mkdir \$E; cd /opt/optymo/data
-   cp optymo-avant-$C.db \$E/optymo.db; cp gtfs.zip models.bin osm-roads.json osm-paths.json \$E/
+   cp optymo-avant-$C.db \$E/optymo.db; cp gtfs.zip models.bin osm-roads.json osm-paths.json \$E/; cp altitudes.bil \$E/ || true
    docker run -d --name optymo-essai --network none -v \$E:/app/data optymo:$C; sleep 60
    docker logs --tail 40 optymo-essai 2>&1"
    ssh optymo 'docker exec -i -w /tmp optymo-essai deno run --allow-net -' <<'JS'

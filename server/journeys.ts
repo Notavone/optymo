@@ -26,7 +26,7 @@ const ENOUGH = 6; // ... ou plus tard, tant qu'il y a moins de trajets en bus qu
 const MAX_WAIT_MS = 6 * 60 * MIN;
 const LONG_MS = 60 * MIN; // entre deux bus : proposé seulement s'il n'y a rien d'autre (la nuit entière, sinon)
 const STEP_MS = 4 * MIN; // au plus une recherche toutes les 4 min de départ : les lignes du centre passent sans arrêt
-const UNSURE_MS = 10 * MIN; // en fauteuil, retard compté (supposé) à un trajet dont un accès est inconnu : un trajet sûr passe devant
+export const UNSURE_MS = 10 * MIN; // en fauteuil, retard compté (supposé) à un trajet dont un accès est inconnu : un trajet sûr passe devant
 const REACH_MS = 4 * 60 * MIN; // courses examinées d'abord : celles des 4 heures suivantes
 const HORIZON_MS = 12 * 60 * MIN; // puis, s'il n'y a rien (nuit, dimanche), des 12 heures suivantes
 /** Période où chercher des bus et des vélos. */
@@ -663,12 +663,22 @@ export function remake(key: string, p: Problem, names: Names): Journey | null {
 }
 
 const doubt = (j: Journey) => j.unsure * UNSURE_MS;
-/** Classement (ms) : arriver tôt, ou partir tard ; puis durer peu, marcher peu, changer peu, sans correspondance serrée. */
+/**
+ * Pour choisir les trajets à garder (ms) : arriver tôt, ou partir tard ; puis durer peu, marcher peu, changer peu, sans
+ * correspondance serrée. `beaten` compte sur ces poids : celui qui en écarte un autre doit passer avant lui.
+ */
 const scoreOf = (j: Journey, p: Problem) =>
   (p.arriveBy ? -j.start : j.end) + 0.2 * (j.end - j.start) + 0.5 * j.walk +
   5 * MIN * j.buses + (j.tight ? 3 * MIN : 0) + doubt(j);
 
 const rides = (j: Journey) => j.buses + (j.bike ? 1 : 0);
+/**
+ * Ordre d'affichage (ms) : marcher y coûte trois fois plus, et prendre un vélo Optymo autant qu'un bus. Réglé sur la première
+ * proposition de Google Maps (26 trajets, le 25/12/2026), stable de 1,25 à 1,75 fois la marche. Rien de mesuré en fauteuil.
+ */
+const rankOf = (j: Journey, p: Problem) =>
+  scoreOf(j, p) + (p.wheelchair ? 0 : j.walk) +
+  (j.lines.includes("bike") ? 5 * MIN : 0);
 /**
  * `b` rend `a` inutile : ni plus tard, ni plus long, ni plus fatigant, sans demander un vélo que `a` n'utilise pas. Chaque
  * bus ou vélo de plus doit épargner une minute de trajet ou 5 min de marche : monter pour un arrêt, ou dépasser l'arrivée
@@ -694,7 +704,7 @@ function beaten(a: Journey, b: Journey, arriveBy: boolean) {
     (!b.tight || a.tight) && b.unsure <= a.unsure;
 }
 
-/** Trajets proposés, le plus tôt arrivé d'abord (« arriver à » : le plus tard parti) ; en fauteuil, les sûrs avec de l'avance. */
+/** Trajets proposés, le meilleur d'abord (`rankOf`). */
 export function findJourneys(p: Problem): Journey[] {
   const sp = spaceOf(p), found = new Map<string, Journey>();
   const t0 = p.arriveBy ? -p.at : p.at;
@@ -783,11 +793,16 @@ export function findJourneys(p: Problem): Journey[] {
       chosen.add(j);
     }
   }
-  return [...chosen].sort((a, b) =>
-    p.arriveBy
-      ? b.start - doubt(b) - a.start + doubt(a) || a.end - b.end
-      : a.end + doubt(a) - b.end - doubt(b) || b.start - a.start
-  );
+  // Après la marche : un bus qui part quand on serait déjà arrivé à pied.
+  const late = (j: Journey) =>
+    !!onFoot && onFoot.unsure <= j.unsure &&
+    (p.arriveBy ? j.end <= onFoot.start : j.start >= onFoot.end);
+  return [...chosen]
+    .map((j) => ({ j, late: Number(late(j)), rank: rankOf(j, p) }))
+    .sort((a, b) =>
+      a.late - b.late || a.rank - b.rank || a.j.key.localeCompare(b.j.key)
+    )
+    .map(({ j }) => j);
 }
 
 /** Le bus suivant qui va du même arrêt au même arrêt, si on rate la course `s`. */
