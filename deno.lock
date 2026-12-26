@@ -12,6 +12,7 @@
     "npm:@types/react@^19.3.4": "19.3.4",
     "npm:@vitejs/plugin-react@^6.3.1": "6.3.1_vite@8.4.5",
     "npm:express@^5.1.0": "5.1.0",
+    "npm:jsqr@^1.4.0": "1.4.0",
     "npm:leaflet@^1.9.4": "1.9.4",
     "npm:react-dom@^19.3.1": "19.3.1_react@19.3.1",
     "npm:react-leaflet@5": "5.0.0_leaflet@1.9.4_react@19.3.1_react-dom@19.3.1",
@@ -859,6 +860,9 @@
       "integrity": "sha512-AC/7JofJvZGrrneWNaEnJeOLUx+JlGt7tNa0wZiRPT4MY1wmfKjt2+6O2p2uz2+skll8OZZmJMNqeke7kKbNgQ==",
       "bin": true
     },
+    "jsqr@1.4.0": {
+      "integrity": "sha512-dxLob7q65Xg2DvstYkRpkYtmKm2sPJ9oFhrhmudT1dZvNFFTlroai3AWSpLey/w5vMcLBXRgOJsbXpdN9HzU/A=="
+    },
     "jwa@2.0.2": {
       "integrity": "sha512-mDU7wIfQ2BLa8FpQfK96Kj+yzTGklqQSVMv8lE4xxffUPtPU/IDPIAgvl+x8alQ0+/mqKmQYaQOHSB7WQO3HMg==",
       "dependencies": [
@@ -1373,6 +1377,7 @@
         "npm:@types/react-dom@^19.3.0",
         "npm:@types/react@^19.3.4",
         "npm:@vitejs/plugin-react@^6.3.1",
+        "npm:jsqr@^1.4.0",
         "npm:leaflet@^1.9.4",
         "npm:react-dom@^19.3.1",
         "npm:react-leaflet@5",

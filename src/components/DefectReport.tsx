@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { type BikeDefect, dateTime, HttpError, postJson, usePoll } from "../lib/api.ts";
 import { go, href } from "../lib/route.ts";
+import BikeScanner from "./BikeScanner.tsx";
 import { card, Icon, primary, secondary, textLink } from "./ui.tsx";
 
 const BIKE_RE = /^[\w-]{1,12}$/;
@@ -61,6 +62,7 @@ const sendMessage = (e: unknown) =>
 /** Signalement : on donne le numéro du vélo, puis on voit et on complète ses défauts. */
 export default function DefectReport({ bike }: { bike: string | null }) {
   const [input, setInput] = useState("");
+  const [scanning, setScanning] = useState(false);
   const value = input.trim();
   const valid = BIKE_RE.test(value);
   const wrong = value !== "" && !valid;
@@ -70,10 +72,10 @@ export default function DefectReport({ bike }: { bike: string | null }) {
     <form className={card} onSubmit={(e) => { e.preventDefault(); if (valid) go("velos", "signaler", value); }}>
       <h2 className="text-2xl">Quel vélo a un problème ?</h2>
       <p className="mt-1 text-ardoise">Vous verrez ce qui est déjà signalé et pourrez ajouter un défaut.</p>
-      <label htmlFor="bike-no" className="mt-5 mb-1.5 block font-semibold">Numéro inscrit sur le cadre</label>
+      <label htmlFor="bike-no" className="mt-5 mb-1.5 block font-semibold">Numéro inscrit sous le QR code</label>
       <div className="flex gap-2">
         {/* shortcut: clavier numérique, suppose des numéros sans lettres ; retirer inputMode sinon. */}
-        <input id="bike-no" value={input} onChange={(e) => setInput(e.target.value)} placeholder="1042"
+        <input id="bike-no" value={input} onChange={(e) => setInput(e.target.value)} placeholder="116022"
           inputMode="numeric" autoComplete="off" enterKeyHint="go"
           aria-invalid={wrong} aria-describedby="bike-no-hint"
           className="h-12 w-40 min-w-0 rounded-md border border-trait px-3 font-display text-2xl font-semibold placeholder:text-ardoise/60 aria-invalid:border-vide" />
@@ -82,6 +84,16 @@ export default function DefectReport({ bike }: { bike: string | null }) {
       <p id="bike-no-hint" className="mt-1.5 min-h-6 text-sm text-vide">
         {wrong && "Lettres et chiffres uniquement, 12 caractères au plus."}
       </p>
+      {/* Absent hors HTTPS : le navigateur n'y donne pas la caméra. */}
+      {"mediaDevices" in navigator && (
+        <button type="button" className={`${secondary} w-full sm:w-auto`} onClick={() => setScanning(true)}>
+          <Icon name="scanner" />Scanner le QR code
+        </button>
+      )}
+      {scanning && (
+        <BikeScanner onClose={() => setScanning(false)}
+          onFound={(found) => { setScanning(false); go("velos", "signaler", found); }} />
+      )}
     </form>
   );
 }

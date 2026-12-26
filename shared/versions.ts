@@ -105,6 +105,7 @@ const CHANGES: Change[] = [
   { type: "correction", date: "2026-12-25", text: "Site plus rapide à ouvrir : pages et tracés des lignes compressés" },
   { type: "correction", date: "2026-12-26", text: "Itinéraires : le meilleur trajet d'abord, avec moins de marche, et des temps à pied et à vélo plus justes, montées comprises" },
   { type: "correction", date: "2026-12-26", text: "Bus, arrêts et vélos : nouvelles données affichées dès leur réception, avec moins de requêtes" },
+  { type: "ajout", date: "2026-12-26", text: "Signaler un problème de vélo : son QR code peut être scanné au lieu de saisir le numéro" },
 ];
 
 /** Toutes les versions, la plus récente d'abord. */
