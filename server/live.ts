@@ -1,4 +1,5 @@
-import type { Request, Response } from "express";
+// Pas les types d'Express : dans les tests, ils remplacent ceux de node:sqlite par d'anciens, sans `backup` (simulate.ts).
+import type { ServerResponse } from "node:http";
 import { createGzip, type Gzip } from "node:zlib";
 import { LIVE_RE, MAX_LIVE } from "../shared/live.ts";
 
@@ -9,7 +10,11 @@ import { LIVE_RE, MAX_LIVE } from "../shared/live.ts";
 const MAX_STREAMS = 2000;
 const MAX_BACKLOG = 1_000_000; // octets en attente : l'appareil ne lit plus
 
-type Client = { out: Gzip; res: Response; sent: Map<string, string | null> }; // dernière réponse envoyée, par chemin
+type Client = {
+  out: Gzip;
+  res: ServerResponse;
+  sent: Map<string, string | null>;
+}; // dernière réponse envoyée, par chemin
 
 /** `get` : réponse de la route GET, calculée une fois pour tous les visiteurs. */
 export function createLive(
@@ -17,17 +22,22 @@ export function createLive(
 ) {
   const clients = new Set<Client>();
 
-  function open(req: Request, res: Response) {
-    const paths = [req.query.u ?? []].flat();
+  const refuse = (res: ServerResponse, status: number, error: string) =>
+    void res.writeHead(status, { "Content-Type": "application/json" })
+      .end(JSON.stringify({ error }));
+
+  /** `asked` : le ou les `u` de l'adresse. */
+  function open(asked: unknown, res: ServerResponse) {
+    const paths = [asked ?? []].flat();
     if (
       !paths.length || paths.length > MAX_LIVE ||
       !paths.every((p) => typeof p === "string" && LIVE_RE.test(p))
-    ) return void res.status(400).json({ error: "chemins invalides" });
+    ) return refuse(res, 400, "chemins invalides");
     if (clients.size >= MAX_STREAMS) {
-      return void res.status(503).json({ error: "trop de flux ouverts" });
+      return refuse(res, 503, "trop de flux ouverts");
     }
     // Compressé ici : un proxy qui le ferait pourrait retenir les petits messages.
-    res.set({
+    res.writeHead(200, {
       "Content-Type": "text/event-stream",
       "Content-Encoding": "gzip",
       "Cache-Control": "no-store",

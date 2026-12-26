@@ -1586,7 +1586,7 @@ const live = createLive(async (path) => {
   });
   return { status: r.status, text: await r.text() };
 });
-app.get("/api/live", live.open);
+app.get("/api/live", (req, res) => live.open(req.query.u, res));
 
 // Notifications (notifications.ts), avec ou sans compte. Une route qui en a besoin retrouve l'appareil avec `deviceOf(db, req.body)`.
 let vapid: Vapid | null = null;

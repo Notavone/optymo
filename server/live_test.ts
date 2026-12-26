@@ -1,5 +1,4 @@
 import { assertEquals } from "@std/assert";
-import type { Request, Response } from "express";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import type { LiveMessage } from "../shared/live.ts";
@@ -40,19 +39,9 @@ Deno.test("flux : nouveautés, erreurs et départs", async () => {
     await hold;
     return answer;
   });
-  // Le peu d'Express que lit le flux : le vrai demande un accès à l'environnement que la tâche `test` n'a pas.
   const server = createServer((req, res) => {
     const u = new URL(req.url!, "http://x").searchParams.getAll("u");
-    const like = Object.assign(res, {
-      status: (code: number) => Object.assign(res, { statusCode: code }),
-      json: (body: unknown) => res.end(JSON.stringify(body)),
-      set: (headers: Record<string, string>) =>
-        Object.entries(headers).forEach(([k, v]) => res.setHeader(k, v)),
-    });
-    live.open(
-      Object.assign(req, { query: { u } }) as unknown as Request,
-      like as unknown as Response,
-    );
+    live.open(u, res);
   }).listen(0, "127.0.0.1");
   await new Promise((r) => server.once("listening", r));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
