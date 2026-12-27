@@ -36,6 +36,7 @@ const PATHS = {
   attention: "M12 4 2.5 20h19L12 4Zm0 6v4.5m0 2.5h.01",
   cloche: "M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 2h-15l1.5-2ZM10 21h4",
   scanner: "M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4M8.5 8.5h7v7h-7z",
+  lampe: "M13 2.5 5 13.5h6l-1 8 8-11h-6l1-8Z",
 } as const;
 
 export function Icon({ name, className = "size-5" }: { name: keyof typeof PATHS; className?: string }) {

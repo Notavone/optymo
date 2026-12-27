@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { bikeFromQr } from "../../shared/bikeCode.ts";
-import { secondary } from "./ui.tsx";
+import { toggleClass } from "./TripSearch.tsx";
+import { Icon, secondary } from "./ui.tsx";
 
 // jsQR échoue à certaines tailles, différentes selon le cadrage (mesuré sur une photo du vélo 116022) : on les essaie tour à tour.
 const SIZES = [300, 400, 500, 600, 720];
@@ -13,6 +14,17 @@ export default function BikeScanner({ onFound, onClose }: { onFound: (bike: stri
   found.current = onFound;
   const [error, setError] = useState<string | null>(null);
   const [foreign, setForeign] = useState(false);
+  /** Lampe allumée ou éteinte, null si le navigateur ne sait pas la commander. */
+  const [torch, setTorch] = useState<boolean | null>(null);
+  const track = () => (video.current?.srcObject as MediaStream | null)?.getVideoTracks()[0];
+  // `torch` manque aux types du DOM. Lu une fois l'image affichée : Chrome ne l'annonce pas toujours avant.
+  const findTorch = () => {
+    const capabilities = track()?.getCapabilities?.() as { torch?: boolean } | undefined;
+    if (capabilities?.torch) setTorch((on) => on ?? false);
+  };
+  const switchTorch = () =>
+    track()?.applyConstraints({ advanced: [{ torch: !torch } as MediaTrackConstraintSet] })
+      .then(() => setTorch(!torch), () => setTorch(null));
 
   useEffect(() => {
     dialog.current?.showModal();
@@ -83,11 +95,16 @@ export default function BikeScanner({ onFound, onClose }: { onFound: (bike: stri
           <p className="my-3" role="status">
             {foreign ? "Ce QR code n'est pas celui d'un vélo Optymo. Visez celui du guidon." : "Placez le QR code du guidon dans le cadre."}
           </p>
-          <video ref={video} autoPlay muted playsInline aria-label="Image de la caméra"
+          <video ref={video} onPlaying={findTorch} autoPlay muted playsInline aria-label="Image de la caméra"
             className="aspect-square w-full rounded-md bg-brume object-cover" />
+          {torch !== null && (
+            <button type="button" aria-pressed={torch} className={`${toggleClass} mt-4 w-full`} onClick={switchTorch}>
+              <Icon name="lampe" />Lampe
+            </button>
+          )}
         </>
       )}
-      <button type="button" className={`${secondary} mt-4 w-full`} onClick={() => dialog.current?.close()}>
+      <button type="button" className={`${secondary} mt-2 w-full`} onClick={() => dialog.current?.close()}>
         {error ? "Fermer" : "Annuler"}
       </button>
     </dialog>
