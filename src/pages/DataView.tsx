@@ -506,8 +506,11 @@ function BusComparison({ days, stats }: { days: number; stats: Stats | null }) {
       </section>
 
       <Overview row={row} baseline={bt.overall.baseline} onMetric={setMetric} {...shared} />
-      <CompareSection {...shared} title="Selon l'attente" keyLabel="Attente" note="Plus le bus est loin, plus son arrivée est difficile à prévoir."
-        label={(k) => `${k.replace("-", " à ")} min`} rows={merge(optymo.byBucket, bt.byBucket)} />
+      {/* Le biais par attente annoncée : par attente réelle, les bus en avance tombent dans les tranches courtes, qui semblent toutes négatives. */}
+      <CompareSection {...shared} title="Selon l'attente" keyLabel={metric === "bias" ? "Attente annoncée" : "Attente réelle"}
+        note={metric === "bias" ? "Bus classés selon l'attente annoncée." : "Bus classés selon l'attente réelle : plus il est loin, plus son arrivée est difficile à prévoir."}
+        label={(k) => `${k.replace("-", " à ")} min`}
+        rows={metric === "bias" ? merge(optymo.byForecast, bt.byForecast) : merge(optymo.byBucket, bt.byBucket)} />
       <CompareSection {...shared} title="Selon l'heure" keyLabel="Heure" loading={!bt24 && !bt24Error} note="Dernières 24 h, la plus récente à droite."
         label={(k) => `${Number(k)} h`} rows={rolling24h(merge(bt24?.optymo.byHour, bt24?.byHour), bt24?.to)} />
       <CompareSection {...shared} title="Selon la ligne" keyLabel="Ligne" label={(k) => k} rows={merge(optymo.byLigne, bt.byLigne)} />

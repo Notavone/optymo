@@ -111,9 +111,9 @@ Deno.test("backtest : corrections vides (un seul jour appris) = mêmes chiffres 
   );
   const iso = (t: number) => new Date(t).toISOString();
   const start = Date.parse("2026-12-21T08:00:00Z"), min = 60_000;
-  // Un bus toutes les 10 min : 2 min par arrêt pendant 3 h, puis 3 min.
+  // Un bus toutes les 10 min : 2 min par arrêt pendant 3 h, puis 3,5 min.
   for (let b = 0; b < 30; b++) {
-    const t0 = start + b * 10 * min, pace = b < 18 ? 2 : 3;
+    const t0 = start + b * 10 * min, pace = b < 18 ? 2 : 3.5;
     for (let i = 0; i <= 10; i++) {
       const t = t0 + i * pace * min;
       arr.run(`p${b}`, `s${i}`, iso(t));
@@ -135,4 +135,9 @@ Deno.test("backtest : corrections vides (un seul jour appris) = mêmes chiffres 
   assert(model);
   assertEquals(ml, model);
   assertEquals(nn, model);
+  // Prévus à moins de 30 min mais passés après : comptés par attente prévue seulement.
+  const count = (rows: unknown) =>
+    (rows as { model: { n: number } }[]).reduce((s, r) => s + r.model.n, 0);
+  assertEquals(count(r.byBucket), (model as { n: number }).n);
+  assert(count(r.byForecast) > count(r.byBucket));
 });

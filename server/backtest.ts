@@ -91,6 +91,8 @@ type Pos = {
  * `ml` = le modèle de médianes corrigé par le modèle ML (features.ts) appris sur la même période, avec le même
  * post-traitement ; ses variables ne voient que les passages finis avant chaque position.
  * Au-delà de `MAX_TESTS` passages, une position sur n est notée, prise sur toute la période de test.
+ * `byForecast` classe par attente prévue, et non réelle : un bus en avance tombe dans une tranche réelle plus courte, ce qui
+ * suffit à rendre leur biais négatif (2026-12-26, 3-5 min : -0,23 par attente réelle, +0,19 par attente prévue).
  * `nn` = la même chose avec un réseau de neurones (nn.ts), pour comparaison : jamais servi en direct. `withNn` = false
  * l'omet, son entraînement est le plus long.
  */
@@ -278,7 +280,7 @@ export function backtest(
     return kept;
   };
   // Erreurs par modèle, par découpage ("all", délai, heure, ligne) puis par clé.
-  const dims = ["all", "bucket", "hour", "ligne"] as const;
+  const dims = ["all", "bucket", "forecast", "hour", "ligne"] as const;
   const errors = Object.fromEntries(
     Object.keys(models).map((
       n,
@@ -304,13 +306,22 @@ export function backtest(
     for (
       ;
       k >= 0 && list[k].course === a.course &&
-      list[k].t >= Math.max(a.t - HORIZON_MS, Date.parse(split));
+      list[k].t >= Math.max(a.t - 2 * HORIZON_MS, Date.parse(split));
       k--
     ) {
       if (k % every) continue;
       const p = list[k];
       const al = alongOf(p, shape);
       if (al === null) continue;
+      const scheduled = tripAt(p, shape, al);
+      // Passé après plus de 30 min : compte seulement dans `forecast`, s'il était prévu avant. Sans ces retards, le biais de la
+      // tranche 11-30 serait trop négatif. Les prévisions nettement plus longues sont écartées avant de lire les annonces.
+      const far = a.t - p.t > HORIZON_MS;
+      if (
+        far &&
+        (predict(base, shape, al, p.t, target, scheduled)?.eta ?? Infinity) >
+          p.t + HORIZON_MS * 4 / 3
+      ) continue;
       // Horizon réel (et non prévu) : les deux modèles sont notés sur les mêmes cas.
       const keys = {
         all: "all",
@@ -322,7 +333,6 @@ export function backtest(
       const next = stillStopIndex(shape, al, target);
       const still = prev?.course === p.course && prev.lat === p.lat &&
         prev.lng === p.lng && next >= 0;
-      const scheduled = tripAt(p, shape, al);
       // Lues une fois pour tous les modèles : c'était un quart du temps de calcul.
       const code = shape.stops[next]?.code;
       const etas = etasAt(a.stop_code, p.fetched, shape.ligne, a.course);
@@ -353,8 +363,14 @@ export function backtest(
               : null,
           ).eta;
         }
+        const err = (a.t - eta) / 60_000;
+        if (eta - p.t <= HORIZON_MS) {
+          const wait = bucketOf(Math.round((eta - p.t) / 60_000));
+          add(errors[name].forecast, wait, err);
+        }
+        if (far) continue;
         for (const d of dims) {
-          add(errors[name][d], keys[d], (a.t - eta) / 60_000);
+          if (d !== "forecast") add(errors[name][d], keys[d], err);
         }
       }
     }
@@ -386,6 +402,7 @@ export function backtest(
     overall: rows("all")[0] ??
       { key: "all", model: null, ml: null, nn: null, baseline: null },
     byBucket: rows("bucket"),
+    byForecast: rows("forecast"),
     byHour: rows("hour"),
     byLigne: rows("ligne"),
   };

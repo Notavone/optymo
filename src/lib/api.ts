@@ -54,11 +54,11 @@ export type Summary = { n: number; median: number; p90: number; bias: number; wi
 export type BacktestRow = { key: string; model: Summary; ml: Summary; nn: Summary; baseline: Summary };
 export type Backtest = {
   from: string; split: string; to: string; trainSegments: number; testArrivals: number;
-  overall: BacktestRow; byBucket: BacktestRow[]; byHour: BacktestRow[]; byLigne: BacktestRow[];
+  overall: BacktestRow; byBucket: BacktestRow[]; byForecast: BacktestRow[]; byHour: BacktestRow[]; byLigne: BacktestRow[];
   optymo: Accuracy; // ses annonces sur la même période de test
 } | null;
 export type Group = { key: string } & NonNullable<Summary>;
-export type Accuracy = { predictions: number; matched: number; overall: Summary; byBucket: Group[]; byHour: Group[]; byLigne: Group[] };
+export type Accuracy = { predictions: number; matched: number; overall: Summary; byBucket: Group[]; byForecast: Group[]; byHour: Group[]; byLigne: Group[] };
 /** Passages en avance, à l'heure et en retard sur l'horaire officiel, par ligne ou heure de Paris. */
 export type Punctuality = { key: string; early: number; ok: number; late: number };
 export type Stats = {

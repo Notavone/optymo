@@ -107,6 +107,7 @@ const CHANGES: Change[] = [
   { type: "correction", date: "2026-12-26", text: "Bus, arrêts et vélos : nouvelles données affichées dès leur réception, avec moins de requêtes" },
   { type: "ajout", date: "2026-12-26", text: "Signaler un problème de vélo : son QR code peut être scanné au lieu de saisir le numéro" },
   { type: "correction", date: "2026-12-27", text: "Scan du QR code d'un vélo : la lampe du téléphone peut être allumée, si le navigateur le permet" },
+  { type: "correction", date: "2026-12-27", text: "Page Données : le biais selon l'attente est classé par attente annoncée ; par attente réelle, les bus en avance le faussaient" },
 ];
 
 /** Toutes les versions, la plus récente d'abord. */

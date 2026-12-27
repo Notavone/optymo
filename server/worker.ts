@@ -145,7 +145,7 @@ function accuracy(since: string, until: string) {
     (arrivals.get(key) ?? arrivals.set(key, []).get(key)!).push(a.arrived_at);
   }
 
-  const groups = { all: new Map<string, number[]>(), bucket: new Map<string, number[]>(), hour: new Map<string, number[]>(), ligne: new Map<string, number[]>() };
+  const groups = { all: new Map<string, number[]>(), bucket: new Map<string, number[]>(), forecast: new Map<string, number[]>(), hour: new Map<string, number[]>(), ligne: new Map<string, number[]>() };
   const add = (m: Map<string, number[]>, k: string, v: number) => (m.get(k) ?? m.set(k, []).get(k)!).push(v);
   let predictions = 0, matched = 0;
   // Annonces d'une même page (arrêt, relevé, ligne, destination), associées aux passages.
@@ -164,6 +164,7 @@ function accuracy(since: string, until: string) {
       // Délai réel, comme le backtest : Optymo et notre modèle sont classés de la même façon.
       add(groups.all, "all", errMin);
       add(groups.bucket, bucketOf(Math.round((actual - Date.parse(r.fetched_at)) / 60_000)), errMin);
+      add(groups.forecast, bucketOf(Math.round((Date.parse(r.eta_at) - Date.parse(r.fetched_at)) / 60_000)), errMin);
       add(groups.hour, parisHour(Date.parse(r.fetched_at)), errMin);
       add(groups.ligne, r.ligne, errMin);
     });
@@ -185,6 +186,7 @@ function accuracy(since: string, until: string) {
     matched,
     overall: summary(groups.all.get("all") ?? []),
     byBucket: summarize(groups.bucket),
+    byForecast: summarize(groups.forecast),
     byHour: summarize(groups.hour),
     byLigne: summarize(groups.ligne),
   };
