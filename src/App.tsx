@@ -6,15 +6,19 @@ import DataView from "./pages/DataView.tsx";
 import MapView from "./pages/MapView.tsx";
 import { useKeepTimetable } from "./lib/offline.ts";
 import { dismissRefused, useRefused } from "./lib/favorites.ts";
+import { isFollowed, useFollowed } from "./lib/followed.ts";
 import { href, type Tab, TABS, useRoute } from "./lib/route.ts";
 import StopView from "./pages/StopView.tsx";
 import { restart, useUpdateReady } from "./lib/update.ts";
+import FollowBar from "./components/FollowBar.tsx";
 import { type Colors, Icon, primary } from "./components/ui.tsx";
 import { VERSIONS } from "../shared/versions.ts";
 
 export default function App() {
   const { tab, parts } = useRoute();
   const refused = useRefused();
+  const followed = useFollowed();
+  const onTrip = tab === "carte" && parts[0] === "trajet" && isFollowed(followed, parts.slice(1));
   const updateReady = useUpdateReady();
   const [later, setLater] = useState(false);
   // Relus chaque heure : Optymo change parfois leurs numéros dans la nuit, et une page restée ouverte ne placerait plus les bus.
@@ -50,6 +54,7 @@ export default function App() {
         {tab === "donnees" && <DataView />}
         {tab === "compte" && <AccountView page={parts[0]} lines={lines} colors={colors} />}
       </main>
+      {followed && !onTrip && <FollowBar key={followed.parts[3]} followed={followed} />}
       <div role="status">
         {updateReady && !later && (
           <div className="flex items-center gap-2 border-t border-trait bg-surface py-1 pr-2 pl-4">

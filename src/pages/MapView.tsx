@@ -24,7 +24,7 @@ import TripDetail from "../components/TripDetail.tsx";
 import TripLayer from "../components/TripLayer.tsx";
 import { useTrips } from "../lib/trips.ts";
 import TripSearch from "../components/TripSearch.tsx";
-import { calm, type Colors, FavoriteButton, Icon, LineBadge, secondary, Updated } from "../components/ui.tsx";
+import { calm, type Colors, FavoriteButton, Icon, LineBadge, primary, secondary, Updated } from "../components/ui.tsx";
 
 export const OSM = {
   attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
@@ -64,6 +64,12 @@ function Camera({ target, points, follow, recenter, onZoom }: {
     moveend: () => { const c = map.getCenter(); saved.center = [c.lat, c.lng]; saved.zoom = map.getZoom(); },
     zoomend: () => { zooming.current = false; onZoom(map.getZoom()); },
   });
+  // Les bandeaux sous la page (trajet suivi, mise à jour) changent la hauteur de la carte ; Leaflet ne suit que la fenêtre.
+  useEffect(() => {
+    const o = new ResizeObserver(() => map.invalidateSize());
+    o.observe(map.getContainer());
+    return () => o.disconnect();
+  }, [map]);
   const ready = points.length > 0;
   const frame = () => {
     const { topLeft, bottomRight } = margins(map);
@@ -315,9 +321,13 @@ export default function MapView({ lines, colors, parts }: { lines: Line[]; color
       {trip && (
         <Panel key={trip.id} title={`${time(trip.start)} – ${time(trip.end)}`} action={<ShareTrip {...trips.share!} />}
           footer={(
-            <button type="button" className={`${secondary} w-full`} disabled={trips.loading} onClick={trips.reload}>
-              <Icon name="actualiser" />{trips.loading ? "Actualisation…" : "Actualiser ce trajet"}
-            </button>
+            <div className="flex flex-wrap gap-2">
+              {trips.following ? <button type="button" className={`${secondary} flex-1`} onClick={trips.unfollow}>Arrêter le suivi</button>
+                : Date.parse(trip.end) > Date.now() && <button type="button" className={`${primary} flex-1`} onClick={trips.follow}>Suivre ce trajet</button>}
+              <button type="button" className={`${secondary} flex-1`} disabled={trips.loading} onClick={trips.reload}>
+                <Icon name="actualiser" />{trips.loading ? "Actualisation…" : "Actualiser"}
+              </button>
+            </div>
           )}>
           {trips.error && <p role="alert" className="mb-3 text-vide">{trips.error}</p>}
           {trips.old !== null && !trips.loading && (

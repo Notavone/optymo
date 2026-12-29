@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from "react";
 import type { PlaceKind, Repeat, SavedPlaces, SavedRepeat } from "../../shared/trips.ts";
 import { createListeners, getJson, HttpError, postJson } from "./api.ts";
+import { unfollow } from "./followed.ts";
 import { deviceEndpoint, syncDevice } from "./notifications.ts";
 
 export type FavoriteKind = "stops" | "bikes" | "lines";
@@ -150,6 +151,7 @@ function leave() {
   syncDevice();
   setAccount(null);
   save({ stops: [], bikes: [], lines: [] });
+  unfollow();
   tabs?.postMessage("compte");
 }
 

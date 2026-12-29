@@ -114,3 +114,30 @@ export type TripAnswer = {
   paths: [number, number][][]; // tracés (lat, lng), une fois chacun : plusieurs trajets prennent souvent la même rue
   timetable: boolean; // faux : aucun horaire de bus publié pour ce jour
 };
+
+/** Ce qu'il y a à faire ensuite, et quand. null : plus rien avant l'arrivée. */
+export function nextStep(
+  { legs }: Pick<Trip, "legs">,
+  now: number,
+): { at: string; text: string } | null {
+  const steps = legs.flatMap((l) => {
+    if (l.kind === "bus") {
+      return [
+        {
+          at: l.start,
+          text: `ligne ${l.ligne} vers ${l.course}, à ${l.stops[0].nom}`,
+        },
+        { at: l.end, text: `descendre à ${l.stops.at(-1)!.nom}` },
+      ];
+    }
+    if (l.kind === "bike") {
+      return [
+        { at: l.start, text: `prendre un vélo à ${l.from.nom}` },
+        { at: l.end, text: `rendre le vélo à ${l.to.nom}` },
+      ];
+    }
+    const verb = l.kind === "walk" ? "marcher" : "rouler";
+    return [{ at: l.start, text: `${verb} jusqu'à ${l.to ?? "l'arrivée"}` }];
+  });
+  return steps.find((s) => Date.parse(s.at) > now) ?? null;
+}

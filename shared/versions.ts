@@ -109,6 +109,7 @@ const CHANGES: Change[] = [
   { type: "correction", date: "2026-12-27", text: "Scan du QR code d'un vélo : la lampe du téléphone peut être allumée, si le navigateur le permet" },
   { type: "correction", date: "2026-12-27", text: "Page Données : le biais selon l'attente est classé par attente annoncée ; par attente réelle, les bus en avance le faussaient" },
   { type: "correction", date: "2026-12-29", text: "Compte : vos rappels de départ et de descente sont réunis en haut de la page, pour les annuler sans retrouver le trajet" },
+  { type: "ajout", date: "2026-12-29", text: "Suivre un trajet : un bandeau rappelle la prochaine étape sur toutes les pages et ramène au trajet" },
 ];
 
 /** Toutes les versions, la plus récente d'abord. */
