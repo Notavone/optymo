@@ -1,6 +1,6 @@
 import L from "leaflet";
 import { type RefObject, useEffect, useMemo, useRef, useState } from "react";
-import { CircleMarker, MapContainer, Marker, Pane, TileLayer, Tooltip, useMap, useMapEvents, ZoomControl } from "react-leaflet";
+import { Circle, CircleMarker, MapContainer, Marker, Pane, TileLayer, Tooltip, useMap, useMapEvents, ZoomControl } from "react-leaflet";
 import { type Arrivals, minutesTo, useArrivals } from "../lib/arrivals.ts";
 import { type BikeStation, type Bus, type Line, type Next, nextUrl, type Service, time, useNow, usePoll, useStops } from "../lib/api.ts";
 import BusMarker, { shownAt, useShownAlong } from "../components/BusMarker.tsx";
@@ -8,6 +8,7 @@ import { LineAlertHint } from "../components/FavoriteLines.tsx";
 import FindBus from "../components/FindBus.tsx";
 import Finder from "../components/Finder.tsx";
 import { useFavorites } from "../lib/favorites.ts";
+import { useHere } from "../lib/geolocate.ts";
 import { useShowParked } from "../lib/parked.ts";
 import { BusAlert } from "../components/GetOffAlert.tsx";
 import LineLayer from "../components/LineLayer.tsx";
@@ -50,9 +51,10 @@ function margins(map: L.Map) {
  * Mémorise le cadrage, et amène `points` à l'écran quand la sélection (`target`) change, hors de la zone cachée par le panneau.
  * Garde ensuite le bus `follow` au centre de cette zone, jusqu'à ce que l'utilisateur déplace la carte (zoomer ne compte pas).
  * `recenter` reçoit de quoi revenir à la sélection et reprendre le suivi, ou revoir tout le réseau si rien n'est choisi.
+ * Chaque demande `asked` amène la position de l'appareil (`here`) à l'écran, dès qu'elle est connue, et arrête le suivi.
  */
-function Camera({ target, points, follow, recenter, onZoom }: {
-  target: string; points: [number, number][]; follow: string | undefined; recenter: RefObject<() => void>; onZoom: (z: number) => void;
+function Camera({ target, points, follow, here, asked, recenter, onZoom }: {
+  here: GeolocationCoordinates | null; asked: number; target: string; points: [number, number][]; follow: string | undefined; recenter: RefObject<() => void>; onZoom: (z: number) => void;
 }) {
   const map = useMap();
   const following = useRef(false);
@@ -87,6 +89,16 @@ function Camera({ target, points, follow, recenter, onZoom }: {
     if (map.getZoom() >= 14 && points.every((p) => visible.contains(map.latLngToContainerPoint(p)))) return;
     frame();
   }, [map, target, ready]); // pas `points` : la carte ne doit pas bouger à chaque relevé de position
+  const answered = useRef(0);
+  useEffect(() => {
+    if (!here || answered.current === asked) return;
+    answered.current = asked;
+    following.current = false;
+    const at: [number, number] = [here.latitude, here.longitude], zoom = Math.max(15, map.getZoom());
+    if (!target) return void map.setView(at, zoom, { animate: !calm() });
+    const { topLeft, bottomRight } = margins(map);
+    map.fitBounds(L.latLngBounds([at]), { paddingTopLeft: topLeft, paddingBottomRight: bottomRight, animate: !calm(), maxZoom: zoom });
+  }, [map, here, asked]); // pas `target` : une demande ne déplace la carte qu'une fois
   useEffect(() => {
     if (!follow) return;
     following.current = true;
@@ -175,6 +187,7 @@ export default function MapView({ lines, colors, parts }: { lines: Line[]; color
   const [zoom, setZoom] = useState(saved.zoom);
   const [searching, setSearching] = useState(false);
   const recenter = useRef(() => {});
+  const { here, asked, error: hereError, ask } = useHere();
   const trips = useTrips(kind === "trajet" ? parts.slice(1) : null);
   const { trip, paths } = trips;
   const toggle = (k: Layer) => setLayers((l) => (saved.layers = { ...l, [k]: !l[k] }));
@@ -233,7 +246,7 @@ export default function MapView({ lines, colors, parts }: { lines: Line[]; color
       <MapContainer center={saved.center} zoom={saved.zoom} className="isolate h-full" zoomControl={false}>
         <TileLayer {...OSM} />
         <ZoomControl position="topright" zoomInTitle="Zoomer" zoomOutTitle="Dézoomer" />
-        <Camera target={waiting ? "" : parts.join("/")} points={waiting ? [] : points} follow={kind === "bus" ? id : undefined} recenter={recenter} onZoom={setZoom} />
+        <Camera target={waiting ? "" : parts.join("/")} points={waiting ? [] : points} follow={kind === "bus" ? id : undefined} here={here} asked={asked} recenter={recenter} onZoom={setZoom} />
         <LineLayer lines={shownLines} colors={colors} front={focused ? lignes : null} width={focused ? 4.5 : 3.5} />
         {/* De bas en haut, quel que soit l'ordre de chargement : tracés (calque 400), bus, arrêts et leurs vélos. */}
         <Pane name="trajet" style={{ zIndex: 420 }} />
@@ -276,23 +289,40 @@ export default function MapView({ lines, colors, parts }: { lines: Line[]; color
             state={b === bus ? "suivi" : focused && !coming.has(b.pupitre) ? "efface" : ""}
             eventHandlers={{ click: () => go("carte", "bus", b.pupitre) }} />
         ))}
+        {/* Au-dessus de tout, sans prendre les clics ; le cercle de précision reste sous le réseau. */}
+        <Pane name="moi" style={{ zIndex: 610 }} />
+        {here && (
+          <>
+            <Circle center={[here.latitude, here.longitude]} radius={here.accuracy} interactive={false}
+              pathOptions={{ color: "var(--color-azur-600)", weight: 1, opacity: 0.5, fillOpacity: 0.12 }} />
+            <CircleMarker center={[here.latitude, here.longitude]} radius={8} pane="moi" interactive={false}
+              pathOptions={{ color: "#fff", weight: 3, fillColor: "var(--color-azur-600)", fillOpacity: 1 }} />
+          </>
+        )}
       </MapContainer>
 
       {/* Sous les boutons de zoom ; sur téléphone, où ils sont masqués, sous la recherche. */}
-      <button type="button" aria-label="Recentrer la carte" title="Recentrer la carte" onClick={() => recenter.current()}
-        className="absolute top-16 right-3 z-20 grid size-11 place-items-center rounded-md bg-surface shadow-flottant hover:bg-azur-50 md:top-[5.5rem] md:right-2.5">
-        <Icon name="recentrer" />
-      </button>
+      <div className="absolute top-16 right-3 z-20 flex gap-2 md:top-[5.5rem] md:right-2.5 md:flex-col">
+        <button type="button" aria-label="Ma position" title="Ma position" onClick={ask}
+          className="grid size-11 place-items-center rounded-md bg-surface shadow-flottant hover:bg-azur-50">
+          <Icon name="position" className={`size-5 ${here ? "text-azur-700" : asked && !hereError ? "animate-pulse" : ""}`} />
+        </button>
+        <button type="button" aria-label="Recentrer la carte" title="Recentrer la carte" onClick={() => recenter.current()}
+          className="grid size-11 place-items-center rounded-md bg-surface shadow-flottant hover:bg-azur-50">
+          <Icon name="recentrer" />
+        </button>
+      </div>
       {/* Le vide à côté des raccourcis laisse passer les clics, vers la carte et le bouton de recentrage. */}
       <div className="pointer-events-none absolute inset-x-3 top-3 z-30 *:pointer-events-auto md:right-auto md:left-4 md:top-4 md:w-96">
         {kind === "trajet" ? <TripSearch trips={trips} stops={stops ?? []} bikes={bikes ?? []} colors={colors} />
           : <Finder stops={stops ?? []} bikes={bikes ?? []} goal={place ? { nom: place.nom, at: place } : null} onSearching={setSearching} />}
         {!searching && !kind && <MapShortcuts stops={stops ?? []} bikes={bikes ?? []} />}
-        {/* À la suite, sans passer sous le bouton de recentrage ; sur grand écran, à droite de la recherche, hors du panneau. */}
-        {notice && (
-          <p role={error !== null ? "alert" : "status"} className={`${error !== null ? "text-vide" : ""} mt-2 mr-14 w-fit rounded-md bg-surface px-4 py-2 shadow-flottant md:absolute md:top-0 md:left-full md:mt-0 md:mr-0 md:ml-4 md:w-64`}>
-            {notice}
-          </p>
+        {/* À la suite, sans passer sous les boutons ; sur grand écran, à droite de la recherche, hors du panneau. */}
+        {(notice || hereError) && (
+          <div className="mt-2 mr-[6.75rem] w-fit space-y-2 *:rounded-md *:bg-surface *:px-4 *:py-2 *:shadow-flottant md:absolute md:top-0 md:left-full md:mt-0 md:mr-0 md:ml-4 md:w-64">
+            {hereError && <p role="alert" className="text-vide">{hereError}</p>}
+            {notice && <p role={error !== null ? "alert" : "status"} className={error !== null ? "text-vide" : ""}>{notice}</p>}
+          </div>
         )}
       </div>
 
