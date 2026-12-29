@@ -511,7 +511,9 @@ Deno.test("trajet régulier : annulé aujourd'hui sur un appareil, reçu par cel
   const x = b.appareil("x");
   b.enregistre();
   await b.avance("2026-12-23T07:45");
-  removeDepart(b.db, x, listDeparts(b.db, x, b.tt)[0].id);
+  const [{ id, repeat }] = listDeparts(b.db, x, b.tt);
+  assertEquals(repeat, true);
+  removeDepart(b.db, x, id);
   const y = b.appareil("y");
   assertEquals((await b.avance("2026-12-23T12:00")).map((n) => n[1]), [y, y]);
   assertEquals((await b.avance("2026-12-24T12:00")).length, 4);

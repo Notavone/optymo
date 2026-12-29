@@ -8,14 +8,16 @@ import { dayOf } from "../lib/trips.ts";
 import { Icon, secondary, textLink } from "./ui.tsx";
 
 const API = "/api/depart-alerts";
-const failure = (e: unknown) =>
-  !(e instanceof HttpError) ? "Cela n'a pas marché. Vérifiez votre connexion, puis réessayez."
-    : e.status === 429 ? "Vous avez déjà 10 alertes de départ. Annulez-en une dans la page Compte pour ajouter celle-ci."
-    : e.status === 503 ? "Les horaires se chargent. Réessayez dans une minute."
-    : "Ce trajet n'est plus valable. Actualisez-le, puis réessayez.";
+const failure = (e: unknown) => {
+  const status = e instanceof HttpError ? e.status : 0;
+  return status === 400 || status === 409 ? "Ce trajet n'est plus valable. Actualisez-le, puis réessayez."
+    : status === 429 ? "Vous avez déjà 10 alertes de départ. Annulez-en une dans la page Compte pour ajouter celle-ci."
+    : status === 503 ? "Les horaires se chargent. Réessayez dans une minute."
+    : "Cela n'a pas marché. Vérifiez votre connexion, puis réessayez.";
+};
 
 /** Les alertes de départ de cet appareil, relues quand `key` change, et de quoi les changer. */
-function useAlerts(key?: string) {
+export function useAlerts(key?: string) {
   const state = useNotifications();
   const [alerts, setAlerts] = useState<ActiveDepart[]>([]);
   const [busy, setBusy] = useState(false);
@@ -43,7 +45,7 @@ function useAlerts(key?: string) {
     });
   return { state, alerts, busy, error, run, cancel };
 }
-const when = (t: string | number) => {
+export const when = (t: string | number) => {
   const iso = new Date(t).toISOString();
   return [dayOf(iso), time(iso)].filter(Boolean).join(" ");
 };
@@ -83,29 +85,6 @@ export default function DepartAlert({ trip }: { trip: Trip }) {
           : `Alerte activée : ${left > 10 * 60_000 ? "10 min avant, puis au moment de partir" : "au moment de partir"}, vers ${when(start)}${on.follows ? ", selon l'avance ou le retard du bus" : ""}.`)}
       </p>
       {error && <p role="alert" className="mt-1 text-sm text-vide">{error}</p>}
-    </div>
-  );
-}
-
-/** Toutes les alertes de départ de cet appareil, pour les annuler même quand leur trajet n'est plus affiché. */
-export function DepartList() {
-  const { alerts, busy, error, cancel } = useAlerts();
-  if (!alerts.length) return null;
-  return (
-    <div className="mt-4">
-      <h3 className="text-lg">Alertes de départ</h3>
-      <ul>
-        {alerts.map(({ id, start, buses: [bus] }) => {
-          const label = bus ? `Ligne ${bus.ligne} de ${when(bus.dep)}, à ${bus.from}` : `Trajet de ${when(start)}`;
-          return (
-            <li key={id} className="flex items-center justify-between gap-3 border-b border-trait py-2 last:border-0">
-              <span>{label}</span>
-              <button type="button" className={secondary} disabled={busy} onClick={() => cancel(id)}>Annuler<span className="sr-only"> l'alerte : {label}</span></button>
-            </li>
-          );
-        })}
-      </ul>
-      {error && <p role="alert" className="text-sm text-vide">{error}</p>}
     </div>
   );
 }

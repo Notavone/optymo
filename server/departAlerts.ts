@@ -187,9 +187,10 @@ export const listDeparts = (
   tt: Timetable | null,
 ): ActiveDepart[] =>
   rowsOf(db, device).filter((r) => r.state.over === null)
-    .map(({ id, plan }) => ({
+    .map(({ id, plan, repeat_id }) => ({
       ...plan,
       id,
+      repeat: repeat_id !== null,
       buses: plan.buses.map((b) => tt && current(tt, b) || b),
     }));
 

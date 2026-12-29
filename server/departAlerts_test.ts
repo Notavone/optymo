@@ -338,7 +338,8 @@ Deno.test("départ : annuler ou oublier l'appareil efface tout", () => {
   b.active(y);
   assertEquals(listDeparts(b.db, x, b.tt).length, 1);
   b.avance(h(8, 1));
-  const [{ id }] = listDeparts(b.db, x, b.tt);
+  const [{ id, repeat }] = listDeparts(b.db, x, b.tt);
+  assertEquals(repeat, false); // le site ne liste que celles posées à la main
   removeDepart(b.db, y, id); // celle d'un autre appareil
   removeDepart(b.db, x, "1 OR 1");
   assertEquals(listDeparts(b.db, x, b.tt).length, 1);

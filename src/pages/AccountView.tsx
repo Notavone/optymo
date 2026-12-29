@@ -4,6 +4,7 @@ import { deleteAccount, signIn, signOut, useFavorites, useUsername } from "../li
 import { href } from "../lib/route.ts";
 import FavoriteLines from "../components/FavoriteLines.tsx";
 import PlaceSettings from "../components/PlaceSettings.tsx";
+import Reminders from "../components/Reminders.tsx";
 import RepeatSettings from "../components/RepeatSettings.tsx";
 import MapSettings from "../components/MapSettings.tsx";
 import ThemeSettings from "../components/ThemeSettings.tsx";
@@ -30,6 +31,7 @@ export default function AccountView({ page, lines, colors }: { page?: string; li
         : username === null
         ? <AuthForm key={String(signup)} signup={signup} />
         : <Profile username={username} />}
+      <Reminders />
       <PlaceSettings />
       <RepeatSettings focus={page === "trajets"} />
       <FavoriteLines lines={lines} colors={colors} focus={page === "lignes"} />

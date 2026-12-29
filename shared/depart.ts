@@ -30,8 +30,12 @@ export type DepartBus = DepartRequest["buses"][number] & {
   dep: number;
   arr: number;
 };
-/** Une alerte active ; ses bus portent leur numéro de course actuel. */
-export type ActiveDepart = Depart & { id: number; buses: DepartBus[] };
+/** Une alerte active ; ses bus portent leur numéro de course actuel. `repeat` : posée par un trajet régulier. */
+export type ActiveDepart = Depart & {
+  id: number;
+  buses: DepartBus[];
+  repeat: boolean;
+};
 
 export function departOf(trip: Trip): DepartRequest {
   const buses: DepartRequest["buses"] = [];

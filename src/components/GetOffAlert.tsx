@@ -8,7 +8,7 @@ import { secondary, textLink } from "./ui.tsx";
 /** `run` : la course du bus, vide si elle est inconnue. `pupitre` : le bus qui la fait, null s'il n'est pas encore trouvé. */
 type Alert = { id: number; run: string; pupitre: string | null; stop: { code: string; nom: string }; state: "waiting" | "following" | "lost" };
 
-const STATE: Record<Alert["state"], string> = {
+export const STATE: Record<Alert["state"], string> = {
   waiting: "Elle commencera dès que nous verrons votre bus. Sans suivi en direct, vous ne recevrez pas d'alerte.",
   following: "Votre téléphone vous préviendra un arrêt avant, même verrouillé.",
   lost: "Nous ne voyons plus votre bus : surveillez votre arrêt.",
@@ -21,7 +21,7 @@ const failure = (e: unknown) => {
 };
 
 /** Alertes de descente de cet appareil, relues toutes les 15 s et au retour sur l'appli ; null : pas encore su. */
-function useAlerts() {
+export function useAlerts() {
   const [alerts, setAlerts] = useState<Alert[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ text: string; error: boolean } | null>(null);
