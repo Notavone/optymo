@@ -113,6 +113,7 @@ const CHANGES: Change[] = [
   { type: "ajout", date: "2026-12-29", text: "Carte : un point bleu montre où vous êtes ; le bouton « Ma position » l'affiche et y amène la carte" },
   { type: "correction", date: "2026-12-30", text: "Perturbations : un bus garé au dépôt, GPS allumé, n'est plus pris pour une déviation de sa ligne" },
   { type: "ajout", date: "2026-12-30", text: "Heures prévues par nous : des ondes les distinguent des horaires théoriques, avec leur score de confiance (part des prévisions justes à 2 min près)" },
+  { type: "correction", date: "2026-12-31", text: "Annonces d'Optymo relevées toutes les minutes à chaque arrêt, au lieu de toutes les 2 min environ" },
 ];
 
 /** Toutes les versions, la plus récente d'abord. */

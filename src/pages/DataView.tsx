@@ -484,7 +484,7 @@ function BusComparison({ days, stats }: { days: number; stats: Stats | null }) {
             </p>
             <p>
               Prévisions évaluées : {series.map((x) => `${row[x.key] ? fmt(row[x.key]!.n) : "–"} pour ${x.label}`).join(", ")}.
-              Optymo est relevé toutes les 2 min par arrêt, les bus toutes les 30 s : le nombre de prévisions diffère donc
+              Optymo est relevé toutes les minutes par arrêt, les bus toutes les 30 s : le nombre de prévisions diffère donc
               pour les mêmes passages. Au-delà de 10 000 passages, nous ne notons qu'une partie des positions des bus, prise sur toute la période.
             </p>
             {ml && (

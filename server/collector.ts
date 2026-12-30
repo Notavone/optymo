@@ -32,7 +32,7 @@ const STOP_ON_SHAPE_M = 40; // un arrêt appartient au tracé s'il est à moins 
 const BUS_ON_SHAPE_M = 50;
 export const AT_START_M = 100; // un bus attend son départ jusqu'à 100 m après le premier arrêt
 export const MAX_GAP_MS = 3 * 60_000; // au-delà, on n'interpole pas (PC éteint, trou de données)
-const STOPS_ROUND_MS = 2 * 60_000;
+const STOPS_ROUND_MS = 60_000; // 2,6 requêtes/s ; Optymo en a accepté 5/s pendant 15 s, sans ralentir (31/12/2026)
 const POSITIONS_MS = 30_000;
 const DAILY_MS = 24 * 3600_000;
 const BIKES_ROUND_MS = 2 * 60_000;
@@ -264,7 +264,7 @@ export function untilNight(t: number) {
 
 const stopCode = (src: string) => new URL(src).searchParams.get("ar")!;
 
-const PASSAGES_DAYS = 90; // la table prend 0,5 M lignes par jour ; les modèles n'en relisent que 28 jours
+const PASSAGES_DAYS = 90; // la table prend environ 1,2 M lignes par jour ; les modèles n'en relisent que 28 jours
 /** Efface les vieilles annonces d'un arrêt. Arrêt par arrêt pour suivre l'index : un balayage de la table bloquerait l'API. */
 export function prunePassages(db: Db, code: string, now: number) {
   db.prepare("DELETE FROM passages WHERE stop_code = ? AND fetched_at < ?")
@@ -529,13 +529,18 @@ export function startCollector(
     return page;
   });
 
-  // Un arrêt toutes les 2 min / N, en boucle ; on ralentit après une erreur (429, réseau…).
+  // Un arrêt toutes les 60 s / N, temps de réponse compris, en boucle ; on ralentit après une erreur (429, réseau…).
   let i = 0;
   async function stopsTick() {
     const code = uniqueStops[i++ % uniqueStops.length].code;
-    let delay = STOPS_ROUND_MS / uniqueStops.length;
+    const start = performance.now();
+    let delay: number;
     try {
       await recordStop(code);
+      delay = Math.max(
+        0,
+        STOPS_ROUND_MS / uniqueStops.length - (performance.now() - start),
+      );
     } catch (e) {
       console.error(`arrêt ${code}:`, (e as Error).message);
       delay = 60_000;
