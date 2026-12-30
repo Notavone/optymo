@@ -1,5 +1,6 @@
 import type { FeedReads, Shape } from "./collector.ts";
 import type { Db } from "./db.ts";
+import { inDepot } from "./depots.ts";
 import { projectOnPath } from "../shared/geoUtils.ts";
 import { serviceDays, type Timetable } from "./timetable.ts";
 
@@ -226,7 +227,8 @@ export async function refreshTrafficInfos(db: Db) {
 
 /**
  * Perturbations visibles dans nos relevés, à l'instant `now` :
- * - déviation : bus qui roule depuis 5 positions (2 min) à plus de 80 m de tous les tracés de sa ligne ;
+ * - déviation : bus qui roule depuis 5 positions (2 min) à plus de 80 m de tous les tracés de sa ligne,
+ *   sans être passé par un dépôt depuis 10 min : garé, son GPS allumé bouge assez pour qu'il semble rouler ;
  * - arrêt sauté : sur 90 min, au moins 3 bus passés aux arrêts qui l'encadrent sans passer par lui, et aucun par lui
  *   (arrêt déplacé, rue fermée) ;
  * - ligne sans bus : au moins 2 courses théoriques en cours (GTFS) et aucun bus de la ligne vu depuis 20 min (grève,
@@ -267,6 +269,7 @@ export function detectDisruptions(
     }[];
   const byBus = Map.groupBy(pos, (p) => p.pupitre);
   for (const list of byBus.values()) {
+    if (list.some(inDepot)) continue;
     const last = list.slice(0, 5);
     const shapes = shapesByLine.get(last[0].ligne) ?? [];
     if (

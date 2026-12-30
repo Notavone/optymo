@@ -111,6 +111,7 @@ const CHANGES: Change[] = [
   { type: "correction", date: "2026-12-29", text: "Compte : vos rappels de départ et de descente sont réunis en haut de la page, pour les annuler sans retrouver le trajet" },
   { type: "ajout", date: "2026-12-29", text: "Suivre un trajet : un bandeau rappelle la prochaine étape sur toutes les pages et ramène au trajet" },
   { type: "ajout", date: "2026-12-29", text: "Carte : un point bleu montre où vous êtes ; le bouton « Ma position » l'affiche et y amène la carte" },
+  { type: "correction", date: "2026-12-30", text: "Perturbations : un bus garé au dépôt, GPS allumé, n'est plus pris pour une déviation de sa ligne" },
 ];
 
 /** Toutes les versions, la plus récente d'abord. */

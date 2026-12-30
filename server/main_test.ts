@@ -728,6 +728,34 @@ Deno.test("detectDisruptions : pas de ligne sans bus après un redémarrage ou u
   assertEquals(sansBus(60, 5).sansBus, []);
 });
 
+Deno.test("detectDisruptions : un bus hors tracé est une déviation, sauf garé au dépôt ou à peine sorti", () => {
+  const now = Date.parse("2026-12-22T10:00:00.000Z");
+  const lines = new Map([["1", [{
+    shape_id: "UN1",
+    ligne: "1",
+    path: [{ lat: 47.64, lng: 6.8 }, { lat: 47.64, lng: 6.9 }],
+    stops: [],
+    ends: ["A", "B"] as [string, string],
+  }]]]);
+  /** `lats` : la plus récente d'abord, une position toutes les 30 s. */
+  const kinds = (...lats: number[]) => {
+    const db = openDb(":memory:");
+    for (const [k, lat] of [...lats.entries()].reverse()) {
+      const t = new Date(now - k * 30_000).toISOString();
+      db.prepare(
+        "INSERT INTO positions VALUES ('10', '1', 'B', ?, ?, 6.8566, '', ?)",
+      ).run(t, lat, t);
+    }
+    const read = { since: 0, last: now };
+    return detectDisruptions(db, lines, null, { urb: read, sub: read }, now)
+      .map((f) => f.kind);
+  };
+  const detour = [47.634, 47.633, 47.632, 47.631, 47.63];
+  assertEquals(kinds(...detour), ["deviation"]);
+  assertEquals(kinds(47.6222, 47.6223, 47.6221, 47.6224, 47.622), []);
+  assertEquals(kinds(...detour, 47.6222), []);
+});
+
 Deno.test("serviceState : sans aucun bus reçu, l'horaire distingue la panne de la fin du service", () => {
   assertEquals(sansBus(60, 5).etat, { urb: "marche", sub: "marche" });
   assertEquals(sansBus(60, 5).panne, []);
