@@ -57,6 +57,25 @@ export function summarize(errs: number[]) {
   };
 }
 
+type Scored = Pick<
+  NonNullable<ReturnType<typeof summarize>>,
+  "n" | "within2"
+>;
+/**
+ * Score de confiance d'une prévision : % de celles du modèle `name` justes à 2 min près, pour la même attente annoncée
+ * (`byForecast` d'un backtest). null : au-delà de l'horizon du backtest, ou moins de 30 cas.
+ */
+export function confidenceAt(
+  rows: { key: string; model: Scored | null; ml: Scored | null }[],
+  name: "model" | "ml",
+  waitMs: number,
+) {
+  if (waitMs > HORIZON_MS) return null;
+  const key = bucketOf(Math.round(waitMs / 60_000));
+  const s = rows.find((r) => r.key === key)?.[name];
+  return s && s.n >= 30 ? Math.round(s.within2) : null;
+}
+
 /** Rang du premier élément à partir duquel `reached` est vrai, dans une liste triée (sa longueur s'il n'y en a aucun). */
 export function firstIndex<T>(list: T[], reached: (x: T) => boolean) {
   let lo = 0, hi = list.length;

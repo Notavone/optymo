@@ -33,7 +33,8 @@ export type BikeDefect = {
   id: number; label: string; created_at: string; present: number; fixed: number; last_vote_at: string; isFixed: boolean;
 };
 export type Passage = { rank: number; ligne: string; destination: string; raw: string; eta_at: string | null };
-export type Prediction = { pupitre: string; ligne: string; course: string; shape_id: string; eta_at: string; minutes: number; learned: number; from_optymo: boolean; after: string | null };
+/** `confidence` : % de nos prévisions justes à 2 min près pour cette attente, null si ce n'est pas mesuré (`LiveMark`). */
+export type Prediction = { pupitre: string; ligne: string; course: string; shape_id: string; eta_at: string; minutes: number; learned: number; from_optymo: boolean; confidence?: number | null; after: string | null };
 /**
  * Place d'un bus sur un tracé : `pos` = rang d'un arrêt, ou rang - 0,5 s'il roule vers cet arrêt. `times` : son heure à
  * chaque arrêt du tracé, constatée aux arrêts passés, prévue aux suivants, null si inconnue.
@@ -45,7 +46,7 @@ export type Next = {
   ahead: {
     rank: number;
     stop: { code: string; nom: string };
-    model: { eta_at: string; from_optymo: boolean } | null;
+    model: { eta_at: string; from_optymo: boolean; confidence?: number | null } | null;
     optymo: { eta_at: string } | null; // annonce de ce bus (alignée côté serveur), absente si Optymo ne le liste pas
   }[];
 };

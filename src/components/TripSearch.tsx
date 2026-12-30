@@ -4,9 +4,9 @@ import { type BikeStation, norm, type Stop, time } from "../lib/api.ts";
 import { useSavedPlaces } from "../lib/favorites.ts";
 import { findPlaces, FOUND_HERE, type Found, foundSaved, type Place, useAddresses, usePois } from "../lib/places.ts";
 import { href } from "../lib/route.ts";
-import { dayOf, duration, localTime, minutes, type TripOptions, type Trips, warnings } from "../lib/trips.ts";
+import { dayOf, duration, isLive, localTime, minutes, type TripOptions, type Trips, warnings } from "../lib/trips.ts";
 import PlaceList from "./PlaceList.tsx";
-import { type Colors, Icon, LineBadge, Updated } from "./ui.tsx";
+import { type Colors, Icon, LineBadge, LiveMark, Updated } from "./ui.tsx";
 
 const MODES: { mode: TripMode; label: string; icon: "bus" | "velos" | "pied" }[] = [
   { mode: "bus", label: "Bus", icon: "bus" },
@@ -126,7 +126,7 @@ function Result({ trip, to, colors }: { trip: Trip; to: string; colors: Colors }
         {trip.legs.filter((l) => l.kind !== "walk").map((l, i) => (
           <span key={i} className="flex items-center gap-1.5">
             {i > 0 && <span aria-hidden="true" className="text-ardoise">›</span>}
-            {l.kind === "bus" ? <LineBadge ligne={l.ligne} colors={colors} className="size-7 text-sm" /> : (
+            {l.kind === "bus" ? <><LineBadge ligne={l.ligne} colors={colors} className="size-7 text-sm" />{isLive(l) && <LiveMark />}</> : (
               <span className="flex items-center gap-1 text-bien"><Icon name="velos" /><span className="sr-only">Vélo</span>{minutes((Date.parse(l.end) - Date.parse(l.start)) / 1000)} min</span>
             )}
           </span>

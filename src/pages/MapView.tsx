@@ -25,7 +25,7 @@ import TripDetail from "../components/TripDetail.tsx";
 import TripLayer from "../components/TripLayer.tsx";
 import { useTrips } from "../lib/trips.ts";
 import TripSearch from "../components/TripSearch.tsx";
-import { calm, type Colors, FavoriteButton, Icon, LineBadge, primary, secondary, Updated } from "../components/ui.tsx";
+import { calm, type Colors, FavoriteButton, Icon, LineBadge, LiveMark, primary, secondary, Updated } from "../components/ui.tsx";
 
 export const OSM = {
   attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
@@ -141,10 +141,12 @@ function BusDetail({ bus, lines, colors }: { bus: Bus; lines: Line[]; colors: Co
             <span className="font-display text-2xl font-bold">{next.stop.nom}</span>
           </p>
           <dl className="grid grid-cols-2 gap-2">
-            {[["Notre estimation", when(next.model)], ["Annonce Optymo", when(next.optymo)]].map(([k, v]) => (
+            {([["Notre estimation", next.model, true], ["Annonce Optymo", next.optymo, false]] as const).map(([k, e, ours]) => (
               <div key={k} className="rounded-md bg-brume px-3 py-2">
                 <dt className="text-sm text-ardoise">{k}</dt>
-                <dd className="font-display text-xl font-bold">{v}</dd>
+                <dd className="flex flex-wrap items-center gap-x-2 font-display text-xl font-bold">
+                  {when(e)}{ours && e && <LiveMark confidence={next.model?.confidence} className="font-sans" />}
+                </dd>
               </div>
             ))}
           </dl>

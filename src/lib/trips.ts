@@ -52,6 +52,8 @@ export const duration = ({ start, end }: { start: string; end: string }) => {
   return min < 60 ? `${min} min` : `${Math.floor(min / 60)} h ${String(min % 60).padStart(2, "0")}`;
 };
 export const isBus = (l: TripLeg) => l.kind === "bus";
+/** Ondes du temps réel : bus suivi, montée dans 45 min au plus, comme à un arrêt. Sa course suivante peut partir des heures après. */
+export const isLive = (l: BusLeg) => l.pupitre !== null && Date.parse(l.start) - Date.now() <= 45 * MIN;
 
 /** Valeur d'un champ datetime-local : l'heure de l'appareil, sans fuseau. */
 export const localTime = (t: number) => new Date(t - new Date(t).getTimezoneOffset() * MIN).toISOString().slice(0, 16);

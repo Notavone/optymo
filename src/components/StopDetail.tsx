@@ -7,7 +7,7 @@ import { useShownAlong } from "./BusMarker.tsx";
 import { StopLine } from "./LineStops.tsx";
 import OfflineStop, { PlannedStop } from "./OfflineStop.tsx";
 import { href } from "../lib/route.ts";
-import { type Colors, Icon, LineBadge, secondary, Updated } from "./ui.tsx";
+import { type Colors, Icon, LineBadge, LiveMark, secondary, Updated } from "./ui.tsx";
 
 const SPAN = 30; // minutes couvertes par la frise
 
@@ -78,6 +78,7 @@ function Row({ r, now, colors, code, followed, alone }: { r: Arrival; now: numbe
           {min === null ? r.optymo!.raw : min === 0 ? <span className="text-lg">À l'approche</span> : <>{min} <span className="text-base font-semibold">min</span></>}
         </span>
         {r.eta !== null && min !== 0 && <span className="text-sm text-ardoise tabular-nums">{time(new Date(r.eta).toISOString())}</span>}
+        {r.ours && <LiveMark confidence={r.ours.confidence} className="ml-2" />}
       </span>
     </>
   );
@@ -193,6 +194,11 @@ export default function StopDetail({ code, accessible, arrivals, lines, colors, 
               </li>
             ))}
           </ul>
+          {rows.some((r) => r.ours) && (
+            <p className="text-sm text-ardoise">
+              <LiveMark /> Heure prévue par nous d'après le GPS du bus. Le pourcentage est la part de ces prévisions justes à 2 min près pour une même attente ; il manque quand nous ne l'avons pas mesuré.
+            </p>
+          )}
         </>
       )}
       {fetchedAt && <p className="text-sm text-ardoise">Annonces d'Optymo relevées à {time(fetchedAt)}.</p>}

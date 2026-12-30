@@ -4,7 +4,7 @@ import { type Line, type Place, time } from "../lib/api.ts";
 import { go, href } from "../lib/route.ts";
 import { useShownAlong } from "./BusMarker.tsx";
 import { LineAlertHint } from "./FavoriteLines.tsx";
-import { type Colors, FavoriteButton, Icon, inkOn, isDark, lineColor } from "./ui.tsx";
+import { type Colors, FavoriteButton, Icon, inkOn, isDark, lineColor, LiveMark } from "./ui.tsx";
 
 // Gardés d'un arrêt à l'autre (la vue est recréée à chaque arrêt) : le dernier tracé parcouru, et le fil ouvert ou fermé.
 const saved: { shape: string; open: boolean | null } = { shape: "", open: null };
@@ -58,7 +58,8 @@ export default function LineStops({ line, colors, code, bus, place, link, startO
                   {i === busRow && <span className="sr-only">{between ? ", prochain arrêt du bus" : ", le bus est ici"}</span>}
                 </span>
                 {at && (
-                  <span className={`shrink-0 tabular-nums ${past ? "text-ardoise" : "font-semibold"}`}>
+                  <span className={`flex shrink-0 items-center gap-1.5 tabular-nums ${past ? "text-ardoise" : "font-semibold"}`}>
+                    {!past && <LiveMark />}
                     <span className="sr-only">{past ? "passé à " : "prévu à "}</span>
                     {time(at)}
                   </span>

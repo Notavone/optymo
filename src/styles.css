@@ -82,6 +82,11 @@
   *, *::before, *::after { transition-duration: 0s !important; animation-duration: 0s !important; }
 }
 
+/* Ondes du temps réel (`LiveMark`) : le point reste, les arcs s'allument l'un après l'autre. */
+.ondes path { animation: onde 2.4s ease-in-out infinite; }
+.ondes path:last-child { animation-delay: 0.3s; }
+@keyframes onde { 0%, 60%, 100% { opacity: 1; } 25% { opacity: 0.2; } }
+
 /* Carte : le fond passe en gris clair, seuls le réseau et les bus sont en couleur. */
 .leaflet-container { font: inherit; background: var(--color-brume); }
 .leaflet-tile-pane { filter: grayscale(1) contrast(0.6) brightness(1.24); }

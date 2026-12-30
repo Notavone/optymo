@@ -102,6 +102,7 @@ export function validateMl(days: number) {
       split, to, trees: bt.ml.trees, samples: bt.ml.samples,
       overall: { ...pick(bt.overall), optymo: optymo.overall },
       byBucket: bt.byBucket.map((row) => ({ key: row.key, ...pick(row), optymo: optymo.byBucket.find((o) => o.key === row.key) ?? null })),
+      byForecast: bt.byForecast.map((row) => ({ key: row.key, ...pick(row) })), // score de confiance (`confidenceAt`)
     };
   });
   const beats = windows.every(({ trees, overall: { model: m, ml: l } }) =>

@@ -9,7 +9,7 @@ import {
   stillDelay,
   withOptymo,
 } from "../shared/accuracy.ts";
-import { summarize } from "./backtest.ts";
+import { confidenceAt, summarize } from "./backtest.ts";
 import { listDefects, reportDefect, voteDefect } from "./bikeDefects.ts";
 import { openDb } from "./db.ts";
 import {
@@ -434,6 +434,24 @@ Deno.test("summarize : part à 2 min près et part de bus en avance", () => {
   const s = summarize([-3, -1, 0, 2, 5])!;
   assertAlmostEquals(s.within2, 60); // -1, 0, 2 : bornes incluses
   assertAlmostEquals(s.early, 20); // -3 seulement : 1 min d'avance ne compte pas
+});
+
+Deno.test("confidenceAt : part mesurée pour la même attente, null sinon", () => {
+  const s = (within2: number, n = 100) => ({ n, within2 });
+  const rows = [
+    { key: "0-2", model: s(97.6), ml: s(98.2) },
+    { key: "3-5", model: s(90, 29), ml: null },
+    { key: "11-30", model: s(70.4), ml: null },
+  ];
+  const at = (name: "model" | "ml", min: number) =>
+    confidenceAt(rows, name, min * 60_000);
+  assertEquals(at("model", 1), 98);
+  assertEquals(at("ml", 1), 98);
+  assertEquals(at("model", 30), 70);
+  assertEquals(at("model", 30.1), null); // au-delà du backtest
+  assertEquals(at("model", 4), null); // 29 cas
+  assertEquals(at("model", 8), null); // tranche absente
+  assertEquals(at("ml", 20), null); // modèle sans mesure
 });
 
 Deno.test("trainModel mutualise un segment commun à plusieurs tracés", () => {

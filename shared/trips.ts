@@ -83,6 +83,7 @@ export type BusLeg = Times & {
   ligne: string;
   course: string;
   pupitre: string | null; // bus suivi en direct : heures de nos prévisions, sinon de l'horaire théorique
+  confidence?: number | null; // % de chances que l'heure de montée prévue soit juste à 2 min près, null si inconnu
   run: { id: string; midnight: number; on: number; off: number }; // course du GTFS, jour de service (ms), rangs de montée et de descente
   stops: (TripPoint & { nom: string; code: string | null; at: string })[]; // de la montée à la descente
   path: number;

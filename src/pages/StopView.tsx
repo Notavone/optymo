@@ -9,7 +9,7 @@ import { OSM } from "./MapView.tsx";
 import { go, href } from "../lib/route.ts";
 import StopDetail from "../components/StopDetail.tsx";
 import { isSubStop } from "../../shared/types.ts";
-import { card, type Colors, FavoriteButton, Icon, LineBadge, SearchField, secondary, Star, TwoPanes } from "../components/ui.tsx";
+import { card, type Colors, FavoriteButton, Icon, LineBadge, LiveMark, SearchField, secondary, Star, TwoPanes } from "../components/ui.tsx";
 
 /** Un arrêt favori et ses deux prochains bus. */
 function FavoriteStop({ stop, colors, current }: { stop: Stop; colors: Colors; current: boolean }) {
@@ -28,6 +28,7 @@ function FavoriteStop({ stop, colors, current }: { stop: Stop; colors: Colors; c
           <span key={`${p.pupitre}|${p.course}`} className="flex items-center gap-1.5">
             <LineBadge ligne={p.ligne} colors={colors} className="size-6 text-sm" />
             {minutesTo(Date.parse(p.eta_at), now) || "< 1"} min
+            <LiveMark confidence={p.confidence} />
           </span>
         ))}
         {predictions?.length === 0 && <span className="text-ardoise">Aucun bus en route, voir les horaires prévus</span>}

@@ -19,6 +19,7 @@ import {
   validCredentials,
 } from "./accounts.ts";
 import { withOptymo } from "../shared/accuracy.ts";
+import { confidenceAt } from "./backtest.ts";
 import { listDefects, reportDefect, voteDefect } from "./bikeDefects.ts";
 import { type BikeSeries, bikeSeries, forecastBikesMl } from "./bikeMl.ts";
 import { forecastBikes, loadBikeObs, profileAt } from "./bikePredictor.ts";
@@ -249,14 +250,16 @@ refreshTimetable().then(() => {
 
 // Correction ML (features.ts) : servie en direct seulement si elle bat le modèle de médianes à la fois sur les 3 fenêtres
 // du backtest (`validateMl`, chaque heure) et sur les arrivées réelles de la dernière heure (`trackLive`).
-type MlValidation = { at: string; beats: boolean; windows: unknown[] } | null;
+type MlValidation = ReturnType<typeof import("./worker.ts").validateMl>;
 let mlValidation: MlValidation = null;
-let bikeMlValidation: MlValidation = null;
+let bikeMlValidation: ReturnType<
+  typeof import("./worker.ts").validateBikeMl
+> = null;
 const validate = async () => {
   await inWorker<MlValidation>("validateMl", 7).then((v) =>
     void (mlValidation = v)
   ).catch((e) => console.error("validation ML :", e.message));
-  await inWorker<MlValidation>("validateBikeMl", 7).then((v) =>
+  await inWorker<typeof bikeMlValidation>("validateBikeMl", 7).then((v) =>
     void (bikeMlValidation = v)
   )
     .catch((e) => console.error("validation ML vélos :", e.message));
@@ -991,6 +994,17 @@ function estimate(me: Seen, all: Seen[], target: number) {
   };
 }
 
+// Score de confiance d'une prévision (`confidenceAt`), d'après la dernière fenêtre notée de `validateMl` (vide
+// après un trou de collecte). null si rien ne le mesure :
+// tracés suburbains, absents du backtest, et serveur tout juste démarré.
+const confidence = (eta: number, shape: Shape) =>
+  shape.shape_id.startsWith("SN") ? null : confidenceAt(
+    mlValidation?.windows.findLast((w) => w.byForecast.length)?.byForecast ??
+      [],
+    mlActive ? "ml" : "model",
+    eta - Date.now(),
+  );
+
 // `ahead` : les arrêts devant un bus (`rank` : rang sur son tracé), avec notre prévision et l'annonce Optymo de ce bus
 // (`estimate`), s'il en a une. Tous, et pas le prochain seul : le site passe au suivant sans attendre. `place` : son tracé,
 // sa position parmi les arrêts (`stopPosition`) et son heure à chaque arrêt (`times` : passage détecté, sinon prévision, null
@@ -1037,6 +1051,7 @@ app.get("/api/bus/:pupitre/next", (req, res) => {
           ? {
             eta_at: new Date(e.eta).toISOString(),
             from_optymo: e.from_optymo,
+            confidence: confidence(e.eta, me!.shape),
           }
           : null,
         optymo: e?.own ? { eta_at: new Date(e.own).toISOString() } : null,
@@ -1072,6 +1087,7 @@ app.get("/api/stops/:code/predictions", (req, res) => {
       minutes: Math.round((eta - now) / 60_000),
       learned: Math.round(r.learned * 100) / 100,
       from_optymo,
+      confidence: confidence(eta, me.shape),
       after: null as string | null,
     });
   }
@@ -1089,6 +1105,7 @@ app.get("/api/stops/:code/predictions", (req, res) => {
       minutes: Math.round((eta - now) / 60_000),
       learned: Math.round(p.learned * 100) / 100,
       from_optymo: false,
+      confidence: null, // trajet suivant : pas dans le backtest
       after: me && b.course,
     });
   }
@@ -1225,7 +1242,18 @@ app.post("/api/trips", async (req, res) => {
     const active = loadExternal(db, now).disruptions.filter((d) =>
       d.from <= now && now <= d.to
     );
+    const { all } = liveNow();
     for (const trip of answer.trips) {
+      for (const leg of trip.legs) {
+        if (leg.kind !== "bus" || !leg.pupitre) continue;
+        // Seulement sur sa course en cours : la suivante n'est pas dans le backtest.
+        const me = all.find((x) =>
+          x.b.pupitre === leg.pupitre && tripOf(x)?.gtfs.id === leg.run.id
+        );
+        leg.confidence = me
+          ? confidence(Date.parse(leg.start), me.shape)
+          : null;
+      }
       if (
         Date.parse(trip.start) > now + DISRUPTED_MS ||
         Date.parse(trip.end) < now

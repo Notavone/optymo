@@ -2,10 +2,10 @@ import type { ReactNode } from "react";
 import type { BusLeg, Expected, Trip, TripLeg, Unsure } from "../../shared/trips.ts";
 import { time } from "../lib/api.ts";
 import { href } from "../lib/route.ts";
-import { dayOf, duration, FEW, minutes, tightness } from "../lib/trips.ts";
+import { dayOf, duration, FEW, isLive, minutes, tightness } from "../lib/trips.ts";
 import DepartAlert from "./DepartAlert.tsx";
 import { LegAlert } from "./GetOffAlert.tsx";
-import { type Colors, Icon, LineBadge, secondary, textLink } from "./ui.tsx";
+import { type Colors, Icon, LineBadge, LiveMark, secondary, textLink } from "./ui.tsx";
 
 const when = (iso: string) => [dayOf(iso), time(iso)].filter(Boolean).join(" ");
 const meters = (m: number) => m < 1000 ? `${Math.round(m / 10) * 10} m` : `${(m / 1000).toLocaleString("fr-FR", { maximumFractionDigits: 1 })} km`;
@@ -41,7 +41,7 @@ function Bus({ leg, first, colors }: { leg: BusLeg; first: boolean; colors: Colo
     <>
       <p className="flex items-center gap-2"><LineBadge ligne={leg.ligne} colors={colors} className="size-8" /><b className="leading-tight">vers {leg.course}</b></p>
       <p className="mt-1">Monter à {name(on)}</p>
-      <p className="text-sm text-ardoise">{leg.pupitre ? "Notre prévision, bus suivi en direct" : "Horaire théorique"}</p>
+      <p className="text-sm text-ardoise">{leg.pupitre ? <>{isLive(leg) && <LiveMark confidence={leg.confidence} />} Notre prévision, bus suivi en direct</> : "Horaire théorique"}</p>
       <Access unsure={leg.unsure} />
       {leg.tight && <Warning>{tightness(leg, first)}</Warning>}
       {leg.next && (

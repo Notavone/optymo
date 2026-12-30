@@ -73,6 +73,25 @@ export function LineBadge({ ligne, colors, className = "size-9 text-lg" }: { lig
   );
 }
 
+/**
+ * Ondes à côté d'une heure que nous prévoyons d'après le GPS du bus, avec son score de confiance s'il est connu. Jamais à côté
+ * d'un horaire théorique ni d'une annonce d'Optymo seule.
+ */
+export function LiveMark({ confidence, className = "" }: { confidence?: number | null; className?: string }) {
+  const label = confidence == null ? "Prévision en temps réel" : `Prévision en temps réel, juste à 2 min près dans ${confidence} % des cas`;
+  return (
+    <span title={label} className={`inline-flex items-center gap-1 align-middle text-sm leading-none font-semibold whitespace-nowrap text-bien tabular-nums ${className}`}>
+      <svg viewBox="0 0 16 16" className="ondes size-3.5 shrink-0" fill="none" stroke="currentColor" strokeWidth={2.4} strokeLinecap="round" aria-hidden="true">
+        <circle cx={3.2} cy={12.8} r={2} fill="currentColor" stroke="none" />
+        <path d="M3.2 7.3a5.5 5.5 0 0 1 5.5 5.5" />
+        <path d="M3.2 2.3a10.5 10.5 0 0 1 10.5 10.5" />
+      </svg>
+      {confidence != null && <span aria-hidden="true">{confidence} %</span>}
+      <span className="sr-only">{label}</span>
+    </span>
+  );
+}
+
 /** Âge des données affichées, à la seconde : repart de 0 à chaque chargement réussi. */
 export function Updated({ at, className = "" }: { at: number | null; className?: string }) {
   const now = useNow(1000);
