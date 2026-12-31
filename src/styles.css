@@ -115,18 +115,31 @@
 
 /* Marqueurs Leaflet (HTML fabriqué hors React, voir mapIcons.ts). */
 .m-bus {
-  position: relative; width: 28px; height: 28px; border-radius: 50%;
-  background: var(--c); color: var(--ink); border: 2px solid #fff; box-shadow: 0 1px 4px rgb(15 47 99 / 0.5);
+  position: relative; isolation: isolate; width: 28px; height: 28px; color: var(--ink);
   display: grid; place-items: center; font: 700 14px/1 var(--font-display);
 }
-.m-bus i { position: absolute; inset: -10px; }
+/* Le bord blanc, puis la couleur, à la forme achetée dans la boutique : ses variables viennent de l'ancêtre `data-bus` le plus proche. */
+.m-bus::before, .m-bus::after {
+  content: ""; position: absolute; inset: 0; z-index: -1;
+  border-radius: var(--bus-rayon, 50%); clip-path: var(--bus-contour, none); transform: var(--bus-pose, none);
+}
+.m-bus::before { background: #fff; box-shadow: 0 1px 4px rgb(15 47 99 / 0.5); }
+.m-bus::after { background: var(--c); inset: 2px; }
+[data-bus] { --bus-rayon: 50%; --bus-contour: none; --bus-pose: none; --bus-fleche: -10px; } /* sans la forme portée, dans les aperçus */
+[data-bus="bus:carre"] { --bus-rayon: 6px; }
+[data-bus="bus:losange"] { --bus-rayon: 6px; --bus-pose: rotate(45deg) scale(0.88); --bus-fleche: -13px; }
+[data-bus="bus:etoile"] {
+  --bus-rayon: 0; --bus-pose: scale(1.35); --bus-fleche: -14px;
+  --bus-contour: polygon(50% 0, 64% 15%, 85% 15%, 85% 36%, 100% 50%, 85% 64%, 85% 85%, 64% 85%, 50% 100%, 36% 85%, 15% 85%, 15% 64%, 0 50%, 15% 36%, 15% 15%, 36% 15%);
+}
+.m-bus i { position: absolute; inset: var(--bus-fleche, -10px); }
 .m-bus i::before {
   content: ""; position: absolute; top: 0; left: 50%; transform: translateX(-50%);
   border: 6px solid transparent; border-bottom: 8px solid var(--c); border-top: 0;
   filter: drop-shadow(0 0 1px #fff) drop-shadow(0 0 1px #fff); /* la flèche suit le tracé, de la même couleur */
 }
 .m-bus.efface { opacity: 0.3; }
-.m-bus.suivi { box-shadow: 0 0 0 4px var(--color-or), 0 2px 8px rgb(15 47 99 / 0.5); }
+.m-bus.suivi { border-radius: 50%; background: var(--color-or); box-shadow: 0 0 0 4px var(--color-or), 0 2px 8px rgb(15 47 99 / 0.5); }
 .m-velo {
   position: relative; width: 26px; height: 24px; border-radius: 6px;
   background: var(--color-surface); color: var(--color-encre); border: 2px solid var(--color-surface); border-bottom: 5px solid var(--c);

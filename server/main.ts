@@ -77,10 +77,12 @@ import {
 import { detectDisruptions, loadExternal, serviceState } from "./external.ts";
 import {
   addRides,
+  buy,
   catchLines,
   championships,
+  changeBet,
   duelOf,
-  entryOf,
+  entryFor,
   gameOf,
   openDuel,
   parisDay,
@@ -88,8 +90,11 @@ import {
   reportResult,
   saveDays,
   savedDays,
+  saveIndex,
   settleBets,
   settleDuels,
+  wear,
+  wornBy,
 } from "./game.ts";
 import { KINDS } from "../shared/game.ts";
 import { inDepot, onDuty, withoutTwin } from "./depots.ts";
@@ -264,6 +269,7 @@ const refreshCounts = () => {
     if (!r.punctuality.length) return; // horaires pas encore chargés
     saveDays(db, r.punctuality, today);
     settleBets(db, today);
+    saveIndex(db, Date.now());
     shared.delete("championnats");
   }).catch((e) => console.error("volumes :", e.message));
 };
@@ -1643,6 +1649,7 @@ const accountOf = (u: User) => ({
   favorites: listFavorites(db, u.id),
   places: listPlaces(db, u.id),
   repeats: listRepeats(db, u.id),
+  bus: wornBy(db, u.id).bus ?? null, // forme achetée, dessinée par la carte sans demander le jeu
 });
 // Inscription et connexion ; les favoris déjà choisis dans le navigateur (`favorites`) s'ajoutent à ceux du compte.
 const signIn = (
@@ -1780,7 +1787,7 @@ app.get("/api/game", (req, res) => {
 // Gardés jusqu'au prochain changement de prix : un prix périmé serait refusé à l'inscription.
 const allChampionships = () => {
   const now = Date.now(), today = parisDay(now);
-  const due = KINDS.map((k) => entryOf(k, now))
+  const due = KINDS.map((k) => entryFor(db, k, now))
     .map((e) => Date.parse(e.rises ?? e.closes) - now);
   return share("championnats", Math.min(60_000, ...due), () => {
     const saved = savedDays(db).filter((r) => r.day !== today);
@@ -1793,24 +1800,48 @@ app.get("/api/championships", (_, res) => {
   res.status(503).json({ error: "classements en cours de calcul" });
 });
 // Refus d'une règle du jeu : 422, car le site lit 409 comme un changement de compte.
-app.post("/api/bets", (req, res) => {
-  const user = ownerOf(req, res);
-  if (!user) return;
-  if (!counts) {
-    return void res.status(503).json({ error: "classements pas encore prêts" });
-  }
-  const { lines } = allChampionships();
-  const error = placeBet(db, user.id, req.body, lines, Date.now());
-  if (error) return void res.status(422).json({ error });
-  shared.delete("championnats");
-  res.json(gameOf(db, user.id, Date.now()));
-});
+for (
+  const [path, act] of [
+    ["/api/bets", placeBet],
+    ["/api/bets/change", changeBet],
+  ] as const
+) {
+  app.post(path, (req, res) => {
+    const user = ownerOf(req, res);
+    if (!user) return;
+    if (!counts) {
+      return void res.status(503).json({
+        error: "classements pas encore prêts",
+      });
+    }
+    const { lines } = allChampionships();
+    const error = act(db, user.id, req.body, lines, Date.now());
+    if (error) return void res.status(422).json({ error });
+    shared.delete("championnats");
+    res.json(gameOf(db, user.id, Date.now()));
+  });
+}
+// Boutique : acheter un article, porter ou retirer un article acheté.
+for (
+  const [path, act] of [
+    ["/api/shop", buy],
+    ["/api/shop/wear", wear],
+  ] as const
+) {
+  app.post(path, (req, res) => {
+    const user = ownerOf(req, res);
+    if (!user) return;
+    const error = act(db, user.id, req.body, Date.now());
+    if (error) return void res.status(422).json({ error });
+    res.json(gameOf(db, user.id, Date.now()));
+  });
+}
 // Duel sur le bus `pupitre` à l'arrêt `stop`. Nos deux prévisions se calculent ici : le site pourrait en envoyer d'autres.
 // Pas au dernier arrêt : le bus y change de destination, et seules 35 % de ses arrivées sont vues (2 % à Valdoie Mairie).
 app.post("/api/duels", (req, res) => {
   const user = ownerOf(req, res);
   if (!user) return;
-  const { pupitre, stop, minutes } = req.body;
+  const { pupitre, stop, minutes, stake } = req.body;
   const { all } = liveNow();
   const me = busesOnDuty().has(pupitre)
     ? all.find((x) => x.b.pupitre === pupitre)
@@ -1826,7 +1857,16 @@ app.post("/api/duels", (req, res) => {
   }
   const { ligne, course } = me!.b, now = Date.now();
   const bus = { pupitre, ligne, course, stop_code: stop };
-  const duel = openDuel(db, user.id, bus, minutes, e.eta, e.own, now);
+  const duel = openDuel(
+    db,
+    user.id,
+    bus,
+    minutes,
+    e.eta,
+    e.own,
+    now,
+    stake,
+  );
   if (typeof duel === "string") {
     return void res.status(422).json({ error: duel });
   }

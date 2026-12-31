@@ -1,7 +1,7 @@
-import { useEffect, useSyncExternalStore } from "react";
-import type { Duel, Game } from "../../shared/game.ts";
-import { createListeners, getJson, time, usePoll } from "./api.ts";
-import { refresh, useUsername, write } from "./favorites.ts";
+import { useEffect, useState, useSyncExternalStore } from "react";
+import type { Duel, Game, WornKind } from "../../shared/game.ts";
+import { createListeners, getJson, HttpError, time, usePoll } from "./api.ts";
+import { refresh, shapeBuses, useUsername, write } from "./favorites.ts";
 import { dropRode, useRode } from "./followed.ts";
 
 // Le jeu (server/game.ts) : l'état du compte, et l'annonce des résultats attendus.
@@ -21,6 +21,26 @@ export function useGame() {
   // Session finie ou compte changé dans un autre onglet : le compte est à relire.
   useEffect(() => { if (username && game.at && !mine) refresh(); }, [game.at]);
   return { username, data: mine, error: game.error };
+}
+
+/** Achats de la boutique et des cadres du Lignodex. `refused` : pourquoi le dernier n'a rien donné. */
+export function useShop() {
+  const username = useUsername();
+  const [busy, setBusy] = useState(false);
+  const [refused, setRefused] = useState("");
+  const send = (url: string, body: object) => {
+    setBusy(true);
+    setRefused("");
+    write<Game>(username!, url, body, "POST", (g) => shapeBuses(g.worn.bus))
+      .catch((e) => setRefused(e instanceof HttpError && e.status === 422 ? "Le prix ou vos points viennent de changer. Vérifiez, puis recommencez." : "Rien n'a été enregistré. Vérifiez votre connexion, puis réessayez."))
+      .finally(() => { setBusy(false); gameChanged(); });
+  };
+  return {
+    busy,
+    refused,
+    buy: (item: string, price: number) => send("/api/shop", { item, price }),
+    wear: (kind: WornKind, item: string | null) => send("/api/shop/wear", { kind, item }),
+  };
 }
 
 /** Une annonce à lire. `good` : une bonne nouvelle. */

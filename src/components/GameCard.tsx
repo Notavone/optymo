@@ -1,7 +1,7 @@
-import { type Bet, DUEL, type Game, LEVELS, levelOf, REPORT_POINTS, REPORTS_PER_DAY } from "../../shared/game.ts";
+import { type Bet, DUEL, type Game, LEVELS, levelOf, REPORT_POINTS, REPORTS_PER_DAY, SHOP } from "../../shared/game.ts";
 import { duelText, share, useGame } from "../lib/game.ts";
 import { href } from "../lib/route.ts";
-import { periodName } from "./Championships.tsx";
+import { date, periodName } from "./Championships.tsx";
 import { stationsOf } from "./Lignodex.tsx";
 import { card, type Colors, Icon, LineBadge } from "./ui.tsx";
 
@@ -35,9 +35,14 @@ export default function GameCard({ colors }: { colors: Colors }) {
         : <p className="mt-1 text-ardoise" role="status">Chargement de vos points…</p>)}
       {game && level && (
         <>
+          {game.worn.titre && <p className="font-semibold text-or-700">{SHOP.find((i) => i.id === game.worn.titre)?.name}</p>}
           <p className="mt-2 font-display text-4xl leading-none font-bold tabular-nums">{game.points} <span className="text-xl font-semibold">point{game.points > 1 ? "s" : ""}</span></p>
           <p className="mt-1 text-sm text-ardoise">
             +{REPORT_POINTS} par « Il est là » confirmé par le GPS, {REPORTS_PER_DAY} fois par jour au plus. Aujourd'hui : {game.paidToday} sur {REPORTS_PER_DAY}.
+          </p>
+          <p className="mt-1 text-sm text-ardoise">
+            La saison finit le {date(game.seasonEnd, { day: "numeric", month: "long" })} : vos points repartiront de zéro, vos achats resteront.
+            {game.index > 1 && ` Les joueurs ont plus de points qu'au départ : les prix sont multipliés par ${game.index.toLocaleString("fr-FR")}.`}
           </p>
           <h3 className="mt-5 text-lg">{game.trusted ? "Signaleur de confiance" : `Niveau : ${level.name}`}</h3>
           {!game.trusted && (
@@ -55,6 +60,7 @@ export default function GameCard({ colors }: { colors: Colors }) {
       )}
       <div className="mt-4 space-y-2">
         <Go to={href("compte", "championnats")} title="Championnats des lignes" text="Quelle ligne progressera le plus ? Jour, semaine et mois" />
+        <Go to={href("compte", "boutique")} title="Boutique" text="Formes de bus et titres, contre vos points" />
         <Go to={href("compte", "lignodex")} title="Lignodex" text={game ? found(game) : "La collection des lignes et des stations de vélos"} />
       </div>
       {game && game.bets.length + game.duels.length > 0 && (

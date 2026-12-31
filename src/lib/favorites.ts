@@ -6,7 +6,7 @@ import { deviceEndpoint, syncDevice } from "./notifications.ts";
 
 export type FavoriteKind = "stops" | "bikes" | "lines";
 type Favorites = Record<FavoriteKind, string[]>;
-type Account = { username: string; favorites: Favorites; places: SavedPlaces; repeats: SavedRepeat[] };
+type Account = { username: string; favorites: Favorites; places: SavedPlaces; repeats: SavedRepeat[]; bus: string | null };
 
 // Favoris par code d'arrêt et de station, et par nom de ligne : dans ce navigateur (localStorage) et, une fois connecté, dans le compte.
 const KEY = "optymo-favorites";
@@ -27,10 +27,16 @@ let username: string | null | undefined;
 // Maison, Travail et trajets réguliers : en mémoire seulement, jamais dans ce navigateur, où ils survivraient au compte.
 const NO_PLACES: SavedPlaces = { maison: null, travail: null }, NO_REPEATS: SavedRepeat[] = [];
 let places = NO_PLACES, repeats = NO_REPEATS;
+/** Forme des bus achetée par le compte (« bus:losange ») : `styles.css` les dessine d'après cet attribut. */
+export function shapeBuses(bus: string | null | undefined) {
+  if (bus) document.documentElement.dataset.bus = bus;
+  else delete document.documentElement.dataset.bus;
+}
 function setAccount(a: Account | null) {
   username = a?.username ?? null;
   places = a?.places ?? NO_PLACES;
   repeats = a?.repeats ?? NO_REPEATS;
+  shapeBuses(a?.bus);
 }
 const { notify, subscribe } = createListeners();
 

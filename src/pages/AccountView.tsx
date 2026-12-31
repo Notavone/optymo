@@ -8,6 +8,7 @@ import GameCard from "../components/GameCard.tsx";
 import Lignodex, { LignodexBikes } from "../components/Lignodex.tsx";
 import PlaceSettings from "../components/PlaceSettings.tsx";
 import Reminders from "../components/Reminders.tsx";
+import Shop from "../components/Shop.tsx";
 import RepeatSettings from "../components/RepeatSettings.tsx";
 import MapSettings from "../components/MapSettings.tsx";
 import ThemeSettings from "../components/ThemeSettings.tsx";
@@ -28,6 +29,7 @@ export default function AccountView({ page, sub, lines, colors }: { page?: strin
   const signup = page === "inscription";
   const username = useUsername();
   if (page === "championnats") return <Championships colors={colors} />;
+  if (page === "boutique") return <Shop />;
   if (page === "lignodex") return sub === "velos" ? <LignodexBikes /> : <Lignodex lines={lines} colors={colors} />;
   return (
     <div className="mx-auto max-w-md p-4 lg:py-6">
@@ -128,7 +130,7 @@ function Profile({ username }: { username: string }) {
         <summary className="min-h-11 content-center font-semibold text-vide">Supprimer mon compte</summary>
         <form onSubmit={remove}>
           <p className="text-ardoise">
-            Vos favoris, Maison, Travail, vos trajets réguliers, vos points et votre Lignodex seront effacés. C'est définitif. Seuls vos autres appareils
+            Vos favoris, Maison, Travail, vos trajets réguliers, vos points, vos achats et votre Lignodex seront effacés. C'est définitif. Seuls vos autres appareils
             déjà connectés garderont une copie de vos favoris.
           </p>
           <label htmlFor="delete-password" className="mt-3 mb-1.5 block font-semibold">Mot de passe</label>

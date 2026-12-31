@@ -119,6 +119,8 @@ Deno.test("comptes : supprimé, il ne laisse rien à son nom et ne touche pas au
       INSERT INTO duels (user_id, at, stake, pupitre, ligne, course, stop_code, guess_at, model_at, optymo_at)
         VALUES (${u.id}, '', 10, '1', '1', 'A', 'a', '', '', '');
       INSERT INTO caught_lines VALUES (${u.id}, '1');
+      INSERT INTO spent VALUES (${u.id}, '', 'bus:carre', 300);
+      INSERT INTO worn VALUES (${u.id}, 'bus', 'bus:carre');
       INSERT INTO rides VALUES (${u.id}, 'ligne', '1', 1, 600, 3000);
       INSERT INTO ride_ids VALUES (${u.id}, 'x');
     `);

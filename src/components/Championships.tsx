@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { type Championships as All, type Kind, KINDS, type Ranked } from "../../shared/game.ts";
+import { changeCost, type Championships as All, type Kind, KINDS, type Ranked } from "../../shared/game.ts";
 import { HttpError, useNow, usePoll } from "../lib/api.ts";
 import { write } from "../lib/favorites.ts";
 import { gameChanged, share, useGame } from "../lib/game.ts";
@@ -7,9 +7,9 @@ import { href } from "../lib/route.ts";
 import { when } from "./DepartAlert.tsx";
 import { betText } from "./GameCard.tsx";
 import SubPage from "./SubPage.tsx";
-import { type Colors, LineBadge, primary, textLink } from "./ui.tsx";
+import { type Colors, LineBadge, primary, secondary, textLink } from "./ui.tsx";
 
-const date = (day: string, options: Intl.DateTimeFormatOptions) =>
+export const date = (day: string, options: Intl.DateTimeFormatOptions) =>
   new Date(`${day}T12:00`).toLocaleDateString("fr-FR", options).replace(/\b1 /, "1er ");
 /** « vendredi 1er janvier », « semaine du 28 décembre », « janvier 2027 ». */
 export const periodName = (kind: Kind, start: string) =>
@@ -45,6 +45,7 @@ export default function Championships({ colors }: { colors: Colors }) {
   const { username, data: game } = useGame();
   const [kind, setKind] = useState<Kind>("jour");
   const [ligne, setLigne] = useState<string | null>(null);
+  const [changing, setChanging] = useState(false);
   const [busy, setBusy] = useState(false);
   const [refused, setRefused] = useState("");
   const now = useNow();
@@ -56,11 +57,14 @@ export default function Championships({ colors }: { colors: Colors }) {
   const betOn = (start?: string) => game?.bets.find((b) => b.kind === kind && b.start === start);
   const mine = betOn(c?.entry.start), running = betOn(c?.current.start), before = betOn(c?.last.start);
   const open = c && c.entry.start === c.current.start;
+  // Une inscription déjà faite se change contre la hausse du prix et des frais.
+  const cost = !c ? 0 : mine ? changeCost(c.entry.price, mine.stake, c.entry.fee) : c.entry.price;
+  const reset = () => { setLigne(null); setChanging(false); };
   const enter = () => {
     setBusy(true);
     setRefused("");
-    write(username!, "/api/bets", { kind, ligne, price: c!.entry.price, start: c!.entry.start }, "POST", () => setLigne(null))
-      .catch((e) => setRefused(e instanceof HttpError && e.status === 422 ? "Le prix ou les inscriptions viennent de changer. Vérifiez, puis recommencez." : "Inscription non enregistrée. Vérifiez votre connexion, puis réessayez."))
+    write(username!, mine ? "/api/bets/change" : "/api/bets", { kind, ligne, price: cost, start: c!.entry.start }, "POST", reset)
+      .catch((e) => setRefused(e instanceof HttpError && e.status === 422 ? "Le prix ou les inscriptions viennent de changer. Vérifiez, puis recommencez." : "Choix non enregistré. Vérifiez votre connexion, puis réessayez."))
       .finally(() => { setBusy(false); reload(); gameChanged(); });
   };
   return (
@@ -68,7 +72,7 @@ export default function Championships({ colors }: { colors: Colors }) {
       <p className="mt-1 text-ardoise">La ligne qui progresse le plus gagne : sa part de bus à l'heure, comparée à celle de ses 30 jours d'avant.</p>
       <div role="group" aria-label="Durée" className="mt-4 grid grid-cols-3 gap-1 rounded-md bg-brume p-1">
         {KINDS.map((k) => (
-          <button key={k} type="button" aria-pressed={k === kind} onClick={() => { setKind(k); setLigne(null); setRefused(""); }}
+          <button key={k} type="button" aria-pressed={k === kind} onClick={() => { setKind(k); reset(); setRefused(""); }}
             className="min-h-11 rounded-md font-semibold text-ardoise first-letter:uppercase hover:text-encre aria-pressed:bg-surface aria-pressed:text-encre">{k}</button>
         ))}
       </div>
@@ -83,25 +87,27 @@ export default function Championships({ colors }: { colors: Colors }) {
 
           <div className="mt-5 rounded-md bg-brume p-3">
             <h3 className="text-lg">{open ? "S'inscrire" : `Inscriptions ouvertes\u00a0: ${periodName(kind, c.entry.start)}`}</h3>
-            {mine ? (
-              <p className="mt-1 flex items-center gap-2"><LineBadge ligne={mine.ligne} colors={colors} className="size-8" />Votre ligne, {betText(mine)}.</p>
+            {mine && <p className="mt-1 flex items-center gap-2"><LineBadge ligne={mine.ligne} colors={colors} className="size-8" />Votre ligne, {betText(mine)}.</p>}
+            {mine && !changing ? (
+              game && game.points >= cost && <button type="button" className={`${secondary} mt-3 w-full`} onClick={() => setChanging(true)}>Changer de ligne : {points(cost)}</button>
             ) : (
               <>
                 <p className="mt-1">
-                  Entrée : <b>{points(c.entry.price)}</b>
+                  {mine ? "Changement" : "Entrée"} : <b>{points(cost)}</b>
                   {!open && c.entry.pot > 0 && <> (cagnotte : {points(c.entry.pot)})</>}
                 </p>
                 <p className="text-sm text-ardoise">
                   {c.entry.rises && `Le prix monte ${when(c.entry.rises)}. `}Fermeture {when(c.entry.closes)}.
+                  {mine && ` La hausse du prix depuis votre inscription, plus ${points(c.entry.fee)} de frais, hors cagnotte.`}
                 </p>
                 {username === null ? (
                   <p className="mt-2">Il faut un compte pour jouer. <a className={`${textLink} inline-flex min-h-11 items-center`} href={href("compte", "inscription")}>Créer un compte</a></p>
-                ) : game && (game.points < c.entry.price ? (
+                ) : game && (game.points < cost ? (
                   <p className="mt-2">Vous avez {points(game.points)}. Signalez des bus à l'arrêt ou depuis la carte pour en gagner.</p>
                 ) : (
                   <>
                     <div role="group" aria-label="Ligne" className="mt-3 flex flex-wrap gap-2">
-                      {data!.lines.map((l) => (
+                      {data!.lines.filter((l) => l !== mine?.ligne).map((l) => (
                         <button key={l} type="button" aria-pressed={l === ligne} onClick={() => setLigne(l)}
                           className="grid min-h-11 min-w-11 place-items-center rounded-md border border-trait bg-surface p-1 hover:bg-azur-50 aria-pressed:border-azur-600 aria-pressed:bg-azur-100 aria-pressed:ring-2 aria-pressed:ring-azur-600">
                           <LineBadge ligne={l} colors={colors} />
@@ -109,9 +115,10 @@ export default function Championships({ colors }: { colors: Colors }) {
                       ))}
                     </div>
                     <button type="button" className={`${primary} mt-3 w-full`} disabled={busy || !ligne} onClick={enter}>
-                      {ligne ? `Miser ${points(c.entry.price)} sur la ligne ${ligne}` : "Choisissez une ligne"}
+                      {!ligne ? "Choisissez une ligne" : mine ? `Passer à la ligne ${ligne} : ${points(cost)}` : `Miser ${points(cost)} sur la ligne ${ligne}`}
                     </button>
-                    <p className="mt-2 text-sm text-ardoise">Choix définitif. Vous avez {points(game.points)}.</p>
+                    <p className="mt-2 text-sm text-ardoise">{!mine && "Changer ensuite de ligne sera payant. "}Vous avez {points(game.points)}.</p>
+                    {mine && <button type="button" className={`${secondary} mt-2 w-full`} onClick={reset}>Garder la ligne {mine.ligne}</button>}
                   </>
                 ))}
               </>
@@ -127,8 +134,8 @@ export default function Championships({ colors }: { colors: Colors }) {
             </details>
           )}
           <p className="mt-4 text-sm text-ardoise">
-            La cagnotte est partagée entre ceux qui ont choisi la première ligne. Si personne ne l'a, elle passe à la période suivante.
-            Seules les lignes d'au moins 300 passages par jour sont classées ; les autres sont remboursées.
+            La cagnotte, moins une commission de 10 % sur les mises, est partagée entre ceux qui ont choisi la première ligne. Si personne ne l'a, elle passe à la période suivante.
+            Seules les lignes d'au moins 300 passages par jour sont classées ; les autres sont remboursées. Le prix d'entrée suit les points des joueurs.
           </p>
         </>
       )}

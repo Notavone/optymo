@@ -2,20 +2,26 @@ import { assert, assertEquals } from "@std/assert";
 import { type Db, openDb } from "./db.ts";
 import {
   addRides,
+  buy,
   catchLines,
   championships,
+  changeBet,
   duelOf,
   duelWon,
+  entryFor,
   entryOf,
   gameOf,
+  indexAt,
   openDuel,
   placeBet,
   pointsOf,
   reportResult,
   saveDays,
   savedDays,
+  saveIndex,
   settleBets,
   settleDuels,
+  wear,
 } from "./game.ts";
 import type { LineDay } from "./punctuality.ts";
 
@@ -56,7 +62,9 @@ const bet = (
   stake = 20,
   won: number | null = null,
 ) =>
-  db.prepare("INSERT INTO bets VALUES (?, ?, ?, ?, ?, ?)")
+  db.prepare(
+    "INSERT INTO bets (user_id, kind, start, ligne, stake, won) VALUES (?, ?, ?, ?, ?, ?)",
+  )
     .run(userId, kind, start, ligne, stake, won);
 const wons = (db: Db) =>
   db.prepare("SELECT won FROM bets ORDER BY rowid").all().map((r) => r.won);
@@ -99,17 +107,17 @@ Deno.test("jeu : points des signalements confirmés, des paris et des duels", ()
   report(db, 1, "2026-12-30T11:00:00.000Z", 0);
   report(db, 1, "2026-12-30T12:00:00.000Z", null);
   report(db, 1, "2026-12-30T13:00:00.000Z", 1, 0);
-  assertEquals(pointsOf(db, 1), 60);
+  assertEquals(pointsOf(db, 1, NOW), 60);
   bet(db, 1, "jour", "2026-12-31", "1", 20);
-  assertEquals(pointsOf(db, 1), 40);
+  assertEquals(pointsOf(db, 1, NOW), 40);
   db.exec("UPDATE bets SET won = 50");
-  assertEquals(pointsOf(db, 1), 90);
+  assertEquals(pointsOf(db, 1, NOW), 90);
   db.exec(
     "INSERT INTO duels (user_id, at, stake, pupitre, ligne, course, stop_code, guess_at, model_at, optymo_at) VALUES (1, '', 10, '', '', '', '', '', '', '')",
   );
-  assertEquals(pointsOf(db, 1), 80);
+  assertEquals(pointsOf(db, 1, NOW), 80);
   db.exec("UPDATE duels SET won = 30");
-  assertEquals(pointsOf(db, 1), 110);
+  assertEquals(pointsOf(db, 1, NOW), 110);
 });
 
 Deno.test("jeu : résultat d'un signalement, points à son auteur pour les 5 premiers du jour", () => {
@@ -144,6 +152,7 @@ Deno.test("jeu : inscription du jour, de la semaine et du mois", () => {
     price: 20,
     rises: "2026-12-31T05:25:00.000Z",
     closes: "2026-12-31T15:00:00.000Z",
+    fee: 5,
   });
   assertEquals(entry("jour", "2026-12-31T10:00:00.000Z").price, 50);
   const last = entry("jour", "2026-12-31T14:59:00.000Z");
@@ -238,7 +247,7 @@ Deno.test("jeu : inscription au prix du serveur, refus sans rien inscrire", () =
   assertEquals(typeof place(body, 2), "string"); // 49 points pour 50
   assertEquals(count(), 0);
   assertEquals(place({ ...body, price: 999 }), null);
-  assertEquals(pointsOf(db, 1), 950);
+  assertEquals(pointsOf(db, 1, NOW), 950);
   assertEquals(typeof place({ ...body, ligne: "2" }), "string"); // choix définitif
   assertEquals(count(), 1);
   // Jeudi 10 h UTC : 77 h sur 106, 50 x (1 + 3 x 77/106) = 159, soit 160. Le mois est fermé : janvier, 100.
@@ -250,7 +259,7 @@ Deno.test("jeu : inscription au prix du serveur, refus sans rien inscrire", () =
     place({ ...body, kind: "mois", price: 100, start: "2027-01-01" }),
     null,
   );
-  assertEquals(pointsOf(db, 1), 690);
+  assertEquals(pointsOf(db, 1, NOW), 690);
 });
 
 Deno.test("jeu : ponctualité enregistrée par jour et ligne, jamais réécrite", () => {
@@ -290,12 +299,12 @@ Deno.test("jeu : cagnotte partagée, reste reporté au même championnat", () =>
   bet(db, 2, "jour", "2026-12-31", "1", 20);
   bet(db, 3, "jour", "2026-12-31", "2", 25);
   settleBets(db, "2027-01-01");
-  assertEquals(wons(db), [32, 32, 0]);
+  assertEquals(wons(db), [29, 29, 0]); // 65 moins 2 de commission par mise
   settleBets(db, "2027-01-01");
-  assertEquals(wons(db), [32, 32, 0]);
+  assertEquals(wons(db), [29, 29, 0]); // 65 moins 2 de commission par mise
   bet(db, 1, "jour", "2027-01-01", "1", 20);
   settleBets(db, "2027-01-02");
-  assertEquals(wons(db), [32, 32, 0, 21]);
+  assertEquals(wons(db), [29, 29, 0, 19]); // la commission ne revient pas
 });
 
 Deno.test("jeu : sans gagnant, la cagnotte passe à la période suivante de même sorte", () => {
@@ -308,7 +317,7 @@ Deno.test("jeu : sans gagnant, la cagnotte passe à la période suivante de mêm
   bet(db, 2, "jour", "2027-01-01", "2", 20);
   bet(db, 1, "semaine", "2026-12-28", "1", 50);
   settleBets(db, "2027-01-04");
-  assertEquals(wons(db), [0, 0, 85, 0, 50]);
+  assertEquals(wons(db), [0, 0, 77, 0, 45]);
 });
 
 Deno.test("jeu : ligne non classée remboursée, compte supprimé sans gain", () => {
@@ -318,7 +327,7 @@ Deno.test("jeu : ligne non classée remboursée, compte supprimé sans gain", ()
   bet(db, 1, "jour", "2026-12-31", "1", 20);
   bet(db, 2, "jour", "2026-12-31", "3", 30);
   settleBets(db, "2027-01-01");
-  assertEquals(wons(db), [0, 40, 30]);
+  assertEquals(wons(db), [0, 36, 30]);
 });
 
 Deno.test("jeu : sans le dernier jour, la période attend 48 h, et les suivantes avec elle", () => {
@@ -332,9 +341,9 @@ Deno.test("jeu : sans le dernier jour, la période attend 48 h, et les suivantes
     assertEquals(wons(db), [null, null, null], today);
   }
   settleBets(db, "2027-01-03");
-  assertEquals(wons(db), [20, 25, null]);
+  assertEquals(wons(db), [20, 23, null]); // le 31, sans données, est remboursé
   settleBets(db, "2027-01-05"); // période du jour même : pas finie
-  assertEquals(wons(db), [20, 25, null]);
+  assertEquals(wons(db), [20, 23, null]);
 });
 
 Deno.test("jeu : les trois championnats, leurs périodes et leurs cagnottes", () => {
@@ -366,8 +375,8 @@ Deno.test("jeu : les trois championnats, leurs périodes et leurs cagnottes", ()
     ]],
   );
   const [jour] = c.all;
-  assertEquals([jour.current.pot, jour.current.players], [80, 2]);
-  assertEquals([jour.entry.pot, jour.entry.players], [80, 2]);
+  assertEquals([jour.current.pot, jour.current.players], [76, 2]);
+  assertEquals([jour.entry.pot, jour.entry.players], [76, 2]);
   assertEquals(jour.current.rows.map((r) => r.ligne), ["1", "2"]);
   assertEquals(c.lines, ["1", "2"]);
   // Tôt le matin, quelques passages aujourd'hui ne retirent aucune ligne du choix.
@@ -378,8 +387,8 @@ Deno.test("jeu : les trois championnats, leurs périodes et leurs cagnottes", ()
   const later = championships(db, rows, ms("2026-12-31T16:00:00.000Z"))
     .all[0];
   assertEquals(later.entry.start, "2027-01-01");
-  assertEquals([later.entry.pot, later.entry.players], [20, 1]);
-  assertEquals(later.current.pot, 80);
+  assertEquals([later.entry.pot, later.entry.players], [18, 1]);
+  assertEquals(later.current.pot, 76);
 });
 
 Deno.test("jeu : gain d'un duel selon les prévisions battues", () => {
@@ -396,7 +405,18 @@ const open = (
   ours = 10,
   optymo = 12,
   now = NOW,
-) => openDuel(db, 1, bus, minutes, now + ours * MIN, now + optymo * MIN, now);
+  stake?: unknown,
+) =>
+  openDuel(
+    db,
+    1,
+    bus,
+    minutes,
+    now + ours * MIN,
+    now + optymo * MIN,
+    now,
+    stake,
+  );
 
 Deno.test("jeu : ouverture d'un duel, heures à la minute", () => {
   const db = openDb(":memory:");
@@ -414,7 +434,7 @@ Deno.test("jeu : ouverture d'un duel, heures à la minute", () => {
     stake: 10,
   });
   assertEquals(duelOf(db, id as number, 2), null);
-  assertEquals(pointsOf(db, 1), 90);
+  assertEquals(pointsOf(db, 1, NOW), 90);
 });
 
 Deno.test("jeu : duels refusés", () => {
@@ -442,9 +462,17 @@ Deno.test("jeu : duels refusés", () => {
   const full = fresh();
   for (let i = 0; i < 5; i++) {
     assertEquals(typeof open(full), "number", `duel ${i + 1}`);
-    full.exec("UPDATE duels SET won = 10");
+    full.exec("UPDATE duels SET won = 10 WHERE won IS NULL");
   }
-  refused(open(full));
+  refused(open(full)); // version précédente du site : mise de 10, sans les frais
+  for (let i = 0; i < 5; i++) {
+    const id = open(full, 8, 10, 12, NOW, 15);
+    assertEquals(typeof id, "number", `duel ${i + 6}`);
+    assertEquals(duelOf(full, id as number, 1)!.stake, 15);
+    full.exec("UPDATE duels SET won = 10 WHERE won IS NULL");
+  }
+  assertEquals(pointsOf(full, 1, NOW), 75); // égalités : seuls les frais sont perdus
+  refused(open(full, 8, 10, 12, NOW, 15));
 });
 
 const pass = (db: Db, at: number, stop = "b", course = "C") =>
@@ -494,7 +522,7 @@ Deno.test("jeu : un jour après, il ne reste du duel que le jour, la mise et le 
   const { db, id } = duel();
   pass(db, NOW + 8 * MIN);
   settleDuels(db, NOW + 9 * MIN);
-  const points = pointsOf(db, 1);
+  const points = pointsOf(db, 1, NOW);
   assertEquals(points, 120);
   settleDuels(db, NOW + 25 * 60 * MIN);
   assertEquals(
@@ -517,7 +545,7 @@ Deno.test("jeu : un jour après, il ne reste du duel que le jour, la mise et le 
       won: 30,
     },
   );
-  assertEquals(pointsOf(db, 1), points);
+  assertEquals(pointsOf(db, 1, NOW), points);
 });
 
 Deno.test("jeu : lignes prises en trajet et signalements confirmés", () => {
@@ -613,4 +641,170 @@ Deno.test("jeu : les voyages confirmés s'ajoutent aux totaux, chaque trajet une
     ["1", 0],
     ["2", 0],
   ]);
+});
+
+/** Donne `n` points à l'instant `at`. */
+const creditAt = (db: Db, userId: number, n: number, at: string) =>
+  db.prepare(
+    "INSERT INTO duels (user_id, at, stake, pupitre, ligne, course, stop_code, guess_at, model_at, optymo_at, won) VALUES (?, ?, 0, '', '', '', '', '', '', '', ?)",
+  ).run(userId, at, n);
+
+Deno.test("jeu : le solde repart de zéro au trimestre, pas les achats", () => {
+  const db = openDb(":memory:");
+  user(db, 1);
+  creditAt(db, 1, 1000, "2027-03-01T10:00:00.000Z");
+  const before = ms("2027-03-31T21:59:00.000Z"); // 23 h 59 à Paris
+  const after = ms("2027-03-31T22:00:00.000Z");
+  const place = { kind: "jour", ligne: "1", price: 999, start: "2027-04-01" };
+  assertEquals(placeBet(db, 1, place, ["1"], before), null);
+  assertEquals(buy(db, 1, { item: "bus:carre", price: 300 }, before), null);
+  // Ouvert dans l'ancienne saison, réglé dans la nouvelle : il y reste.
+  creditAt(db, 1, 30, "2027-03-31T21:50:00.000Z");
+  assertEquals(pointsOf(db, 1, before), 710);
+  assertEquals(pointsOf(db, 1, after), 0);
+  assertEquals(gameOf(db, 1, after).owned, ["bus:carre"]);
+  assertEquals(gameOf(db, 1, before).seasonEnd, "2027-03-31");
+  assertEquals(gameOf(db, 1, after).seasonEnd, "2027-06-30");
+  // La première saison garde les points de décembre.
+  credit(db, 1, 7);
+  assertEquals(pointsOf(db, 1, before), 717);
+  // Mise payée en mars, gain reçu en avril.
+  const days = daysOf("2027-03-01", "2027-03-31").flatMap((d) => [
+    row(d, "1", 200),
+    row(d, "2", 200),
+  ]);
+  save(db, [...days, ...day("2027-04-01")]);
+  settleBets(db, "2027-04-02");
+  assertEquals(pointsOf(db, 1, ms("2027-04-02T10:00:00.000Z")), 18);
+});
+
+Deno.test("jeu : indice des prix, médiane des comptes actifs", () => {
+  const db = openDb(":memory:");
+  const active = (id: number, points: number) => {
+    user(db, id);
+    report(db, id, "2026-12-30T10:00:00.000Z"); // 10 points
+    credit(db, id, points - 10);
+  };
+  for (const [i, n] of [100, 1000, 1000, 5000].entries()) active(i + 1, n);
+  user(db, 9), credit(db, 9, 90_000); // aucun signalement : pas actif
+  saveIndex(db, NOW - 24 * 60 * MIN);
+  assertEquals(indexAt(db, "2026-12-30", NOW), 1); // 4 comptes seulement
+  active(5, 1130);
+  saveIndex(db, NOW);
+  assertEquals(indexAt(db, "2026-12-31", NOW), 2);
+  credit(db, 1, 9000), credit(db, 2, 9000);
+  saveIndex(db, NOW + MIN); // une fois par jour
+  assertEquals(indexAt(db, "2027-01-05", NOW), 2); // le dernier connu
+  assertEquals(gameOf(db, 1, NOW).index, 2);
+
+  // Inscriptions du 31 ouvertes le 30 : indice 1 ; celles du 1er ouvertes le 31 : indice 2, puis figé.
+  assertEquals(entryFor(db, "jour", NOW).price, 50);
+  const next = entryFor(db, "jour", ms("2026-12-31T15:00:00.000Z"));
+  assertEquals([next.start, next.price, next.fee], ["2027-01-01", 40, 10]);
+  db.exec(
+    "INSERT INTO price_index VALUES ('2027-01-01', 1), ('2027-03-31', 4)",
+  );
+  assertEquals(
+    entryFor(db, "jour", ms("2027-01-01T05:00:00.000Z")).price,
+    40,
+  );
+  // Nouvelle saison : retour à 1, même pour des inscriptions ouvertes avant.
+  assertEquals(
+    entryFor(db, "jour", ms("2027-03-31T21:59:00.000Z")).price,
+    80,
+  );
+  assertEquals(
+    entryFor(db, "jour", ms("2027-03-31T22:01:00.000Z")).price,
+    20,
+  );
+});
+
+Deno.test("jeu : changer de ligne ne coûte jamais moins que s'inscrire tard", () => {
+  const db = openDb(":memory:");
+  user(db, 1);
+  credit(db, 1, 1000);
+  const body = { kind: "jour", ligne: "1", price: 20, start: "2026-12-31" };
+  const dawn = ms("2026-12-31T05:00:00.000Z");
+  const change = (b: object, now = NOW) =>
+    changeBet(db, 1, { ...body, ...b }, ["1", "2"], now);
+  assertEquals(typeof change({ ligne: "2", price: 999 }), "string"); // pas inscrit
+  assertEquals(placeBet(db, 1, body, ["1", "2"], dawn), null);
+  assertEquals(typeof change({ price: 999 }), "string"); // même ligne
+  assertEquals(typeof change({ ligne: "9", price: 999 }), "string");
+  assertEquals(typeof change({ ligne: "2", price: 34 }), "string"); // 50 - 20 + 5
+  assertEquals(pointsOf(db, 1, NOW), 980);
+  assertEquals(change({ ligne: "2", price: 35 }), null);
+  assertEquals(pointsOf(db, 1, NOW), 945);
+  assertEquals(
+    { ...db.prepare("SELECT ligne, stake FROM bets").get() },
+    { ligne: "2", stake: 20 },
+  );
+  const closed = ms("2026-12-31T15:00:00.000Z");
+  assertEquals(typeof change({ ligne: "1", price: 999 }, closed), "string");
+  assertEquals(gameOf(db, 1, NOW).owned, []); // pas un article
+});
+
+Deno.test("jeu : boutique, achats, refus et articles portés", () => {
+  const db = openDb(":memory:");
+  user(db, 1);
+  report(db, 1, "2026-12-30T10:00:00.000Z", 1, 1, "4"); // ligne trouvée, 10 points
+  credit(db, 1, 990);
+  const get = (item: unknown, price: unknown = 9999) =>
+    buy(db, 1, { item, price }, NOW);
+  for (
+    const bad of [
+      "bus:rond",
+      "ligne",
+      "cadre:4",
+      "cadre:4:bois",
+      "cadre:4:argent:x",
+      "cadre:5:argent", // ligne non trouvée
+      "cadre:4:or", // argent d'abord
+      "titre:legende", // trop cher
+      null,
+    ]
+  ) assertEquals(typeof get(bad), "string", String(bad));
+  assertEquals(typeof get("bus:carre", 299), "string");
+  assertEquals(typeof buy(db, 1, null, NOW), "string");
+  assertEquals(pointsOf(db, 1, NOW), 1000);
+  assertEquals(get("bus:carre"), null); // au prix du serveur
+  assertEquals(typeof get("bus:carre"), "string"); // déjà acheté
+  assertEquals([get("cadre:4:argent"), get("cadre:4:or")], [null, null]);
+  assertEquals(pointsOf(db, 1, NOW), 350);
+  const worn = () => gameOf(db, 1, NOW).worn;
+  assertEquals(worn(), { bus: "bus:carre" });
+  assertEquals(wear(db, 1, { kind: "bus", item: null }), null);
+  assertEquals(worn(), {});
+  assertEquals(wear(db, 1, { kind: "bus", item: "bus:carre" }), null);
+  for (
+    const bad of [
+      { kind: "bus", item: "bus:etoile" },
+      { kind: "titre", item: "bus:carre" },
+      { kind: "cadre", item: "cadre:4:or" },
+      null,
+    ]
+  ) assertEquals(typeof wear(db, 1, bad), "string");
+  assertEquals(worn(), { bus: "bus:carre" });
+});
+
+Deno.test("jeu : une base d'avant les saisons garde ses paris", () => {
+  const file = `data/test-paris-${crypto.randomUUID()}.db`;
+  try {
+    const old = openDb(file);
+    old.exec(`
+      DROP TABLE bets;
+      CREATE TABLE bets (user_id INTEGER, kind TEXT NOT NULL, start TEXT NOT NULL, ligne TEXT NOT NULL,
+        stake INTEGER NOT NULL, won INTEGER, UNIQUE (user_id, kind, start));
+      INSERT INTO bets VALUES (1, 'jour', '2026-12-31', '1', 20, 50);`);
+    old.close();
+    const db = openDb(file);
+    assertEquals(pointsOf(db, 1, NOW), 30);
+    db.close();
+  } finally {
+    for (const end of ["", "-wal", "-shm"]) {
+      try {
+        Deno.removeSync(file + end);
+      } catch { /* absent */ }
+    }
+  }
 });

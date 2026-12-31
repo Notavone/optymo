@@ -110,6 +110,8 @@ export function deleteAccount(db: Db, userId: number) {
         "UPDATE reports SET user_id = NULL WHERE user_id = ?",
         "UPDATE bets SET user_id = NULL WHERE user_id = ?",
         "DELETE FROM duels WHERE user_id = ?",
+        "DELETE FROM spent WHERE user_id = ?",
+        "DELETE FROM worn WHERE user_id = ?",
         "DELETE FROM caught_lines WHERE user_id = ?",
         "DELETE FROM rides WHERE user_id = ?",
         "DELETE FROM ride_ids WHERE user_id = ?",

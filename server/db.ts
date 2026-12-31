@@ -121,9 +121,16 @@ export function openDb(path = "data/optymo.db") {
     -- le résultat ; user_id null : compte supprimé.
     CREATE TABLE IF NOT EXISTS bets (
       user_id INTEGER, kind TEXT NOT NULL, start TEXT NOT NULL, ligne TEXT NOT NULL, stake INTEGER NOT NULL, won INTEGER,
+      at TEXT, won_at TEXT, fee INTEGER NOT NULL DEFAULT 0, -- inscription et règlement (null : avant les saisons), commission
       UNIQUE (user_id, kind, start)
     );
     CREATE INDEX IF NOT EXISTS bets_period ON bets (kind, start);
+    -- Points dépensés pour de bon : articles (shared/game.ts) et changements de ligne (« ligne »).
+    CREATE TABLE IF NOT EXISTS spent (user_id INTEGER NOT NULL, at TEXT NOT NULL, item TEXT NOT NULL, price INTEGER NOT NULL);
+    CREATE INDEX IF NOT EXISTS spent_user ON spent (user_id);
+    CREATE TABLE IF NOT EXISTS worn (user_id INTEGER NOT NULL, kind TEXT NOT NULL, item TEXT NOT NULL, PRIMARY KEY (user_id, kind));
+    -- Indice des prix de chaque jour de Paris.
+    CREATE TABLE IF NOT EXISTS price_index (day TEXT PRIMARY KEY, value REAL NOT NULL);
     -- Duels sur l'heure de passage d'un bus. AUTOINCREMENT : le site redemande un duel par son id.
     CREATE TABLE IF NOT EXISTS duels (
       id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, at TEXT NOT NULL, stake INTEGER NOT NULL,
@@ -205,6 +212,13 @@ export function openDb(path = "data/optymo.db") {
   // Bases créées avant les signalements.
   if (!columns("users").has("trusted")) {
     db.exec("ALTER TABLE users ADD COLUMN trusted INTEGER NOT NULL DEFAULT 0");
+  }
+  // Bases créées avant les saisons du jeu.
+  if (!columns("bets").has("fee")) {
+    db.exec(`
+      ALTER TABLE bets ADD COLUMN at TEXT;
+      ALTER TABLE bets ADD COLUMN won_at TEXT;
+      ALTER TABLE bets ADD COLUMN fee INTEGER NOT NULL DEFAULT 0;`);
   }
   // Bases créées avant les trajets réguliers.
   if (!columns("depart_alerts").has("repeat_id")) {

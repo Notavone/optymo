@@ -1,15 +1,15 @@
 import type { ReactNode } from "react";
-import type { Championships } from "../../shared/game.ts";
+import { type Championships, FRAMES, frameId, indexed } from "../../shared/game.ts";
 import type { Ride, RideTotal } from "../../shared/rides.ts";
 import { type Line, usePoll } from "../lib/api.ts";
 import { useBikes } from "../lib/bikes.ts";
-import { share, useGame } from "../lib/game.ts";
+import { share, useGame, useShop } from "../lib/game.ts";
 import { distance } from "../lib/places.ts";
 import { href } from "../lib/route.ts";
 import { lasting } from "../lib/trips.ts";
 import { isUrban } from "./LineStops.tsx";
 import SubPage from "./SubPage.tsx";
-import { type Colors, Icon, isDark, lineColor, LineBadge, textLink } from "./ui.tsx";
+import { type Colors, Icon, isDark, lineColor, LineBadge, secondary, textLink } from "./ui.tsx";
 
 const W = 120, H = 80, PAD = 6;
 /** Le dessin d'un tracé, ramené au cadre, un point sur n : la silhouette de la ligne. */
@@ -35,9 +35,12 @@ const NoAccount = () =>
   <p className="mt-3">Il faut un compte pour commencer. <a className={`${textLink} inline-flex min-h-11 items-center`} href={href("compte", "inscription")}>Créer un compte</a></p>;
 const Count = ({ children }: { children: ReactNode }) => <p className="mt-3 font-display text-2xl font-bold tabular-nums">{children}</p>;
 
+const FRAME_CLASS = { argent: "ring-3 ring-axe", or: "ring-3 ring-or" };
+
 /** `#/compte/lignodex` : une fiche par ligne, à trouver par un signalement confirmé ou un trajet suivi, et celle des vélos. */
 export default function Lignodex({ lines, colors }: { lines: Line[]; colors: Colors }) {
   const { username, data: game } = useGame();
+  const { busy, refused, buy } = useShop();
   const { data } = usePoll<Championships>("/api/championships");
   const stations = useBikes().data;
   const caught = new Map(game?.caught.map((c) => [c.ligne, c.n]));
@@ -53,6 +56,8 @@ export default function Lignodex({ lines, colors }: { lines: Line[]; colors: Col
         Une ligne se trouve avec un « Il est là » confirmé par le GPS, ou en suivant un trajet que la position de votre téléphone confirme. Le compte ne garde que des totaux : ni date, ni trajet.
       </p>
       {username === null ? <NoAccount /> : <Count>{caught.size} / {all.length} lignes</Count>}
+      {game && caught.size > 0 && <p className="text-ardoise">Vous avez {plural(game.points, "point")} : de quoi encadrer vos lignes en argent, puis en or.</p>}
+      {refused && <p className="mt-2 text-vide" role="alert">{refused}</p>}
       {bus.n > 0 && <p className="text-ardoise">En bus : {plural(bus.n, "trajet")}, {length(bus)}</p>}
       <ul className={grid}>
         <li>
@@ -71,8 +76,10 @@ export default function Lignodex({ lines, colors }: { lines: Line[]; colors: Col
           const shapes = lines.filter((x) => x.ligne === l), n = caught.get(l), found = n !== undefined, ridden = byLine.get(l);
           const main = shapes.length ? shapes.reduce((a, b) => b.stops.length > a.stops.length ? b : a) : null;
           const ends = [...new Set(shapes.map((s) => s.vers).filter(Boolean))].slice(0, 2), color = lineColor(colors, l);
+          const framed = FRAMES.filter((f) => game?.owned.includes(frameId(l, f.id))).at(-1);
+          const next = FRAMES.find((f) => !game?.owned.includes(frameId(l, f.id))), due = next && game ? indexed(next.price, game.index) : 0;
           return (
-            <li key={l} className={cardClass(found)}>
+            <li key={l} className={`${cardClass(found)} ${framed ? FRAME_CLASS[framed.id] : ""}`}>
               <div className="flex items-center justify-between gap-2">
                 {found ? <LineBadge ligne={l} colors={colors} />
                   : <span className="grid size-9 place-items-center rounded-full bg-trait font-display text-lg leading-none font-bold text-ardoise"><span className="sr-only">Ligne </span>{l}</span>}
@@ -90,7 +97,13 @@ export default function Lignodex({ lines, colors }: { lines: Line[]; colors: Col
                     {main ? `${main.stops.length} arrêts` : "Tracé inconnu en ce moment"}
                     {data?.usual[l] !== undefined && <><br />{share(data.usual[l])} de bus à l'heure</>}
                     {n ? <><br />{plural(n, "signalement")} confirmé{n > 1 ? "s" : ""}</> : !ridden && <><br />Trouvée en trajet</>}
+                    {framed && <span className="sr-only">. Cadre {framed.name}</span>}
                   </p>
+                  {game && next && (
+                    <button type="button" className={`${secondary} mt-2 w-full px-2`} disabled={busy || game.points < due} aria-label={`Ligne ${l} : cadre ${next.name}, ${due} points`} onClick={() => buy(frameId(l, next.id), due)}>
+                      Cadre {next.name} : {due}
+                    </button>
+                  )}
                 </div>
               ) : <p className="text-sm text-ardoise">À trouver</p>}
             </li>

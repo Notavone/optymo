@@ -175,6 +175,9 @@ Deno.test("routes : positions des chauffeurs, comptes et limites", async (t) => 
       ["DELETE", "/api/repeats", { id: 1 }],
       ["DELETE", "/api/auth/me", { password: "motdepasse1" }],
       ["POST", "/api/bets", {}],
+      ["POST", "/api/bets/change", {}],
+      ["POST", "/api/shop", { item: "bus:carre", price: 300 }],
+      ["POST", "/api/shop/wear", { kind: "bus", item: null }],
       ["POST", "/api/duels", {}],
       ["POST", "/api/caught-lines", { lignes: ["1"] }],
       ["POST", "/api/rides", { trips: [] }],
@@ -272,6 +275,25 @@ Deno.test("routes : positions des chauffeurs, comptes et limites", async (t) => 
       const bet = await call("POST", "/api/bets", { username: "zoe" }, zoe);
       console.log("POST /api/bets :", bet.status);
       assert([422, 503].includes(bet.status), `${bet.status}`);
+      const shop = (path: string, body: object) =>
+        call("POST", `/api/shop${path}`, { username: "zoe", ...body }, zoe);
+      const carre = { item: "bus:carre", price: 300 };
+      assertEquals((await shop("", carre)).status, 422); // pas de points
+      const file = openDb(dbFile);
+      file.exec(`
+        INSERT INTO duels (user_id, at, stake, pupitre, ligne, course, stop_code, guess_at, model_at, optymo_at, won)
+        SELECT id, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), 0, '', '', '', '', '', '', '', 300 FROM users WHERE username = 'zoe'`);
+      file.close();
+      const bought = await shop("", carre);
+      assertEquals([bought.status, bought.json().points], [200, 0]);
+      const me = async () =>
+        (await call("GET", "/api/auth/me", undefined, zoe)).json().bus;
+      assertEquals(await me(), "bus:carre");
+      assertEquals(
+        (await shop("/wear", { kind: "bus", item: null })).status,
+        200,
+      );
+      assertEquals(await me(), null);
       assertEquals((await call("GET", "/api/reports/999")).status, 404);
       assertEquals((await call("GET", "/api/duels/1")).status, 404);
       const sent = await call("POST", "/api/stops/b/reports", {

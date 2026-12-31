@@ -139,6 +139,10 @@ const CHANGES: Change[] = [
   { type: "ajout", date: "2026-12-31", text: "Lignodex : une fiche par ligne, à trouver par un signalement confirmé ou un trajet suivi jusqu'au bout" },
   { type: "ajout", date: "2026-12-31", text: "Lignodex : une carte Vélos avec toutes les stations, et vos trajets, leur durée et leur distance par ligne et par station" },
   { type: "correction", date: "2026-12-31", text: "Lignodex : un trajet suivi compte seulement si la position de votre téléphone le confirme ; elle ne quitte pas l'appareil" },
+  { type: "ajout", date: "2027-01-01", text: "Boutique du jeu : formes de bus, titres et cadres du Lignodex contre vos points" },
+  { type: "ajout", date: "2027-01-01", text: "Saisons du jeu : les points repartent de zéro chaque trimestre à partir d'avril, les achats restent ; les prix suivent les points des joueurs" },
+  { type: "ajout", date: "2027-01-01", text: "Championnats : changer de ligne contre des points ; 10 % des mises ne vont plus dans la cagnotte" },
+  { type: "ajout", date: "2027-01-01", text: "Duels : jusqu'à 5 de plus par jour, avec 5 points de frais chacun" },
 ];
 
 /** Toutes les versions, la plus récente d'abord. */

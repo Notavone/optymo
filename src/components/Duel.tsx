@@ -33,7 +33,9 @@ export default function Duel({ code, rows, lines, bus, now }: { code: string; ro
       </div>
     );
   }
-  if (!row || game.points < DUEL.stake || game.duelsLeft === 0) return null;
+  if (!row || game.duelsLeft + game.extraDuelsLeft === 0) return null;
+  const fee = game.duelsLeft ? 0 : DUEL.fee, stake = DUEL.stake + fee;
+  if (game.points < stake) return null;
   if (!chosen) {
     return (
       <button type="button" className={`${secondary} w-full`} onClick={() => { setError(""); setChosen({ pupitre: row.ours!.pupitre, minutes: wait(row) }); }}>
@@ -46,7 +48,7 @@ export default function Duel({ code, rows, lines, bus, now }: { code: string; ro
   const send = () => {
     setBusy(true);
     setError("");
-    write<{ id: number }>(username!, "/api/duels", { pupitre: chosen.pupitre, stop: code, minutes }, "POST", ({ id }) => { awaitDuel(id, row.ligne); setChosen(null); })
+    write<{ id: number }>(username!, "/api/duels", { pupitre: chosen.pupitre, stop: code, minutes, stake }, "POST", ({ id }) => { awaitDuel(id, row.ligne); setChosen(null); })
       .catch((e) => setError(e instanceof HttpError && e.status === 422 ? "Duel impossible sur ce bus pour l'instant : il vient d'être signalé, ou sa prévision a changé." : "Duel non enregistré. Vérifiez votre connexion, puis réessayez."))
       .finally(() => { setBusy(false); gameChanged(); });
   };
@@ -64,10 +66,10 @@ export default function Duel({ code, rows, lines, bus, now }: { code: string; ro
       </div>
       <p className="mt-3 text-sm text-ardoise">
         Nous : {wait(row)} min. Optymo : {minutesTo(Date.parse(row.optymo!.eta_at!), now)} min.
-        Plus près que les deux : {DUEL.gain} points. Plus près qu'un seul : mise rendue.
+        Plus près que les deux : {DUEL.gain} points. Plus près qu'un seul : mise rendue{fee > 0 && `, sauf les ${fee} points de frais des duels au-delà de ${DUEL.perDay} par jour`}.
       </p>
       <div className="mt-3 flex gap-2">
-        <button type="button" className={`${primary} flex-1`} disabled={busy} onClick={send}>Miser {DUEL.stake} points</button>
+        <button type="button" className={`${primary} flex-1`} disabled={busy} onClick={send}>Miser {stake} points</button>
         <button type="button" className={secondary} onClick={() => setChosen(null)}>Annuler</button>
       </div>
       {error && <p className="mt-2 text-sm text-vide" role="alert">{error}</p>}
