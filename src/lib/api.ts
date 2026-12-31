@@ -1,3 +1,4 @@
+import type { StationProblem } from "../../shared/bikes.ts";
 import { useEffect, useState } from "react";
 import { LIVE_RE } from "../../shared/live.ts";
 import { subscribe } from "./live.ts";
@@ -32,6 +33,7 @@ export type BikeForecast = {
   chance: number | null; // chances (0 à 1) qu'il reste un vélo dans une heure, null si inconnues ou sans objet
   empty_since: string | null; // dernier relevé avec un vélo, si la station est vide
   over: boolean; // on y rend encore des vélos quand plus aucune place n'est annoncée
+  problems: StationProblem[]; // signalés par les usagers depuis 24 h
   history: { at: string; available: number }[]; // relevés des dernières 24 h
   profile: { at: string; available: number | null }[]; // habitude de l'heure qui commence à `at`, null avant 3 jours observés
 };

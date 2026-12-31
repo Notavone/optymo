@@ -3,6 +3,7 @@ import { isUnsafe } from "../../shared/bikes.ts";
 import { type BikeDefect, dateTime, HttpError, postJson, usePoll } from "../lib/api.ts";
 import { go, href } from "../lib/route.ts";
 import BikeScanner from "./BikeScanner.tsx";
+import { voterId } from "../lib/voter.ts";
 import { card, Icon, OPTYMO_TEL, primary, secondary, textLink } from "./ui.tsx";
 
 const BIKE_RE = /^[\w-]{1,12}$/;
@@ -45,7 +46,7 @@ const ALIASES: Record<string, string> = {
 };
 
 // shortcut: un vote par défaut et par appareil, contournable en vidant le navigateur ; demander un compte en cas d'abus.
-const VOTES_KEY = "optymo-bike-votes", VOTER_KEY = "optymo-bike-voter";
+const VOTES_KEY = "optymo-bike-votes";
 /** 1 ou 0 : vote envoyé avec l'identifiant de l'appareil, donc modifiable. Booléen : vote d'avant, ou sans identifiant. */
 type Votes = Record<number, boolean | 0 | 1>;
 const loadVotes = (): Votes => {
@@ -56,17 +57,6 @@ const loadVotes = (): Votes => {
   }
 };
 
-let voter: string | undefined;
-/** Identifiant de cet appareil, tiré au premier envoi. undefined hors HTTPS, où le navigateur n'en donne pas. */
-function voterId() {
-  try {
-    voter ??= localStorage.getItem(VOTER_KEY) ?? undefined;
-    if (!voter && (voter = crypto.randomUUID?.())) localStorage.setItem(VOTER_KEY, voter);
-  } catch {
-    // Stockage refusé : l'identifiant ne vaut que le temps de la visite.
-  }
-  return voter;
-}
 const CHECK_MS = 30 * 86_400_000; // sans vote depuis : à vérifier (délai supposé)
 
 /** Consigne d'Optymo, lue sur www.optymo.fr/velo le 31/12/2026. */
@@ -146,7 +136,7 @@ function Defects({ bike }: { bike: string }) {
   }, [notice, data]);
 
   const remember = (id: number, present: boolean) => {
-    const next = { ...votes, ...loadVotes(), [id]: voter ? (present ? 1 : 0) as 0 | 1 : present };
+    const next = { ...votes, ...loadVotes(), [id]: voterId() ? (present ? 1 : 0) as 0 | 1 : present };
     try {
       localStorage.setItem(VOTES_KEY, JSON.stringify(next));
     } catch {

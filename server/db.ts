@@ -69,6 +69,11 @@ export function openDb(path = "data/optymo.db") {
       defect_id INTEGER NOT NULL, present INTEGER NOT NULL, at TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS bike_defect_votes_defect ON bike_defect_votes (defect_id);
+    -- Problèmes signalés à une station de vélos (stationReports.ts), un par appareil et par sorte.
+    CREATE TABLE IF NOT EXISTS station_reports (
+      station_code TEXT NOT NULL, kind TEXT NOT NULL, voter TEXT NOT NULL, at TEXT NOT NULL,
+      UNIQUE (station_code, kind, voter)
+    );
     CREATE TABLE IF NOT EXISTS weather (
       hour TEXT PRIMARY KEY, precip REAL, snow REAL, temp REAL
     );

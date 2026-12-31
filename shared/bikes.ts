@@ -72,3 +72,11 @@ export type ActiveBikeAlert = {
   kind: BikeAlertKind;
   until: string;
 };
+
+/** Problèmes d'une station signalés par les usagers (server/stationReports.ts) : `take`, aucun vélo ne part ; `return`, on ne peut pas en rendre. */
+export type StationProblemKind = "take" | "return";
+export type StationProblem = {
+  kind: StationProblemKind;
+  n: number;
+  last: string;
+};

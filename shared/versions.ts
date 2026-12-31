@@ -128,6 +128,7 @@ const CHANGES: Change[] = [
   { type: "ajout", date: "2026-12-31", text: "Page d'un arrêt : la station de vélos voisine, en premier quand le bus se fait attendre" },
   { type: "ajout", date: "2026-12-31", text: "Sans réseau : les stations de vélos restent affichées, avec leur dernier nombre et son heure" },
   { type: "ajout", date: "2026-12-31", text: "Vélos : les 7 derniers jours d'une station, les heures où l'on prend un vélo et les stations les plus utilisées" },
+  { type: "ajout", date: "2026-12-31", text: "Stations de vélos : signaler qu'aucun vélo ne part ou qu'on ne peut pas en rendre, et voir ce que d'autres ont signalé" },
 ];
 
 /** Toutes les versions, la plus récente d'abord. */

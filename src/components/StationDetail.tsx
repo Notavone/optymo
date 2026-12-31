@@ -3,6 +3,7 @@ import { CartesianGrid, Line, LineChart, ReferenceLine, ResponsiveContainer, Too
 import { daySummary, freeDocks, lasting, nearest } from "../../shared/bikes.ts";
 import { type BikeForecast, type BikeStation, dateTime, time, useNow, usePoll } from "../lib/api.ts";
 import { readAt } from "../lib/bikes.ts";
+import StationProblems, { ProblemNotice } from "./StationProblems.tsx";
 import { toggleClass } from "./TripSearch.tsx";
 import BikeAlert from "./BikeAlert.tsx";
 import { placeKey } from "../lib/places.ts";
@@ -154,7 +155,7 @@ export function OfflineStation({ s }: { s: BikeStation }) {
 
 /** État, prévision et habitudes d'une station. Partagé par la carte et la page Vélos. `to` : le lien d'une autre station. */
 export default function StationDetail({ s, all, to }: { s: BikeStation; all: BikeStation[]; to: (code: string) => string }) {
-  const { data, error } = usePoll<BikeForecast>(`/api/bikes/${encodeURIComponent(s.code)}/forecast`, 60_000);
+  const { data, error, reload } = usePoll<BikeForecast>(`/api/bikes/${encodeURIComponent(s.code)}/forecast`, 60_000);
   const level = bikeLevel(s);
   const now = useNow(60_000);
   const free = freeDocks(s) ?? 0;
@@ -179,6 +180,7 @@ export default function StationDetail({ s, all, to }: { s: BikeStation; all: Bik
         )}
       </div>
 
+      {data && <ProblemNotice problems={data.problems} />}
       <Other s={s} all={all} to={to} />
       <BikeAlert s={s} emptySince={data?.empty_since ?? null} />
 
@@ -205,6 +207,7 @@ export default function StationDetail({ s, all, to }: { s: BikeStation; all: Bik
         <a className={secondary} href={href("carte", "trajet", placeKey({ nom: s.nom, at: { lat: s.lat, lng: s.lng } }), "?")}><Icon name="itineraire" />Partir d'ici</a>
         <a className={secondary} href={href("velos", "signaler")}>Vérifier ou signaler un vélo</a>
       </div>
+      <StationProblems code={s.code} empty={s.available === 0} reload={reload} />
     </div>
   );
 }

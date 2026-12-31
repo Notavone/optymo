@@ -120,6 +120,7 @@ import {
 } from "./reports.ts";
 import { currentLines, matchStats } from "./roadMatch.ts";
 import { totalBy } from "./punctuality.ts";
+import { isProblem, reportStation, stationProblems } from "./stationReports.ts";
 import { changesOf, readingsOf } from "./bikeStats.ts";
 import { loadPois, parsePois } from "./pois.ts";
 import {
@@ -646,6 +647,7 @@ app.get("/api/bikes/:code/forecast", (req, res) => {
       : null,
     empty_since: s.available === 0 ? emptySince(s.code) : null,
     over: !!counts?.over.includes(s.code),
+    problems: stationProblems(db, s.code, now),
     history: db.prepare(
       "SELECT fetched_at AS at, available FROM bike_status WHERE station_code = ? AND fetched_at >= ? ORDER BY fetched_at",
     ).all(s.code, minutesAgo(24 * 60)),
@@ -1502,6 +1504,21 @@ app.get("/api/accuracy", (req, res) => {
   res.status(404).json({ error: "période inconnue" });
 });
 
+// Problème signalé à une station de vélos (stationReports.ts).
+app.post("/api/bikes/:code/reports", (req, res) => {
+  const { code } = req.params, { kind, voter } = req.body ?? {};
+  if (
+    !isProblem(kind) || typeof voter !== "string" || !VOTER_RE.test(voter) ||
+    !db.prepare("SELECT 1 FROM bike_stations WHERE code = ?").get(code)
+  ) return void res.status(400).json({ error: "signalement invalide" });
+  if (tooManyTries(`station|${req.ip}`)) {
+    return void res.status(429).json({ error: "trop de signalements" });
+  }
+  reportStation(db, code, kind, voter, Date.now());
+  res.json({ ok: true });
+});
+
+const VOTER_RE = /^[0-9a-f-]{36}$/;
 // Défauts signalés par les usagers, par numéro de vélo.
 const BIKE_RE = /^[\w-]{1,12}$/;
 app.get("/api/bike-defects/:bike", (req, res) => {
@@ -1515,7 +1532,7 @@ const voteExtra = (body: { voter?: unknown; note?: unknown } | undefined) => {
   const { voter, note } = body ?? {};
   if (
     voter !== undefined &&
-    !(typeof voter === "string" && /^[0-9a-f-]{36}$/.test(voter))
+    !(typeof voter === "string" && VOTER_RE.test(voter))
   ) return null;
   if (note !== undefined && !(typeof note === "string" && note.length <= 200)) {
     return null;
