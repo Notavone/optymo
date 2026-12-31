@@ -695,6 +695,13 @@ Deno.test("départ : station de vélos vide avant de partir, dite une fois ; sin
     ],
     dernier: "C'est l'heure de partir pour votre trajet. 3 vélos à Madrid.",
   });
+  // Un vélo revient puis repart : dit une seule fois.
+  assertEquals(
+    essai(sansBus, [[60, 0], [63, 1], [65, 0]]).out.filter((x) =>
+      x.startsWith("Plus")
+    ),
+    ["Plus de vélo à Madrid"],
+  );
   // Relevé trop vieux au départ, ou ancien site sans la station : rien à en dire.
   for (
     const [d, r] of [[sansBus, [[45, 0]]], [{ ...sansBus, dock: undefined }, [[

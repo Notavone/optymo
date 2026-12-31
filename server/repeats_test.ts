@@ -835,6 +835,12 @@ Deno.test("trajet régulier : station de vélos vide, le même bus est proposé 
   await b.avance("2026-12-23T07:58");
   const at = iso(t("2026-12-23T07:58"));
   b.db.prepare("INSERT INTO bike_status VALUES ('A', ?, ?, 0, 10)").run(at, at);
+  // Tant que la recherche rend la même station, rien de nouveau, même avec un autre bus.
+  b.retouche = (x) => depuis("A")(x).filter((y) => y.id !== "a");
+  assertEquals(
+    (await b.avance("2026-12-23T08:03")).map((x) => x[2]).toSorted(),
+    ["Plus de vélo à Madrid", "Préparez-vous : départ dans 10 min"],
+  );
   b.retouche = depuis("B");
   const titres = (await b.avance("2026-12-23T08:12")).map((x) => x[2]);
   // En un seul message : l'alerte remplacée emporte le sien.

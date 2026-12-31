@@ -359,11 +359,12 @@ export function createRepeatWatch(
       if (trip === undefined && plan.arriveBy) trip = await find(now, false);
       if (trip === null) return;
       const depart = trip && planned(trip);
-      // `sameDepart` ne regarde que les bus : la station compte ici, puisqu'elle peut être ce qui manque.
+      // `sameDepart` ne regarde que les bus : la station compte ici. Quand elle seule manque, un trajet qui en repart n'aide pas.
+      const { dock } = s.depart;
+      const back = !!dock && depart?.dock?.code === dock.code;
       if (
-        !depart ||
-        sameDepart(depart, s.depart) &&
-          depart.dock?.code === s.depart.dock?.code
+        !depart || (back && !given.some((a) => a.state.warned)) ||
+        (sameDepart(depart, s.depart) && (back || !dock))
       ) {
         s.retry = now + RETRY_MS;
         return next(now);

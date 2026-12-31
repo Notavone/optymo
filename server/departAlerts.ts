@@ -52,7 +52,7 @@ export type State = {
   announced: number | null; // dernière heure de passage annoncée du premier bus, par le site puis par nous
   lates: number;
   warned: boolean; // trajet dit compromis
-  dry?: boolean; // station dite vide ; à part de `warned`, qui ferait taire les alertes de bus raté
+  dry?: boolean; // station vide au dernier relevé avant le départ ; à part de `warned`, qui ferait taire les alertes de bus raté
   over: number | null;
 };
 
@@ -342,17 +342,17 @@ function step(
   if (last ? ended(last) : now > leave + KEPT_MS) s.over = now;
 
   const { dock } = plan;
-  if (
-    dock && bikes === 0 && !s.dry && s.left === null && s.over === null &&
-    now >= leave - PREPARE_MS
-  ) {
-    s.dry = true;
+  const soon = now >= leave - PREPARE_MS && now < leave && s.left === null;
+  const was = s.dry;
+  // Un vélo rendu entre-temps : le trajet tient de nouveau. Vidée encore, la même clé ne sera pas envoyée deux fois.
+  if (dock && soon && bikes !== null) s.dry = bikes === 0;
+  if (dock && s.dry && !was) {
     out.push({
       kind: "sansvelo",
       title: `Plus de vélo à ${dock.nom}`,
       body:
         "La station où commence votre trajet est vide. Touchez pour voir les stations proches.",
-      expiresAt: Math.max(leave, now) + KEPT_MS,
+      expiresAt: leave + KEPT_MS,
       code: null,
       dock: dock.code,
     });
