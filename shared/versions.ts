@@ -119,6 +119,8 @@ const CHANGES: Change[] = [
   { type: "ajout", date: "2026-12-31", text: "Station de vélos : les chances qu'il en reste un dans une heure, quand il n'y en a que quelques-uns" },
   { type: "correction", date: "2026-12-31", text: "Station de vélos : « Peu de vélos » au lieu de « Bientôt vide », et « plus de place annoncée » au lieu de « pleine », car certaines acceptent plus de vélos que prévu" },
   { type: "ajout", date: "2026-12-31", text: "Station de vélos : depuis quand elle est vide, résumé des dernières 24 heures, et places annoncées de vos stations favorites" },
+  { type: "ajout", date: "2026-12-31", text: "Trouver un vélo : stations autour de moi, d'un lieu, de Maison ou de Travail, et une autre station proche quand celle-ci est vide ou pleine" },
+  { type: "ajout", date: "2026-12-31", text: "Carte : le vélo le plus proche en un clic, les places pour rendre un vélo, et « Partir d'ici » depuis une station" },
 ];
 
 /** Toutes les versions, la plus récente d'abord. */

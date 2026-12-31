@@ -25,7 +25,7 @@ import TripDetail from "../components/TripDetail.tsx";
 import TripLayer from "../components/TripLayer.tsx";
 import { useTrips } from "../lib/trips.ts";
 import TripSearch from "../components/TripSearch.tsx";
-import { calm, type Colors, FavoriteButton, Icon, LineBadge, LiveMark, primary, secondary, Updated } from "../components/ui.tsx";
+import { bikesText, calm, type Colors, FavoriteButton, Icon, LineBadge, LiveMark, Neighbour, primary, secondary, Updated } from "../components/ui.tsx";
 
 export const OSM = {
   attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
@@ -35,7 +35,7 @@ export const OSM = {
 // Le réseau urbain entier.
 const HOME = { center: [47.638, 6.86] as [number, number], zoom: 13 };
 // Cadrage et calques gardés d'une visite de la carte à l'autre : on la retrouve comme on l'a laissée.
-const saved = { ...HOME, layers: { bus: true, sub: false, bikes: true } };
+const saved = { ...HOME, layers: { bus: true, sub: false, bikes: true }, returning: false };
 type Layer = keyof typeof saved.layers;
 
 /** Marges de la zone que le panneau ne cache pas : il est à gauche sur grand écran, en bas sur téléphone. */
@@ -161,20 +161,6 @@ function BusDetail({ bus, lines, colors }: { bus: Bus; lines: Line[]; colors: Co
   );
 }
 
-/** Lien entre un arrêt et la station vélo d'à côté. */
-function Neighbour({ icon, to, name, m, info }: { icon: "velos" | "arrets"; to: string; name: string; m: number; info?: string }) {
-  return (
-    <a href={to} className="mb-4 flex min-h-11 items-center gap-3 rounded-md bg-brume px-3 py-2 hover:bg-azur-50">
-      <Icon name={icon} className="size-5 text-ardoise" />
-      <span className="min-w-0 flex-1">
-        <span className="block leading-tight font-semibold">{name}</span>
-        <span className="text-sm text-ardoise">à {Math.max(5, Math.round(m / 5) * 5)} m</span>
-      </span>
-      {info && <b className="font-display text-lg font-bold">{info}</b>}
-    </a>
-  );
-}
-
 export default function MapView({ lines, colors, parts }: { lines: Line[]; colors: Colors; parts: string[] }) {
   const [kind, id, followed] = parts;
   const stopCode = kind === "arret" ? id ?? null : null;
@@ -186,6 +172,7 @@ export default function MapView({ lines, colors, parts }: { lines: Line[]; color
   const arrivals: Arrivals = useArrivals(stopCode);
   const fav = useFavorites();
   const [layers, setLayers] = useState(saved.layers);
+  const [returning, setReturning] = useState(saved.returning); // les stations montrent leurs places plutôt que leurs vélos
   const [zoom, setZoom] = useState(saved.zoom);
   const [searching, setSearching] = useState(false);
   const recenter = useRef(() => {});
@@ -278,10 +265,10 @@ export default function MapView({ lines, colors, parts }: { lines: Line[]; color
           const dim = focused && !(joined && joined === stop) && !docks.has(s.code);
           const classes = `${s === station ? "choisi" : dim ? "efface" : ""} ${fav.bikes.includes(s.code) ? "favori" : ""} ${zoom < 14 ? "petit" : ""}`;
           return (
-            // Clé : Leaflet ne change pas un repère de calque.
-            <Marker key={s.code + (joined ? "+" : "")} position={[at.lat, at.lng]} pane={joined ? "velos-joints" : "markerPane"}
-              title={`Station vélo ${s.nom}${near ? `, à côté de l'arrêt ${near.stop.nom}` : ""}`}
-              zIndexOffset={s === station ? 900 : -500} icon={(joined ? joinedBikeIcon : bikeIcon)(s, classes)}
+            // Clé : Leaflet ne change pas un repère de calque, ni son titre.
+            <Marker key={s.code + (joined ? "+" : "") + (returning ? "r" : "")} position={[at.lat, at.lng]} pane={joined ? "velos-joints" : "markerPane"}
+              title={`${returning ? "Places à la station" : "Station"} vélo ${s.nom}${near ? `, à côté de l'arrêt ${near.stop.nom}` : ""}`}
+              zIndexOffset={s === station ? 900 : -500} icon={(joined ? joinedBikeIcon : bikeIcon)(s, classes, returning)}
               eventHandlers={{ click: () => go("carte", "velo", s.code) }} />
           );
         })}
@@ -332,22 +319,25 @@ export default function MapView({ lines, colors, parts }: { lines: Line[]; color
         <Panel key={stop.code} title={stop.nom} action={<FavoriteButton kind="stops" code={stop.code} name={stop.nom} />}
           footer={<a className={`${secondary} w-full`} href={href("arrets", stop.code)}><Icon name="arrets" />Ouvrir la page de l'arrêt</a>}>
           {stationOfStop && (
-            <Neighbour icon="velos" to={href("carte", "velo", stationOfStop.code)} m={nextTo.get(stationOfStop.code)!.m}
-              name={`Station vélo ${stationOfStop.nom}`}
-              info={stationOfStop.available === null ? undefined : `${stationOfStop.available} vélo${stationOfStop.available > 1 ? "s" : ""}`} />
+            <div className="mb-4">
+              <Neighbour icon="velos" to={href("carte", "velo", stationOfStop.code)} m={nextTo.get(stationOfStop.code)!.m}
+                name={`Station vélo ${stationOfStop.nom}`}
+                info={stationOfStop.available === null ? undefined : bikesText(stationOfStop.available)} />
+            </div>
           )}
           <StopDetail code={stop.code} accessible={stop.accessible} arrivals={arrivals} lines={lines} colors={colors} bus={followed} onMap />
         </Panel>
       )}
       {station && (
         <Panel key={station.code} title={station.nom} badge={<Icon name="velos" className="size-6 text-ardoise" />}
-          action={<FavoriteButton kind="bikes" code={station.code} name={station.nom} />}
-          footer={<a className={`${secondary} w-full`} href={href("velos", "signaler")}>Signaler un problème de vélo</a>}>
+          action={<FavoriteButton kind="bikes" code={station.code} name={station.nom} />}>
           {nextTo.has(station.code) && (
-            <Neighbour icon="arrets" to={href("carte", "arret", nextTo.get(station.code)!.stop.code)} m={nextTo.get(station.code)!.m}
-              name={`Arrêt ${nextTo.get(station.code)!.stop.nom}`} />
+            <div className="mb-4">
+              <Neighbour icon="arrets" to={href("carte", "arret", nextTo.get(station.code)!.stop.code)} m={nextTo.get(station.code)!.m}
+                name={`Arrêt ${nextTo.get(station.code)!.stop.nom}`} />
+            </div>
           )}
-          <StationDetail s={station} />
+          <StationDetail key={station.code} s={station} all={bikes ?? []} to={(code) => href("carte", "velo", code)} />
         </Panel>
       )}
       {trip && (
@@ -394,6 +384,16 @@ export default function MapView({ lines, colors, parts }: { lines: Line[]; color
         {layerButton("bus", "Bus", buses ? buses.length - nSub : undefined)}
         {layerButton("sub", "Suburbain", buses ? nSub : undefined)}
         {layerButton("bikes", "Vélos", undefined)}
+        {layers.bikes && (
+          <div role="group" aria-label="Nombre affiché aux stations de vélos" className="flex w-0 min-w-full items-center gap-1 px-3 pb-1 text-sm">
+            {[false, true].map((on) => (
+              <button key={String(on)} type="button" aria-pressed={returning === on} onClick={() => setReturning(saved.returning = on)}
+                className="min-h-11 flex-1 rounded-md px-2 font-semibold text-ardoise -outline-offset-2 hover:bg-azur-50 aria-pressed:bg-azur-100 aria-pressed:text-encre">
+                {on ? "Places pour en rendre" : "Vélos à prendre"}
+              </button>
+            ))}
+          </div>
+        )}
         <Updated at={busesAt} className="w-0 min-w-full px-3 pb-1.5" />
       </div>
     </div>

@@ -1,7 +1,9 @@
 import { CartesianGrid, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { daySummary, lasting } from "../../shared/bikes.ts";
+import { daySummary, freeDocks, lasting, nearest } from "../../shared/bikes.ts";
 import { type BikeForecast, type BikeStation, dateTime, time, useNow, usePoll } from "../lib/api.ts";
-import { bikeLevel } from "./ui.tsx";
+import { placeKey } from "../lib/places.ts";
+import { href } from "../lib/route.ts";
+import { bikeLevel, bikesText as bikes, docksText, Icon, Neighbour, secondary } from "./ui.tsx";
 
 const FILL = { unknown: "bg-ardoise", empty: "bg-vide", low: "bg-peu", ok: "bg-bien" };
 const LEVEL_TEXT = { unknown: "Pas de relevé récent", empty: "Station vide", low: "Peu de vélos", ok: "" };
@@ -17,8 +19,6 @@ export function Docks({ s, className = "h-3" }: { s: BikeStation; className?: st
     </span>
   );
 }
-
-const bikes = (n: number) => `${n} vélo${n > 1 ? "s" : ""}`;
 
 /** « 9 chances », sans jamais promettre 10 sur 10. */
 function chances(p: number) {
@@ -49,13 +49,35 @@ function daySentence(history: BikeForecast["history"]) {
   return `${d.min === d.max ? `toujours ${bikes(d.min)}` : `entre ${d.min} et ${bikes(d.max)}`}${d.emptyMs && d.max ? `, vide pendant ${lasting(d.emptyMs)}` : ""}`;
 }
 
-/** État, prévision et habitudes d'une station. Partagé par la carte et la page Vélos. */
-export default function StationDetail({ s }: { s: BikeStation }) {
+const ENOUGH = 2; // vélos : avec un seul, la station est vide une fois sur dix une heure plus tard
+
+/** La station la plus proche où prendre un vélo s'il n'en reste presque plus ici, ou en rendre un s'il n'y a plus de place. */
+function Other({ s, all, to }: { s: BikeStation; all: BikeStation[]; to: (code: string) => string }) {
+  if (s.available === null) return null;
+  const others = all.filter((x) => x.code !== s.code);
+  const [take] = s.available < ENOUGH ? nearest(others, s, (x) => (x.available ?? 0) >= ENOUGH) : [];
+  const [give] = freeDocks(s) === 0 ? nearest(others, s, (x) => (freeDocks(x) ?? 0) > 0) : [];
+  const link = (title: string, x: { s: BikeStation; m: number }, info: string) => (
+    <section>
+      <h3 className="mb-2 text-lg">{title}</h3>
+      <Neighbour icon="velos" to={to(x.s.code)} name={x.s.nom} m={x.m} info={info} />
+    </section>
+  );
+  return (
+    <>
+      {take && link("D'autres vélos près d'ici", take, bikes(take.s.available!))}
+      {give && link("Une place près d'ici", give, docksText(give.s).replace(/ annoncées?$/, ""))}
+    </>
+  );
+}
+
+/** État, prévision et habitudes d'une station. Partagé par la carte et la page Vélos. `to` : le lien d'une autre station. */
+export default function StationDetail({ s, all, to }: { s: BikeStation; all: BikeStation[]; to: (code: string) => string }) {
   const { data, error } = usePoll<BikeForecast>(`/api/bikes/${encodeURIComponent(s.code)}/forecast`, 60_000);
   const level = bikeLevel(s);
   const now = useNow(60_000);
   const points = data ? chartPoints(data) : [];
-  const free = Math.max(0, (s.capacity ?? 0) - (s.available ?? 0));
+  const free = freeDocks(s) ?? 0;
   const day = data && daySentence(data.history);
   const ticks = (data?.profile ?? []).flatMap((p) => [Date.parse(p.at) - DAY, Date.parse(p.at)])
     .filter((t) => new Date(t).getHours() % 6 === 0).sort((a, b) => a - b);
@@ -72,13 +94,15 @@ export default function StationDetail({ s }: { s: BikeStation }) {
             </p>
             <Docks s={s} className="mt-3 h-6" />
             <p className="mt-2 text-sm text-ardoise">
-              {LEVEL_TEXT[level] && <b className="font-semibold text-encre">{LEVEL_TEXT[level]}{level === "empty" && data?.empty_since && ` depuis ${lasting(now - Date.parse(data.empty_since))}`}. </b>}
+              {LEVEL_TEXT[level] && <b className="font-semibold text-encre">{LEVEL_TEXT[level]}{level === "empty" && data?.empty_since && `, dernier vélo il y a ${lasting(now - Date.parse(data.empty_since))}`}. </b>}
               {s.updated_at && `Relevé à ${time(s.updated_at)}.`}
             </p>
             {free === 0 && data?.over && <p className="mt-1 text-sm text-ardoise">Plus de place annoncée, mais d'autres vélos s'y accrochent parfois.</p>}
           </>
         )}
       </div>
+
+      <Other s={s} all={all} to={to} />
 
       {error && <p className="text-vide" role="alert">Prévision indisponible. Nouvel essai dans une minute.</p>}
       {!data && !error && <p className="text-ardoise" role="status">Calcul de la prévision…</p>}
@@ -131,6 +155,10 @@ export default function StationDetail({ s }: { s: BikeStation }) {
             : <p className="text-ardoise">Pas encore assez d'historique pour cette station.</p>}
         </section>
       )}
+      <div className="flex flex-wrap gap-2">
+        <a className={secondary} href={href("carte", "trajet", placeKey({ nom: s.nom, at: { lat: s.lat, lng: s.lng } }), "?")}><Icon name="itineraire" />Partir d'ici</a>
+        <a className={secondary} href={href("velos", "signaler")}>Vérifier ou signaler un vélo</a>
+      </div>
     </div>
   );
 }

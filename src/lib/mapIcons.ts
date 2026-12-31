@@ -1,4 +1,5 @@
 import L from "leaflet";
+import { freeDocks } from "../../shared/bikes.ts";
 import type { BikeStation, Bus, Stop } from "./api.ts";
 import { bikeLevel, inkOn } from "../components/ui.tsx";
 
@@ -30,20 +31,26 @@ export function busIcon(b: Bus, color: string, state: BusState) {
   });
 }
 
-export function bikeIcon(s: BikeStation, classes: string) {
+/** Couleur et nombre d'une station : ses vélos, ou ses places annoncées (`returning`), jamais en rouge : certaines en acceptent plus. */
+const bikeMark = (s: BikeStation, returning: boolean) =>
+  returning
+    ? `style="--c:${freeDocks(s) ? "var(--color-azur-600)" : LEVEL_COLOR.unknown}">${freeDocks(s) ?? "?"}`
+    : `style="--c:${LEVEL_COLOR[bikeLevel(s)]}">${s.available ?? "?"}`;
+
+export function bikeIcon(s: BikeStation, classes: string, returning = false) {
   return L.divIcon({
     className: "",
-    html: `<div class="m-velo ${classes}" style="--c:${LEVEL_COLOR[bikeLevel(s)]}">${s.available ?? "?"}</div>`,
+    html: `<div class="m-velo ${classes}" ${bikeMark(s, returning)}</div>`,
     iconSize: [26, 24],
     iconAnchor: [13, 12],
   });
 }
 
 /** Station à côté d'un arrêt : le cartouche s'allonge autour du rond de l'arrêt, dessiné par-dessus par la carte. */
-export function joinedBikeIcon(s: BikeStation, classes: string) {
+export function joinedBikeIcon(s: BikeStation, classes: string, returning = false) {
   return L.divIcon({
     className: "",
-    html: `<div class="m-velo joint ${classes}" style="--c:${LEVEL_COLOR[bikeLevel(s)]}">${s.available ?? "?"}</div>`,
+    html: `<div class="m-velo joint ${classes}" ${bikeMark(s, returning)}</div>`,
     iconSize: [46, 24],
     iconAnchor: [13, 11], // centre du rond
   });

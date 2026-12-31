@@ -1,18 +1,17 @@
-import { useState } from "react";
-import { type BikeStation, norm, usePoll } from "../lib/api.ts";
+import { type ReactNode, useState } from "react";
+import { nearest } from "../../shared/bikes.ts";
+import { type BikeStation, norm, usePoll, useStops } from "../lib/api.ts";
 import DefectReport from "../components/DefectReport.tsx";
-import { useFavorites } from "../lib/favorites.ts";
+import PlaceList from "../components/PlaceList.tsx";
+import { useFavorites, useSavedPlaces } from "../lib/favorites.ts";
+import { useHere } from "../lib/geolocate.ts";
+import { distance, findPlaces, foundSaved, usePois } from "../lib/places.ts";
 import { go, href } from "../lib/route.ts";
 import StationDetail, { Docks } from "../components/StationDetail.tsx";
-import { card, FavoriteButton, Icon, SearchField, secondary, Star, TwoPanes } from "../components/ui.tsx";
+import { card, docksText, FavoriteButton, Icon, SearchField, secondary, Star, textLink, TwoPanes } from "../components/ui.tsx";
 
-/** « 3 places annoncées » pour rendre un vélo. */
-function freeText(s: BikeStation) {
-  const n = Math.max(0, (s.capacity ?? 0) - (s.available ?? 0));
-  return n ? `${n} place${n > 1 ? "s" : ""} annoncée${n > 1 ? "s" : ""}` : "Plus de place annoncée";
-}
-
-function StationRow({ s, fav, current }: { s: BikeStation; fav: boolean; current: boolean }) {
+/** `m` : à quelle distance, quand la liste part d'un lieu. */
+function StationRow({ s, m, fav, current }: { s: BikeStation; m?: number; fav: boolean; current: boolean }) {
   return (
     <a href={href("velos", "station", s.code)} aria-current={current || undefined}
       className="block px-3 py-2.5 -outline-offset-2 hover:bg-azur-50 aria-current:bg-azur-100">
@@ -23,7 +22,8 @@ function StationRow({ s, fav, current }: { s: BikeStation; fav: boolean; current
         </span>
       </span>
       <Docks s={s} className="mt-1 h-2" />
-      {fav && s.available !== null && <span className="mt-1 block text-sm text-ardoise">{freeText(s)}</span>}
+      {fav && s.available !== null && <span className="mt-1 block text-sm text-ardoise">{docksText(s)}</span>}
+      {m !== undefined && <span className="mt-1 block text-sm text-ardoise">à {distance(m)} à vol d'oiseau</span>}
     </a>
   );
 }
@@ -36,26 +36,49 @@ function Stations({ code }: { code: string | null }) {
   const all = stations ?? [];
   const favs = favorites.flatMap((c) => all.find((s) => s.code === c) ?? []);
   const matches = all.filter((s) => norm(s.nom).includes(norm(q.trim())));
+  // Un lieu cherché, sinon la position de l'appareil : elle ne quitte pas le navigateur.
+  const { here, asked, error: hereError, ask } = useHere();
+  const [spot, setSpot] = useState<{ nom: string; at: { lat: number; lng: number } } | null>(null);
+  const from = spot?.at ?? (here && { lat: here.latitude, lng: here.longitude });
+  const mine = foundSaved(useSavedPlaces());
+  const { data: stops } = useStops();
+  const pois = usePois(stations && !matches.length ? q : "");
+  const elsewhere = stations && !matches.length ? findPlaces(q, stops ?? [], [], pois) : [];
   const read = all.filter((s) => s.available !== null);
   const bikes = read.reduce((n, s) => n + s.available!, 0);
   const empty = all.filter((s) => s.available === 0).map((s) => s.nom);
 
-  const rows = (list: BikeStation[]) => (
+  const rows = (list: { s: BikeStation; m?: number }[]) => (
     <ul className="divide-y divide-trait overflow-hidden rounded-md bg-surface">
-      {list.map((s) => <li key={s.code}><StationRow s={s} fav={favorites.includes(s.code)} current={s.code === code} /></li>)}
+      {list.map(({ s, m }) => <li key={s.code}><StationRow s={s} m={m} fav={favorites.includes(s.code)} current={s.code === code} /></li>)}
     </ul>
   );
+  const plain = (list: BikeStation[]) => list.map((s) => ({ s }));
+  const section = (title: ReactNode, list: ReactNode) => <section><h3 className="mb-2 text-lg">{title}</h3>{list}</section>;
   const list = (
     <div className="space-y-5">
-      <SearchField value={q} onChange={setQ} label="Rechercher une station" placeholder="Rechercher une station"
+      <SearchField value={q} onChange={setQ} label="Rechercher une station ou un lieu" placeholder="Station ou lieu"
         onEnter={() => { if (matches[0]) { go("velos", "station", matches[0].code); setQ(""); } }} />
       {error && <p className="text-vide" role="alert">Impossible de charger les stations. Nouvel essai dans une minute.</p>}
-      {!q && favs.length > 0 && <section><h3 className="mb-2 text-lg">Vos favoris</h3>{rows(favs)}</section>}
-      <section>
-        <h3 className="mb-2 text-lg">{q ? `${matches.length} station${matches.length > 1 ? "s" : ""}` : "Toutes les stations"}</h3>
-        {stations && matches.length === 0 && <p className="text-ardoise">Aucune station ne porte ce nom. Essayez avec moins de lettres.</p>}
-        {rows(matches)}
-      </section>
+      {!q && !here && (
+        <button type="button" className={`${secondary} w-full`} onClick={ask}>
+          <Icon name="position" className={`size-5 ${asked && !hereError ? "animate-pulse" : ""}`} />Autour de moi
+        </button>
+      )}
+      {hereError && <p role="alert" className="text-vide">{hereError}</p>}
+      {!q && !spot && favs.length > 0 && section("Vos favoris", rows(plain(favs)))}
+      {!q && !spot && all.length > 0 && mine.map(({ kind, place }) =>
+        <div key={kind}>{section(`Près de ${place.nom}`, rows(nearest(all, place.at!).slice(0, 2)))}</div>)}
+      {q ? (
+        matches.length > 0 ? section(`${matches.length} station${matches.length > 1 ? "s" : ""}`, rows(plain(matches)))
+          : stations && section(elsewhere.length ? "Chercher autour de" : "Aucune station ni lieu à ce nom", elsewhere.length
+            ? <PlaceList local={elsewhere} addresses={{ found: [], failed: false }} onPick={(x) => { setSpot({ nom: x.place.nom, at: x.place.at! }); setQ(""); }} />
+            : <p className="text-ardoise">Essayez avec moins de lettres.</p>)
+      ) : section(
+        spot ? <>Autour de {spot.nom} <button type="button" className={`${textLink} ml-2 font-sans text-base`} onClick={() => setSpot(null)}>Effacer</button></>
+          : here ? "Autour de moi" : "Toutes les stations",
+        rows(from ? nearest(all, from) : plain(all)),
+      )}
     </div>
   );
   const detail = current
@@ -67,8 +90,8 @@ function Stations({ code }: { code: string | null }) {
             <h2 className="pt-1 text-3xl leading-tight">{current.nom}</h2>
             <FavoriteButton kind="bikes" code={current.code} name={current.nom} />
           </header>
-          <StationDetail key={current.code} s={current} />
-          <a className={`${secondary} mt-5`} href={href("carte", "velo", current.code)}><Icon name="carte" />Voir sur la carte</a>
+          <StationDetail key={current.code} s={current} all={all} to={(c) => href("velos", "station", c)} />
+          <a className={`${secondary} mt-2`} href={href("carte", "velo", current.code)}><Icon name="carte" />Voir sur la carte</a>
         </div>
       </article>
     )
@@ -80,7 +103,7 @@ function Stations({ code }: { code: string | null }) {
         <p className="max-w-sm text-ardoise">
           {read.length > 0 && `dans ${read.length} stations. `}{empty.length > 0 && `En ce moment, plus aucun vélo à : ${empty.join(", ")}.`}
         </p>
-        <p className="max-w-sm text-ardoise">Choisissez une station pour voir ses prévisions et ses habitudes.</p>
+        <p className="max-w-sm text-ardoise">Choisissez une station pour voir ses vélos et ses habitudes.</p>
       </div>
     );
   return <TwoPanes list={list} detail={detail} open={code !== null} />;
@@ -97,7 +120,7 @@ export default function BikeView({ parts }: { parts: string[] }) {
       <nav aria-label="Vélos" className="border-b border-trait bg-surface">
         <div className="mx-auto flex max-w-6xl gap-6 px-4">
           {tab(href("velos"), "Trouver un vélo", !reporting)}
-          {tab(href("velos", "signaler"), "Signaler un problème", reporting)}
+          {tab(href("velos", "signaler"), "Vérifier ou signaler un vélo", reporting)}
         </div>
       </nav>
       {reporting

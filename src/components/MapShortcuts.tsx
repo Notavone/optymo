@@ -1,14 +1,17 @@
+import { useState } from "react";
+import { nearest } from "../../shared/bikes.ts";
 import type { BikeStation, Stop } from "../lib/api.ts";
 import { useFavorites, useSavedPlaces, useUsername } from "../lib/favorites.ts";
+import { locate, locateError } from "../lib/geolocate.ts";
 import { foundSaved } from "../lib/places.ts";
-import { href } from "../lib/route.ts";
+import { go, href } from "../lib/route.ts";
 import { tripNow } from "../lib/trips.ts";
 import { bikeLevel, Icon, Star } from "./ui.tsx";
 
 const INK = { unknown: "text-ardoise", empty: "text-vide", low: "text-peu", ok: "text-bien" };
 
 /**
- * « Je suis dans un bus », les trajets vers Maison et Travail, et les favoris.
+ * « Je suis dans un bus », le vélo le plus proche, les trajets vers Maison et Travail, et les favoris.
  * Sans conteneur, comme `Finder` : la colonne de la carte place chaque élément.
  */
 export default function MapShortcuts({ stops, bikes }: { stops: Stop[]; bikes: BikeStation[] }) {
@@ -18,9 +21,25 @@ export default function MapShortcuts({ stops, bikes }: { stops: Stop[]; bikes: B
   const chip = "flex min-h-11 shrink-0 items-center gap-1.5 rounded-md bg-surface px-3 font-semibold shadow-flottant hover:bg-azur-50";
   const favStops = fav.stops.flatMap((c) => stops.find((s) => s.code === c) ?? []);
   const favBikes = fav.bikes.flatMap((c) => bikes.find((s) => s.code === c) ?? []);
+  const [near, setNear] = useState<{ busy: boolean; error: string | null }>({ busy: false, error: null });
+  // Deux vélos au moins : le dernier part souvent avant qu'on arrive. La position reste dans le navigateur.
+  const findBike = () => {
+    setNear({ busy: true, error: null });
+    locate().then(({ coords }) => {
+      const [best] = nearest(bikes, { lat: coords.latitude, lng: coords.longitude }, (s) => (s.available ?? 0) >= 2);
+      setNear({ busy: false, error: best ? null : "Aucune station n'a au moins 2 vélos en ce moment." });
+      if (best) go("carte", "velo", best.s.code);
+    }).catch((e) => setNear({ busy: false, error: locateError(e) }));
+  };
   return (
     <>
-      <a className={`${chip} mt-2 w-fit`} href={href("carte", "ici")}><Icon name="bus" className="size-5 text-ardoise" />Je suis dans un bus</a>
+      <div className="mt-2 mr-[6.75rem] flex w-fit flex-wrap gap-2 md:mr-0">
+        <a className={chip} href={href("carte", "ici")}><Icon name="bus" className="size-5 text-ardoise" />Je suis dans un bus</a>
+        <button type="button" className={chip} disabled={near.busy || !bikes.length} onClick={findBike}>
+          <Icon name="velos" className={`size-5 text-ardoise ${near.busy ? "animate-pulse" : ""}`} />Vélo le plus proche
+        </button>
+      </div>
+      {near.error && <p role="alert" className="mt-2 w-fit rounded-md bg-surface px-3 py-2 text-vide shadow-flottant">{near.error}</p>}
       {(favStops.length + favBikes.length + mine.length > 0 || unset) && (
         <nav aria-label="Raccourcis" className="mt-2 flex gap-2 overflow-x-auto pb-4 [scrollbar-width:none] md:flex-wrap">
           {mine.map(({ kind, place }) => (

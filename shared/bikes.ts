@@ -1,4 +1,25 @@
 // Vélos : calculs du site, sans rien de Deno.
+import { haversineDistance } from "./geoUtils.ts";
+
+type Point = { lat: number; lng: number };
+
+/** Places annoncées pour rendre un vélo ; une station peut en accepter davantage. null sans relevé récent. */
+export const freeDocks = (
+  s: { available: number | null; capacity: number | null },
+) =>
+  s.available === null || s.capacity === null
+    ? null
+    : Math.max(0, s.capacity - s.available);
+
+/** Stations retenues par `keep`, de la plus proche à la plus lointaine de `from`, avec leur distance à vol d'oiseau (m). */
+export const nearest = <S extends Point>(
+  stations: S[],
+  from: Point,
+  keep: (s: S) => boolean = () => true,
+) =>
+  stations.filter(keep)
+    .map((s) => ({ s, m: haversineDistance(from.lat, from.lng, s.lat, s.lng) }))
+    .sort((a, b) => a.m - b.m);
 
 type Reading = { at: string; available: number };
 

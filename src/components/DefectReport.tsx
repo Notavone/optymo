@@ -154,7 +154,7 @@ function Defects({ bike }: { bike: string }) {
       {error && <p className="text-vide" role="alert">Impossible de charger les défauts de ce vélo. Vérifiez votre connexion, puis rechargez la page.</p>}
 
       <p className="font-semibold text-bien empty:hidden" role="status">{notice?.text}</p>
-      {empty && <p className="text-ardoise">Aucun défaut signalé pour ce vélo.</p>}
+      {empty && <p className="text-ardoise">Aucun défaut signalé pour ce vélo : cela ne veut pas dire qu'il est en bon état.</p>}
       {!empty && data && <h3 className="text-xl">Défauts déjà signalés</h3>}
       <ul className="space-y-3 empty:hidden">
         {data?.map((d) => (

@@ -1,6 +1,8 @@
 import type { ReactNode } from "react";
+import { freeDocks } from "../../shared/bikes.ts";
 import { type BikeStation, useNow } from "../lib/api.ts";
 import { type FavoriteKind, toggleFavorite, useFavorites } from "../lib/favorites.ts";
+import { distance } from "../lib/places.ts";
 
 export const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 
@@ -141,6 +143,28 @@ export function SearchField({ value, onChange, label, placeholder, onEnter }: {
 /** Rouge à 0, orange s'il en reste peu (≤ 2 ou ≤ 20 %), vert sinon. */
 export const bikeLevel = ({ available: a, capacity }: Pick<BikeStation, "available" | "capacity">) =>
   a === null ? "unknown" : a === 0 ? "empty" : a <= 2 || a <= 0.2 * (capacity ?? 0) ? "low" : "ok";
+
+/** « 5 vélos », « 1 vélo ». */
+export const bikesText = (n: number) => `${n} vélo${n > 1 ? "s" : ""}`;
+/** « 3 places annoncées » pour rendre un vélo. */
+export function docksText(s: Pick<BikeStation, "available" | "capacity">) {
+  const n = freeDocks(s);
+  return n === null ? "Pas de relevé récent" : n ? `${n} place${n > 1 ? "s" : ""} annoncée${n > 1 ? "s" : ""}` : "Plus de place annoncée";
+}
+
+/** Lien vers un arrêt ou une station proche, à `m` mètres. */
+export function Neighbour({ icon, to, name, m, info }: { icon: "velos" | "arrets"; to: string; name: string; m: number; info?: string }) {
+  return (
+    <a href={to} className="flex min-h-11 items-center gap-3 rounded-md bg-brume px-3 py-2 hover:bg-azur-50">
+      <Icon name={icon} className="size-5 text-ardoise" />
+      <span className="min-w-0 flex-1">
+        <span className="block leading-tight font-semibold">{name}</span>
+        <span className="text-sm text-ardoise">à {distance(m)}{m > 100 && " à vol d'oiseau"}</span>
+      </span>
+      {info && <b className="font-display text-lg font-bold">{info}</b>}
+    </a>
+  );
+}
 
 /** Page à deux volets : la liste à gauche, le détail à droite. Sur téléphone, l'un ou l'autre. */
 export function TwoPanes({ list, detail, open }: { list: ReactNode; detail: ReactNode; open: boolean }) {

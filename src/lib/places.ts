@@ -36,6 +36,9 @@ export const foundSaved = (saved: SavedPlaces): (Found & { kind: PlaceKind })[] 
 /** Lieux d'OpenStreetMap, demandés à la première frappe puis gardés un jour par le navigateur. */
 export const usePois = (q: string) => usePoll<Poi[]>(q.trim().length > 1 ? "/api/pois" : null).data ?? [];
 
+export const distance = (m: number) =>
+  m < 1000 ? `${Math.max(10, Math.round(m / 10) * 10)} m` : `${(m / 1000).toFixed(1).replace(".", ",")} km`;
+
 /** « à 350 m de l'arrêt Multiplexe » : situe un lieu et distingue ceux qui portent le même nom. */
 function nearStop(at: { lat: number; lng: number }, stops: Stop[]) {
   let best = Infinity, nom = "";
@@ -44,7 +47,7 @@ function nearStop(at: { lat: number; lng: number }, stops: Stop[]) {
     if (d < best) [best, nom] = [d, s.nom];
   }
   if (!nom) return "";
-  return `, à ${best < 1000 ? `${Math.max(10, Math.round(best / 10) * 10)} m` : `${(best / 1000).toFixed(1).replace(".", ",")} km`} de l'arrêt ${nom}`;
+  return `, à ${distance(best)} de l'arrêt ${nom}`;
 }
 
 /** Arrêts et stations dont le nom contient `q`, ceux qui commencent ainsi d'abord, puis les lieux d'OpenStreetMap. */

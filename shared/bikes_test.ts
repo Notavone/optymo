@@ -1,5 +1,5 @@
 import { assertEquals } from "@std/assert";
-import { daySummary, lasting } from "./bikes.ts";
+import { daySummary, freeDocks, lasting, nearest } from "./bikes.ts";
 
 Deno.test("daySummary : extrêmes et temps vide, sans compter un trou de collecte", () => {
   const at = (min: number, available: number) => ({
@@ -27,4 +27,29 @@ Deno.test("lasting : minutes, heures puis jours", () => {
     ],
   );
   assertEquals(lasting(6.9 * 1440 * min), "6 jours");
+});
+
+Deno.test("nearest : les stations retenues, de la plus proche à la plus lointaine", () => {
+  const at = (nom: string, lng: number, available: number | null) => ({
+    nom,
+    lat: 47.64,
+    lng,
+    available,
+    capacity: 10,
+  });
+  const all = [at("loin", 6.9, 5), at("vide", 6.861, 0), at("près", 6.862, 2)];
+  const found = nearest(
+    all,
+    { lat: 47.64, lng: 6.86 },
+    (s) => s.available! >= 2,
+  );
+  assertEquals(found.map(({ s, m }) => [s.nom, Math.round(m)]), [
+    ["près", 150],
+    ["loin", 2997],
+  ]);
+  assertEquals([at("", 0, 4), at("", 0, 12), at("", 0, null)].map(freeDocks), [
+    6,
+    0,
+    null,
+  ]);
 });
