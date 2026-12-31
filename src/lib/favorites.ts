@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from "react";
 import type { PlaceKind, Repeat, SavedPlaces, SavedRepeat } from "../../shared/trips.ts";
 import { createListeners, getJson, HttpError, postJson } from "./api.ts";
-import { unfollow } from "./followed.ts";
+import { forget } from "./followed.ts";
 import { deviceEndpoint, syncDevice } from "./notifications.ts";
 
 export type FavoriteKind = "stops" | "bikes" | "lines";
@@ -75,7 +75,7 @@ function enqueue<T>(job: () => Promise<T>): Promise<T> {
 }
 
 /** Relit le compte : au démarrage, puis au retour sur l'onglet (favoris changés sur un autre appareil). */
-async function refresh(): Promise<void> {
+export async function refresh(): Promise<void> {
   const n = ++reads;
   for (let q; q !== queue;) await (q = queue); // jusqu'à la dernière écriture, y compris celles ajoutées pendant l'attente
   if (n !== reads) return;
@@ -151,7 +151,7 @@ function leave() {
   syncDevice();
   setAccount(null);
   save({ stops: [], bikes: [], lines: [] });
-  unfollow();
+  forget();
   tabs?.postMessage("compte");
 }
 
@@ -163,7 +163,7 @@ export const signOut = () =>
   });
 
 /** Écrit dans le compte `owner`, celui affiché au moment du choix, et garde la réponse. Erreur 409 s'il a changé. */
-const write = <T>(owner: string, url: string, body: object, method: "POST" | "DELETE", keep: (saved: T) => void) =>
+export const write = <T>(owner: string, url: string, body: object, method: "POST" | "DELETE", keep: (saved: T) => void) =>
   enqueue(async () => {
     if (username !== owner) throw new HttpError(409, url);
     try {

@@ -11,6 +11,8 @@ import { href, type Tab, TABS, useRoute } from "./lib/route.ts";
 import StopView from "./pages/StopView.tsx";
 import { restart, useUpdateReady } from "./lib/update.ts";
 import FollowBar from "./components/FollowBar.tsx";
+import News from "./components/News.tsx";
+import { useGameAccount } from "./lib/game.ts";
 import { type Colors, Icon, primary } from "./components/ui.tsx";
 import { VERSIONS } from "../shared/versions.ts";
 
@@ -30,6 +32,7 @@ export default function App() {
   const colors: Colors = useMemo(() => ({ ...kept, ...Object.fromEntries((data ?? []).map((l) => [l.ligne, `#${l.color}`])) }), [data]);
   useEffect(() => { if (data) store("optymo-couleurs", colors); }, [data]);
   useKeepTimetable();
+  useGameAccount();
 
   return (
     <div className="flex h-dvh flex-col">
@@ -55,6 +58,7 @@ export default function App() {
         {tab === "compte" && <AccountView page={parts[0]} lines={lines} colors={colors} />}
       </main>
       {followed && !onTrip && <FollowBar key={followed.parts[3]} followed={followed} />}
+      <News />
       <div role="status">
         {updateReady && !later && (
           <div className="flex items-center gap-2 border-t border-trait bg-surface py-1 pr-2 pl-4">

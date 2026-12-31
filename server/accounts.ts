@@ -99,7 +99,8 @@ export function closeSession(db: Db, token: string) {
 
 /**
  * Supprime le compte et tout ce qui lui appartient. Ses appareils restent abonnés, sans compte, pour leurs propres alertes. Ses
- * signalements restent, sans auteur : SQLite peut redonner son `id` à un autre compte. Une table de plus avec `user_id` va ici.
+ * signalements restent, sans auteur : SQLite peut redonner son `id` à un autre compte. Ses paris aussi, dont dépend la cagnotte
+ * des autres (game.ts). Une table de plus avec `user_id` va ici.
  */
 export function deleteAccount(db: Db, userId: number) {
   transaction(db, () => {
@@ -107,6 +108,9 @@ export function deleteAccount(db: Db, userId: number) {
       const sql of [
         "UPDATE push_devices SET user_id = NULL WHERE user_id = ?", // efface aussi les alertes de ses trajets réguliers
         "UPDATE reports SET user_id = NULL WHERE user_id = ?",
+        "UPDATE bets SET user_id = NULL WHERE user_id = ?",
+        "DELETE FROM duels WHERE user_id = ?",
+        "DELETE FROM caught_lines WHERE user_id = ?",
         "DELETE FROM notifications WHERE user_id = ?",
         "DELETE FROM repeats WHERE user_id = ?",
         "DELETE FROM places WHERE user_id = ?",

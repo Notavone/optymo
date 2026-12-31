@@ -186,7 +186,8 @@ export function useTrips(parts: string[] | null) {
   const start = () => {
     const { trip, ends } = shown!, i = [from!, to!].findIndex((p) => !p.at);
     const keys = [placeKey(from), placeKey(to), optionsKey(fixed()), trip.id, trip.key];
-    follow({ parts: keys, start: trip.start, end: trip.end, here: i < 0 ? null : { lat: ends[i].lat, lng: ends[i].lng } });
+    unfollow(); // le précédent, s'il est arrivé, donne ses lignes au Lignodex
+    follow({ parts: keys, start: trip.start, end: trip.end, lignes: trip.legs.filter(isBus).map((l) => l.ligne), here: i < 0 ? null : { lat: ends[i].lat, lng: ends[i].lng } });
     location.replace(href("carte", "trajet", ...keys));
   };
   /** Ouvre la page Compte pour répéter le trajet ouvert, avec ses modes, ou la recherche. */

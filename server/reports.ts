@@ -48,8 +48,8 @@ const addArrival = (db: Db, r: Omit<Report, "present" | "weight">) =>
   ).run(r.pupitre, r.ligne, r.course, r.shape_id, r.stop_code, r.at);
 
 /**
- * Enregistre un signalement ; la même réponse du même compte pour ce bus dans les 10 min ne compte qu'une fois. Rend son poids,
- * null s'il est ignoré. `learn` faux : pas un passage, même d'un signaleur de confiance.
+ * Enregistre un signalement ; la même réponse du même compte pour ce bus dans les 10 min ne compte qu'une fois. Rend son `id` et
+ * son poids, null s'il est ignoré. `learn` faux : pas un passage, même d'un signaleur de confiance.
  */
 export function addReport(
   db: Db,
@@ -65,7 +65,7 @@ export function addReport(
     ).get(userId, r.pupitre, r.stop_code, present, isoAt(now - REPEAT_MS))
   ) return null;
   const weight = weightOf(db, userId);
-  db.prepare(`
+  const { lastInsertRowid } = db.prepare(`
     INSERT INTO reports (at, stop_code, pupitre, ligne, course, shape_id, present, user_id, weight)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
     at,
@@ -79,7 +79,7 @@ export function addReport(
     weight,
   );
   if (r.present && weight === 1 && learn) addArrival(db, { ...r, at });
-  return weight;
+  return { id: Number(lastInsertRowid), weight };
 }
 
 /** Signalements depuis `since`, le plus fiable puis le plus récent en dernier. */

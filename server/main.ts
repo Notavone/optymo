@@ -75,6 +75,22 @@ import {
   saveRepeat,
 } from "./repeats.ts";
 import { detectDisruptions, loadExternal, serviceState } from "./external.ts";
+import {
+  catchLines,
+  championships,
+  duelOf,
+  entryOf,
+  gameOf,
+  openDuel,
+  parisDay,
+  placeBet,
+  reportResult,
+  saveDays,
+  savedDays,
+  settleBets,
+  settleDuels,
+} from "./game.ts";
+import { KINDS } from "../shared/game.ts";
 import { inDepot, onDuty, withoutTwin } from "./depots.ts";
 import { createLineAlerts, type LineAlert } from "./lineAlerts.ts";
 import { createLive } from "./live.ts";
@@ -169,6 +185,14 @@ const { recordStop, lastPages, feedReads, shapesByLine, reloadShapes } =
       shared.delete("bus");
       live.push();
       live.pushPages();
+      // Dès que le GPS peut juger : l'usager attend la réponse à son signalement ou à son duel.
+      try {
+        const now = Date.now();
+        checkReports(db, shapesById(), now);
+        settleDuels(db, now);
+      } catch (e) {
+        console.error("signalements et duels :", (e as Error).message);
+      }
     },
   );
 const app = express();
@@ -232,9 +256,16 @@ const inTripWorker = startWorker("./tripWorker.ts");
 // Volumes collectés (onglet Données) : compter des millions de lignes prend des secondes. Demandés avant l'entraînement.
 type Counts = ReturnType<typeof import("./worker.ts").counts>;
 let counts: Counts | null = null;
-const refreshCounts = () =>
-  inWorker<Counts>("counts", 30).then((r) => void (counts = r))
-    .catch((e) => console.error("volumes :", e.message));
+const refreshCounts = () => {
+  const today = parisDay(Date.now()); // avant le calcul : un jour fini pendant qu'il tourne serait incomplet
+  return inWorker<Counts>("counts", 30).then((r) => {
+    counts = r;
+    if (!r.punctuality.length) return; // horaires pas encore chargés
+    saveDays(db, r.punctuality, today);
+    settleBets(db, today);
+    shared.delete("championnats");
+  }).catch((e) => console.error("volumes :", e.message));
+};
 refreshCounts();
 setInterval(refreshCounts, 10 * 60_000);
 
@@ -517,11 +548,6 @@ setInterval(() => {
     );
   } catch (e) {
     console.error("suivi ML / perturbations :", (e as Error).message);
-  }
-  try {
-    checkReports(db, shapesById(), Date.now());
-  } catch (e) {
-    console.error("signalements :", (e as Error).message);
   }
 }, 2 * 60_000);
 
@@ -1411,7 +1437,7 @@ app.post("/api/stops/:code/reports", (req, res) => {
   const seen = shapesById().get(last?.shape_id ?? "");
   const rank = (c?: string) => seen?.stops.findIndex((s) => s.code === c) ?? -1;
   const shape = seen && rank(code) >= rank(last?.stop_code) ? seen : me.shape;
-  const weight = addReport(
+  const report = addReport(
     db,
     {
       stop_code: code,
@@ -1428,8 +1454,15 @@ app.post("/api/stops/:code/reports", (req, res) => {
   );
   shared.clear();
   // Signaleur de confiance : montré à tous tout de suite, les autres au prochain relevé GPS.
-  if (weight === 1) live.push();
-  res.json({ ok: true });
+  if (report?.weight === 1) live.push();
+  res.json({ ok: true, id: report?.id ?? null });
+});
+// Ce que le GPS en a dit, avec ou sans compte (`reportResult`). Rien d'autre : l'id se devine, et le reste dirait qui était où.
+app.get("/api/reports/:id", (req, res) => {
+  const userId = userOf(db, tokenOf(req))?.id ?? null;
+  const result = reportResult(db, Number(req.params.id), userId);
+  if (result) return void res.set("Cache-Control", "no-store").json(result);
+  res.status(404).json({ error: "signalement inconnu" });
 });
 
 // Backtest : entraîne sur les premiers 70 % de la période, évalue sur les 30 % suivants, avec l'erreur d'Optymo sur les mêmes
@@ -1734,6 +1767,82 @@ app.delete("/api/repeats", (req, res) => {
   if (!user) return;
   removeRepeat(db, user.id, req.body.id);
   res.json(listRepeats(db, user.id));
+});
+
+// Le jeu (game.ts) : points, fiabilité, paris, duels et lignes du compte. Privé ; null sans compte.
+app.get("/api/game", (req, res) => {
+  const user = userOf(db, tokenOf(req));
+  res.set("Cache-Control", "no-store")
+    .json(user && gameOf(db, user.id, Date.now()));
+});
+// Les championnats, les mêmes pour tous : ni pseudo ni pari d'un compte. `counts` a le jour en cours, recalculé toutes les 10 min.
+// Gardés jusqu'au prochain changement de prix : un prix périmé serait refusé à l'inscription.
+const allChampionships = () => {
+  const now = Date.now(), today = parisDay(now);
+  const due = KINDS.map((k) => entryOf(k, now))
+    .map((e) => Date.parse(e.rises ?? e.closes) - now);
+  return share("championnats", Math.min(60_000, ...due), () => {
+    const saved = savedDays(db).filter((r) => r.day !== today);
+    const live = counts!.punctuality.filter((r) => r.day === today);
+    return championships(db, [...saved, ...live], now);
+  });
+};
+app.get("/api/championships", (_, res) => {
+  if (counts) return void res.json(allChampionships());
+  res.status(503).json({ error: "classements en cours de calcul" });
+});
+// Refus d'une règle du jeu : 422, car le site lit 409 comme un changement de compte.
+app.post("/api/bets", (req, res) => {
+  const user = ownerOf(req, res);
+  if (!user) return;
+  if (!counts) {
+    return void res.status(503).json({ error: "classements pas encore prêts" });
+  }
+  const { lines } = allChampionships();
+  const error = placeBet(db, user.id, req.body, lines, Date.now());
+  if (error) return void res.status(422).json({ error });
+  shared.delete("championnats");
+  res.json(gameOf(db, user.id, Date.now()));
+});
+// Duel sur le bus `pupitre` à l'arrêt `stop`. Nos deux prévisions se calculent ici : le site pourrait en envoyer d'autres.
+// Pas au dernier arrêt : le bus y change de destination, et seules 35 % de ses arrivées sont vues (2 % à Valdoie Mairie).
+app.post("/api/duels", (req, res) => {
+  const user = ownerOf(req, res);
+  if (!user) return;
+  const { pupitre, stop, minutes } = req.body;
+  const { all } = liveNow();
+  const me = busesOnDuty().has(pupitre)
+    ? all.find((x) => x.b.pupitre === pupitre)
+    : undefined;
+  const target = me
+    ? me.shape.stops.findIndex((s) => s.code === stop && s.along >= me.along)
+    : -1;
+  const e = target > 0 && target < me!.shape.stops.length - 1
+    ? estimate(me!, all, target)
+    : null;
+  if (!e?.own) {
+    return void res.status(422).json({ error: "bus non attendu à cet arrêt" });
+  }
+  const { ligne, course } = me!.b, now = Date.now();
+  const bus = { pupitre, ligne, course, stop_code: stop };
+  const duel = openDuel(db, user.id, bus, minutes, e.eta, e.own, now);
+  if (typeof duel === "string") {
+    return void res.status(422).json({ error: duel });
+  }
+  res.json({ id: duel });
+});
+app.get("/api/duels/:id", (req, res) => {
+  const user = userOf(db, tokenOf(req));
+  const duel = user && duelOf(db, Number(req.params.id), user.id);
+  if (duel) return void res.set("Cache-Control", "no-store").json(duel);
+  res.status(404).json({ error: "duel inconnu" });
+});
+// Fin d'un trajet suivi : le site n'envoie que les numéros des lignes prises.
+app.post("/api/caught-lines", (req, res) => {
+  const user = ownerOf(req, res);
+  if (!user) return;
+  catchLines(db, user.id, req.body.lignes);
+  res.json({ ok: true });
 });
 
 // Perturbations confirmées en cours (lineAlerts.ts), celles dont les lignes favorites sont alertées.

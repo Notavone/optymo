@@ -1,5 +1,6 @@
 import { alignInOrder } from "../shared/accuracy.ts";
 import { parisHour } from "./backtest.ts";
+import type { Ranked } from "../shared/game.ts";
 import type { Shape } from "./collector.ts";
 import type { ArrivalRow } from "./predictor.ts";
 import { serviceDays, type Timetable } from "./timetable.ts";
@@ -85,6 +86,41 @@ export function punctuality(
     out.push(...rows.values());
   }
   return out;
+}
+
+/** Une ligne, un jour. */
+export type LineDay = Omit<PunctualityRow, "hour">;
+export const USUAL_DAYS = 30;
+const MIN_PASSES = 300; // par jour : la ligne 8 en a une centaine, et un hasard la mettrait première ou dernière
+
+/** Passages à l'heure (`ok`) et total (`n`), du jour `from` au jour `to`, des lignes qui en ont assez pour être classées. */
+export function busyLines(rows: LineDay[], from: string, to: string) {
+  const inside = rows.filter((r) => r.day >= from && r.day <= to);
+  const days = new Set(inside.map((r) => r.day)).size;
+  return new Map(
+    totalBy(inside, "ligne", ["early", "ok", "late"])
+      .map(({ key, early, ok, late }) =>
+        [key, { ok, n: early + ok + late }] as const
+      )
+      .filter(([, { n }]) => n >= MIN_PASSES * days),
+  );
+}
+
+/**
+ * Lignes de la plus en progrès à la moins, du jour `from` au jour `to` : part de bus à l'heure, moins celle des 30 jours d'avant.
+ * Pas la part seule : la ligne 4 était première 8 des 9 jours du 22 au 31/12/2026 ; ainsi, les lignes 1, 2, 3 et 5 l'ont été.
+ */
+export function ranking(rows: LineDay[], from: string, to: string): Ranked[] {
+  const start = Temporal.PlainDate.from(from);
+  const usual = busyLines(
+    rows,
+    start.subtract({ days: USUAL_DAYS }).toString(),
+    start.subtract({ days: 1 }).toString(),
+  );
+  return [...busyLines(rows, from, to)].flatMap(([ligne, { ok, n }]) => {
+    const u = usual.get(ligne);
+    return u ? [{ ligne, share: ok / n, usual: u.ok / u.n, n }] : [];
+  }).sort((a, b) => (b.share - b.usual) - (a.share - a.usual));
 }
 
 /** Colonnes `cols` additionnées par valeur de `key`, dans l'ordre des clés. */

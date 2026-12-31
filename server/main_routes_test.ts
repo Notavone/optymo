@@ -174,6 +174,9 @@ Deno.test("routes : positions des chauffeurs, comptes et limites", async (t) => 
       ["POST", "/api/repeats", {}],
       ["DELETE", "/api/repeats", { id: 1 }],
       ["DELETE", "/api/auth/me", { password: "motdepasse1" }],
+      ["POST", "/api/bets", {}],
+      ["POST", "/api/duels", {}],
+      ["POST", "/api/caught-lines", { lignes: ["1"] }],
     ];
     const account = async (username: string) => {
       const r = await call("POST", "/api/auth/register", {
@@ -243,6 +246,41 @@ Deno.test("routes : positions des chauffeurs, comptes et limites", async (t) => 
         assertEquals((await call(method, path, page, tom)).status, 409, path);
       }
       assertEquals((await call("GET", "/api/auth/me")).text, "null");
+    });
+
+    await t.step("jeu : privé, et muet sur les bus hors service", async () => {
+      const none = await call("GET", "/api/game");
+      assertEquals([none.status, none.text], [200, "null"]);
+      const zoe = await account("zoe");
+      const game = await call("GET", "/api/game", undefined, zoe);
+      assertEquals(game.json().points, 0);
+      const duel = (pupitre: string) =>
+        call("POST", "/api/duels", {
+          username: "zoe",
+          pupitre,
+          stop: "c",
+          minutes: 5,
+        }, zoe);
+      const unknown = await duel("999");
+      assertEquals(unknown.status, 422);
+      for (const hidden of ["20", "30"]) {
+        const r = await duel(hidden);
+        assertEquals([r.status, r.text], [422, unknown.text], hidden);
+      }
+      // Base vide : 503 tant que les classements ne sont pas calculés, 422 ensuite.
+      const bet = await call("POST", "/api/bets", { username: "zoe" }, zoe);
+      console.log("POST /api/bets :", bet.status);
+      assert([422, 503].includes(bet.status), `${bet.status}`);
+      assertEquals((await call("GET", "/api/reports/999")).status, 404);
+      assertEquals((await call("GET", "/api/duels/1")).status, 404);
+      const sent = await call("POST", "/api/stops/b/reports", {
+        pupitre: "10",
+        present: true,
+      });
+      const { id } = sent.json();
+      assertEquals(typeof id, "number");
+      const result = await call("GET", `/api/reports/${id}`);
+      assertEquals(Object.keys(result.json()).sort(), ["points", "verdict"]);
     });
 
     await t.step(

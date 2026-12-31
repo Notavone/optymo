@@ -2,7 +2,10 @@ import { type FormEvent, useState } from "react";
 import { HttpError, type Line } from "../lib/api.ts";
 import { deleteAccount, signIn, signOut, useFavorites, useUsername } from "../lib/favorites.ts";
 import { href } from "../lib/route.ts";
+import Championships from "../components/Championships.tsx";
 import FavoriteLines from "../components/FavoriteLines.tsx";
+import GameCard from "../components/GameCard.tsx";
+import Lignodex from "../components/Lignodex.tsx";
 import PlaceSettings from "../components/PlaceSettings.tsx";
 import Reminders from "../components/Reminders.tsx";
 import RepeatSettings from "../components/RepeatSettings.tsx";
@@ -24,6 +27,8 @@ const message = (e: unknown) =>
 export default function AccountView({ page, lines, colors }: { page?: string; lines: Line[]; colors: Colors }) {
   const signup = page === "inscription";
   const username = useUsername();
+  if (page === "championnats") return <Championships colors={colors} />;
+  if (page === "lignodex") return <Lignodex lines={lines} colors={colors} />;
   return (
     <div className="mx-auto max-w-md p-4 lg:py-6">
       {username === undefined
@@ -31,6 +36,7 @@ export default function AccountView({ page, lines, colors }: { page?: string; li
         : username === null
         ? <AuthForm key={String(signup)} signup={signup} />
         : <Profile username={username} />}
+      <GameCard colors={colors} />
       <Reminders />
       <PlaceSettings />
       <RepeatSettings focus={page === "trajets"} />
@@ -122,7 +128,7 @@ function Profile({ username }: { username: string }) {
         <summary className="min-h-11 content-center font-semibold text-vide">Supprimer mon compte</summary>
         <form onSubmit={remove}>
           <p className="text-ardoise">
-            Vos favoris, Maison, Travail et vos trajets réguliers seront effacés. C'est définitif. Seuls vos autres appareils
+            Vos favoris, Maison, Travail, vos trajets réguliers, vos points et votre Lignodex seront effacés. C'est définitif. Seuls vos autres appareils
             déjà connectés garderont une copie de vos favoris.
           </p>
           <label htmlFor="delete-password" className="mt-3 mb-1.5 block font-semibold">Mot de passe</label>

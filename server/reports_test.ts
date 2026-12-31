@@ -149,16 +149,19 @@ Deno.test("signalements : le GPS confirme, dément ou ne dit rien", () => {
 Deno.test("signalements : un signaleur de confiance fait foi sur le passage GPS", () => {
   const db = openDb(":memory:");
   user(db, 1, 1);
-  assertEquals(addReport(db, report, 1, T), 1);
+  assertEquals(addReport(db, report, 1, T), { id: 1, weight: 1 });
   assertEquals(addReport(db, report, 1, T + 1000), null); // même réponse : ignorée
-  assertEquals(addReport(db, report, null, T), 0.3);
+  assertEquals(addReport(db, report, null, T), { id: 2, weight: 0.3 });
   const gps = db.prepare(
     "INSERT OR IGNORE INTO arrivals (pupitre, ligne, course, shape_id, stop_code, arrived_at) VALUES ('p', '1', 'C', 'S1', 'B', ?)",
   );
   gps.run(iso(T + 20_000));
   assertEquals(arrivals(db), [{ stop_code: "B", arrived_at: iso(T) }]);
   // Au départ du tracé, il attend : signalé, mais pas appris.
-  assertEquals(addReport(db, { ...report, stop_code: "A" }, 1, T, false), 1);
+  assertEquals(addReport(db, { ...report, stop_code: "A" }, 1, T, false), {
+    id: 3,
+    weight: 1,
+  });
   assertEquals(arrivals(db).length, 1);
   assertEquals(recentReports(db, iso(T - 1)).length, 3);
 });

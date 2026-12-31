@@ -112,6 +112,27 @@ export function openDb(path = "data/optymo.db") {
     );
     CREATE INDEX IF NOT EXISTS reports_at ON reports (at);
     CREATE INDEX IF NOT EXISTS reports_user ON reports (user_id);
+    -- Le jeu (game.ts). Ponctualité de chaque jour fini, par ligne.
+    CREATE TABLE IF NOT EXISTS line_days (
+      day TEXT NOT NULL, ligne TEXT NOT NULL, early INTEGER NOT NULL, ok INTEGER NOT NULL, late INTEGER NOT NULL,
+      PRIMARY KEY (day, ligne)
+    );
+    -- Paris sur la première ligne d'un jour, d'une semaine ou d'un mois (kind) commençant à start ; won = points reçus, null avant
+    -- le résultat ; user_id null : compte supprimé.
+    CREATE TABLE IF NOT EXISTS bets (
+      user_id INTEGER, kind TEXT NOT NULL, start TEXT NOT NULL, ligne TEXT NOT NULL, stake INTEGER NOT NULL, won INTEGER,
+      UNIQUE (user_id, kind, start)
+    );
+    CREATE INDEX IF NOT EXISTS bets_period ON bets (kind, start);
+    -- Duels sur l'heure de passage d'un bus. AUTOINCREMENT : le site redemande un duel par son id.
+    CREATE TABLE IF NOT EXISTS duels (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, at TEXT NOT NULL, stake INTEGER NOT NULL,
+      pupitre TEXT NOT NULL, ligne TEXT NOT NULL, course TEXT NOT NULL, stop_code TEXT NOT NULL,
+      guess_at TEXT NOT NULL, model_at TEXT NOT NULL, optymo_at TEXT NOT NULL, passed_at TEXT, won INTEGER
+    );
+    CREATE INDEX IF NOT EXISTS duels_user ON duels (user_id);
+    -- Lignes prises pendant un trajet suivi : le numéro seul, ni date ni trajet.
+    CREATE TABLE IF NOT EXISTS caught_lines (user_id INTEGER NOT NULL, ligne TEXT NOT NULL, UNIQUE (user_id, ligne));
     -- Notifications (notifications.ts). AUTOINCREMENT : l'id d'un appareil supprimé ne doit jamais désigner le suivant.
     -- vapid_key : clé publique du serveur auquel l'appareil est abonné ; user_id null sans compte.
     CREATE TABLE IF NOT EXISTS push_devices (

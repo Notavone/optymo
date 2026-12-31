@@ -4,6 +4,7 @@ import { type Arrival, type Arrivals, minutesTo } from "../lib/arrivals.ts";
 import { type Line, type Next, nextUrl, time, useNow, usePoll } from "../lib/api.ts";
 import { useShownAlong } from "./BusMarker.tsx";
 import { StopReport } from "./BusReport.tsx";
+import Duel from "./Duel.tsx";
 import { StopLine } from "./LineStops.tsx";
 import OfflineStop, { PlannedStop } from "./OfflineStop.tsx";
 import { href } from "../lib/route.ts";
@@ -162,10 +163,11 @@ export default function StopDetail({ code, accessible, arrivals, lines, colors, 
             {rows.map((r) => (
               <li key={r.key} className="py-0.5">
                 <Row r={r} now={now} colors={colors} code={code} alone={alone} followed={bus !== undefined && r.ours?.pupitre === bus} />
-                {reportable(r) && <div className="px-3 pb-2.5"><StopReport code={code} pupitre={r.ours!.pupitre} min={minutesTo(r.eta!, now)} reload={arrivals.reload} /></div>}
+                {reportable(r) && <div className="px-3 pb-2.5"><StopReport code={code} pupitre={r.ours!.pupitre} ligne={r.ligne} min={minutesTo(r.eta!, now)} reload={arrivals.reload} /></div>}
               </li>
             ))}
           </ul>
+          <Duel key={code} code={code} rows={rows} lines={lines} bus={bus} now={now} />
           {rows.some((r) => r.ours) && (
             <p className="text-sm text-ardoise">
               <LiveMark /> Heure prévue par nous d'après le GPS du bus. Le pourcentage est la part de ces prévisions justes à 2 min près pour une même attente ; il manque quand nous ne l'avons pas mesuré.

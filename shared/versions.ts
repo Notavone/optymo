@@ -132,6 +132,11 @@ const CHANGES: Change[] = [
   { type: "ajout", date: "2026-12-31", text: "Page Données : les sources des données et les logiciels utilisés, avec leurs licences" },
   { type: "correction", date: "2026-12-31", text: "Carte sur téléphone : deux lignes de boutons au lieu de trois, et des favoris qui défilent jusqu'aux bords de l'écran" },
   { type: "ajout", date: "2026-12-31", text: "Signaler où est un bus depuis la carte, le panneau d'un bus et votre trajet, et plus seulement depuis la page d'un arrêt" },
+  { type: "ajout", date: "2026-12-31", text: "Signalements : le site vous dit si le GPS confirme le vôtre, en général dans la minute" },
+  { type: "ajout", date: "2026-12-31", text: "Compte : des points pour chaque « Il est là » confirmé par le GPS, et votre niveau de fiabilité" },
+  { type: "ajout", date: "2026-12-31", text: "Championnats des lignes, du jour, de la semaine et du mois : misez vos points sur celle qui progressera le plus" },
+  { type: "ajout", date: "2026-12-31", text: "Duel à un arrêt : devinez l'heure de passage d'un bus mieux que nous et qu'Optymo" },
+  { type: "ajout", date: "2026-12-31", text: "Lignodex : une fiche par ligne, à trouver par un signalement confirmé ou un trajet suivi jusqu'au bout" },
 ];
 
 /** Toutes les versions, la plus récente d'abord. */

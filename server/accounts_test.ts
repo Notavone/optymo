@@ -115,6 +115,10 @@ Deno.test("comptes : supprimé, il ne laisse rien à son nom et ne touche pas au
         VALUES ('', 'a', '1', '1', 'A', 'UN1', 1, ${u.id}, 1);
       INSERT INTO push_devices (id, endpoint, p256dh, auth, vapid_key, user_id, created_at)
         VALUES (${u.id}, 'https://a.fr/${u.id}', '', '', '', ${u.id}, '');
+      INSERT INTO bets (user_id, kind, start, ligne, stake) VALUES (${u.id}, 'jour', '2026-12-31', '1', 20);
+      INSERT INTO duels (user_id, at, stake, pupitre, ligne, course, stop_code, guess_at, model_at, optymo_at)
+        VALUES (${u.id}, '', 10, '1', '1', 'A', 'a', '', '', '');
+      INSERT INTO caught_lines VALUES (${u.id}, '1');
     `);
     // Une alerte de son trajet régulier, une autre demandée sur l'appareil.
     for (const repeat of [u.id, null]) {
@@ -139,6 +143,13 @@ Deno.test("comptes : supprimé, il ne laisse rien à son nom et ne touche pas au
   assertEquals(await login(db, "tom", "motdepasse1"), tom);
   assertEquals([count("reports"), count("push_devices")], [2, 2]);
   assertEquals(count("depart_alerts"), 3); // celle de l'appareil de Lea reste
+  // Sa mise reste dans la cagnotte, sans auteur ; ses duels et ses lignes sont effacés.
+  assertEquals([count("bets"), count("duels"), count("caught_lines")], [
+    2,
+    1,
+    1,
+  ]);
+  assertEquals(count("bets WHERE user_id IS NULL"), 1);
   deleteAccount(db, tom.id);
   assertEquals((await register(db, "zoe", "motdepasse1"))!.id, lea.id); // `id` repris
   assertEquals(openSession(db, lea), null);
