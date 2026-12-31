@@ -15,22 +15,23 @@ const failure = (e: unknown) => {
     : "Cela n'a pas marché. Vérifiez votre connexion, puis réessayez.";
 };
 
-/** Les alertes de cet appareil sur la route `api`, relues quand `key` change, et de quoi les changer. */
+/** Les alertes de cet appareil sur la route `api`, relues quand `key` change, toutes les 30 s et au retour sur l'appli (une alerte envoyée n'y est plus), et de quoi les changer. */
 export function useDeviceAlerts<T>(api: string, failure: (e: unknown) => string, key?: string) {
   const state = useNotifications();
   const [alerts, setAlerts] = useState<T[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const latest = useRef(0); // une lecture partie avant un clic ne doit pas en effacer le résultat
+  const tick = useNow(30_000);
+  useEffect(() => setError(null), [key, state]);
   // Le serveur sait ce qui est actif, même après un rechargement. Relu aussi quand les notifications changent.
   useEffect(() => {
     const n = ++latest.current;
-    setError(null);
     deviceEndpoint()
       .then((endpoint) => endpoint ? postJson<T[]>(`${api}/list`, { endpoint }) : [])
       .then((list) => { if (n === latest.current) setAlerts(list); })
       .catch(() => {}); // sans réseau, ou appareil inconnu du serveur
-  }, [key, state]);
+  }, [key, state, tick]);
 
   const run = (job: () => Promise<T[]>) => {
     setBusy(true);

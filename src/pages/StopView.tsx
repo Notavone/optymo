@@ -1,7 +1,9 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { MapContainer, CircleMarker, TileLayer } from "react-leaflet";
 import { minutesTo, useArrivals, useSilence } from "../lib/arrivals.ts";
 import { type Bus, type Line, norm, type Prediction, type Stop, useNow, usePoll, useStops } from "../lib/api.ts";
+import { readAt, useBikes } from "../lib/bikes.ts";
+import { stopsByStation } from "../lib/mapIcons.ts";
 import BusMarker from "../components/BusMarker.tsx";
 import { useFavorites } from "../lib/favorites.ts";
 import LineLayer from "../components/LineLayer.tsx";
@@ -9,7 +11,7 @@ import { OSM } from "./MapView.tsx";
 import { go, href } from "../lib/route.ts";
 import StopDetail from "../components/StopDetail.tsx";
 import { isSubStop } from "../../shared/types.ts";
-import { card, type Colors, FavoriteButton, Icon, LineBadge, LiveMark, SearchField, secondary, Star, TwoPanes } from "../components/ui.tsx";
+import { bikesText, card, type Colors, FavoriteButton, Icon, LineBadge, LiveMark, Neighbour, SearchField, secondary, Star, TwoPanes } from "../components/ui.tsx";
 
 /** Un arrêt favori et ses deux prochains bus. */
 function FavoriteStop({ stop, colors, current }: { stop: Stop; colors: Colors; current: boolean }) {
@@ -58,9 +60,23 @@ function MiniMap({ stop, lines, buses, coming, colors }: { stop: Stop; lines: Li
   );
 }
 
-function StopPage({ stop, lines, colors }: { stop: Stop; lines: Line[]; colors: Colors }) {
+const WAIT_MS = 15 * 60_000; // attente du premier bus à partir de laquelle la station de vélos passe devant
+
+function StopPage({ stop, stops, lines, colors }: { stop: Stop; stops: Stop[]; lines: Line[]; colors: Colors }) {
   const arrivals = useArrivals(stop.code);
   const { data: buses } = usePoll<Bus[]>("/api/bus", 15_000);
+  // La station de vélos voisine : avant les bus s'il faut les attendre et qu'elle a des vélos, sinon après.
+  const { data: live, last } = useBikes();
+  const bikes = last ?? live;
+  const near = useMemo(() => stopsByStation(stops.filter((s) => !isSubStop(s.code)), bikes ?? []), [stops, bikes]);
+  const station = bikes?.find((b) => near.get(b.code)?.stop.code === stop.code);
+  const [bus] = arrivals.rows;
+  const wait = arrivals.offline || (!arrivals.loading && !(bus?.eta && bus.eta - Date.now() <= WAIT_MS));
+  const stationFirst = wait && (station?.available ?? 0) > 0;
+  const byBike = station && (
+    <Neighbour icon="velos" to={href("velos", "station", station.code)} m={near.get(station.code)!.m} name={`Station vélo ${station.nom}`}
+      info={station.available === null ? undefined : `${bikesText(station.available)}${last && station.updated_at ? ` à ${readAt(station.updated_at)}` : ""}`} />
+  );
   const coming = new Set(arrivals.rows.flatMap((r) => (r.ours ? [r.ours.pupitre] : [])));
   return (
     <article className="space-y-4">
@@ -70,7 +86,9 @@ function StopPage({ stop, lines, colors }: { stop: Stop; lines: Line[]; colors: 
           <h2 className="pt-1 text-3xl leading-tight">{stop.nom}</h2>
           <FavoriteButton kind="stops" code={stop.code} name={stop.nom} />
         </header>
+        {stationFirst && <div className="mb-4">{byBike}</div>}
         <StopDetail code={stop.code} accessible={stop.accessible} arrivals={arrivals} lines={lines} colors={colors} />
+        {!stationFirst && byBike && <div className="mt-4">{byBike}</div>}
       </div>
       {!arrivals.offline && (
         <>
@@ -125,7 +143,7 @@ export default function StopView({ code, lines, colors }: { code: string | null;
     </div>
   );
   const detail = current
-    ? <StopPage key={current.code} stop={current} lines={lines} colors={colors} />
+    ? <StopPage key={current.code} stop={current} stops={stops!} lines={lines} colors={colors} />
     : code && stops
     ? <p className={card}>Cet arrêt n'existe pas ou plus. <a className="font-semibold text-azur-700 underline" href={href("arrets")}>Voir tous les arrêts</a></p>
     : (

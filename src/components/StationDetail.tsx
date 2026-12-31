@@ -1,10 +1,11 @@
 import { CartesianGrid, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { daySummary, freeDocks, lasting, nearest } from "../../shared/bikes.ts";
 import { type BikeForecast, type BikeStation, dateTime, time, useNow, usePoll } from "../lib/api.ts";
+import { readAt } from "../lib/bikes.ts";
 import BikeAlert from "./BikeAlert.tsx";
 import { placeKey } from "../lib/places.ts";
 import { href } from "../lib/route.ts";
-import { bikeLevel, bikesText as bikes, docksText, Icon, Neighbour, secondary } from "./ui.tsx";
+import { bikeLevel, bikesText as bikes, docksText, Icon, Neighbour, OPTYMO_TEL, secondary, textLink } from "./ui.tsx";
 
 const FILL = { unknown: "bg-ardoise", empty: "bg-vide", low: "bg-peu", ok: "bg-bien" };
 const LEVEL_TEXT = { unknown: "Pas de relevé récent", empty: "Station vide", low: "Peu de vélos", ok: "" };
@@ -69,6 +70,22 @@ function Other({ s, all, to }: { s: BikeStation; all: BikeStation[]; to: (code: 
       {take && link("D'autres vélos près d'ici", take, bikes(take.s.available!))}
       {give && link("Une place près d'ici", give, docksText(give.s).replace(/ annoncées?$/, ""))}
     </>
+  );
+}
+
+/** À la place de la fiche quand le serveur ne répond pas : le dernier nombre reçu, sans couleur ni prévision. */
+export function OfflineStation({ s }: { s: BikeStation }) {
+  return (
+    <div className="space-y-3">
+      <p role="status" className="rounded-md bg-or/20 px-3 py-2">
+        <b>Hors connexion.</b> Le nombre actuel de vélos n'est pas disponible : le réseau est coupé ou le serveur ne répond pas. Il reviendra de lui-même.
+      </p>
+      <p>
+        {s.available === null || !s.updated_at ? "Nous n'avons pas de nombre récent pour cette station."
+          : <>Dernier nombre reçu : <b className="font-semibold">{bikes(s.available)}</b> à {readAt(s.updated_at)}. Il a pu changer depuis.</>}
+      </p>
+      <p>Par téléphone, Optymo : <a className={textLink} href={OPTYMO_TEL.href}>{OPTYMO_TEL.text}</a>.</p>
+    </div>
   );
 }
 

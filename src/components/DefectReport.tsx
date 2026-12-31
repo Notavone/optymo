@@ -3,7 +3,7 @@ import { isUnsafe } from "../../shared/bikes.ts";
 import { type BikeDefect, dateTime, HttpError, postJson, usePoll } from "../lib/api.ts";
 import { go, href } from "../lib/route.ts";
 import BikeScanner from "./BikeScanner.tsx";
-import { card, Icon, primary, secondary, textLink } from "./ui.tsx";
+import { card, Icon, OPTYMO_TEL, primary, secondary, textLink } from "./ui.tsx";
 
 const BIKE_RE = /^[\w-]{1,12}$/;
 
@@ -76,7 +76,7 @@ function Maintenance() {
       <Icon name="attention" className="mt-0.5 size-5 text-or-900" />
       <p>
         <b className="font-semibold">Un vélo abîmé se remet sur la borne de maintenance de la station.</b> Un signalement ici prévient les autres usagers, pas Optymo.
-        Pour prévenir Optymo : <a className={textLink} href="tel:+33974990266">09 74 99 02 66</a>, de 8 h à 20 h en semaine, de 10 h à 18 h 30
+        Pour prévenir Optymo : <a className={textLink} href={OPTYMO_TEL.href}>{OPTYMO_TEL.text}</a>, de 8 h à 20 h en semaine, de 10 h à 18 h 30
         le week-end et les jours fériés (pause possible de 13 h à 13 h 30).
       </p>
     </div>

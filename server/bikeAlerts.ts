@@ -11,7 +11,7 @@ const BACK_MS = 3 * 60 * MIN; // « un vélo est revenu » : durée de l'alerte
 const LAST_MAX_MS = 2 * 60 * MIN; // « il ne reste qu'un vélo » : fin choisie, au plus
 const GONE_MS = 24 * 60 * MIN; // vide depuis plus longtemps : un retour est trop improbable pour le guetter
 const STALE_MS = 10 * MIN; // comme /api/bikes
-const KEPT_MS = 5 * MIN; // après l'envoi ou la fin : le temps que la notification parte
+const KEPT_MS = 10 * MIN; // validité de la notification, et de l'alerte après son envoi ou sa fin : l'effacer efface l'autre
 const MAX_ALERTS = 5; // par appareil
 
 const iso = (t: number) => new Date(t).toISOString();
@@ -111,7 +111,7 @@ export function checkBikeAlerts(db: Db, now = Date.now()) {
         : `La station s'est vidée, relevé de ${at}. Touchez pour voir les stations proches.`,
       url: `#/carte/velo/${encodeURIComponent(a.code)}`,
       tag: `velo-${a.code}`,
-      expiresAt: now + 10 * MIN,
+      expiresAt: now + KEPT_MS,
       urgency: "high",
     }, now);
     db.prepare("UPDATE bike_alerts SET sent_at = ? WHERE id = ?")

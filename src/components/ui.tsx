@@ -144,6 +144,9 @@ export function SearchField({ value, onChange, label, placeholder, onEnter }: {
 export const bikeLevel = ({ available: a, capacity }: Pick<BikeStation, "available" | "capacity">) =>
   a === null ? "unknown" : a === 0 ? "empty" : a <= 2 || a <= 0.2 * (capacity ?? 0) ? "low" : "ok";
 
+/** Le service vélos d'Optymo. */
+export const OPTYMO_TEL = { href: "tel:+33974990266", text: "09 74 99 02 66" };
+
 /** « 5 vélos », « 1 vélo ». */
 export const bikesText = (n: number) => `${n} vélo${n > 1 ? "s" : ""}`;
 /** « 3 places annoncées » pour rendre un vélo. */

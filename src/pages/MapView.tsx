@@ -2,7 +2,8 @@ import L from "leaflet";
 import { type RefObject, useEffect, useMemo, useRef, useState } from "react";
 import { Circle, CircleMarker, MapContainer, Marker, Pane, TileLayer, Tooltip, useMap, useMapEvents, ZoomControl } from "react-leaflet";
 import { type Arrivals, minutesTo, useArrivals } from "../lib/arrivals.ts";
-import { type BikeStation, type Bus, type Line, type Next, nextUrl, type Service, time, useNow, usePoll, useStops } from "../lib/api.ts";
+import { type Bus, type Line, type Next, nextUrl, type Service, time, useNow, usePoll, useStops } from "../lib/api.ts";
+import { useBikes } from "../lib/bikes.ts";
 import BusMarker, { shownAt, useShownAlong } from "../components/BusMarker.tsx";
 import { LineAlertHint } from "../components/FavoriteLines.tsx";
 import FindBus from "../components/FindBus.tsx";
@@ -19,7 +20,7 @@ import { bikeIcon, joinedBikeIcon, stopsByStation, tooClose } from "../lib/mapIc
 import Panel from "../components/Panel.tsx";
 import { go, href } from "../lib/route.ts";
 import ShareTrip from "../components/ShareTrip.tsx";
-import StationDetail from "../components/StationDetail.tsx";
+import StationDetail, { OfflineStation } from "../components/StationDetail.tsx";
 import StopDetail from "../components/StopDetail.tsx";
 import TripDetail from "../components/TripDetail.tsx";
 import TripLayer from "../components/TripLayer.tsx";
@@ -168,7 +169,7 @@ export default function MapView({ lines, colors, parts }: { lines: Line[]; color
   const { data: service } = usePoll<Service>("/api/service", 60_000);
   const showParked = useShowParked();
   const { data: stops } = useStops();
-  const { data: bikes } = usePoll<BikeStation[]>("/api/bikes", 60_000);
+  const { data: bikes, last: oldBikes } = useBikes();
   const arrivals: Arrivals = useArrivals(stopCode);
   const fav = useFavorites();
   const [layers, setLayers] = useState(saved.layers);
@@ -337,7 +338,8 @@ export default function MapView({ lines, colors, parts }: { lines: Line[]; color
                 name={`Arrêt ${nextTo.get(station.code)!.stop.nom}`} />
             </div>
           )}
-          <StationDetail key={station.code} s={station} all={bikes ?? []} to={(code) => href("carte", "velo", code)} />
+          {oldBikes ? <OfflineStation s={oldBikes.find((s) => s.code === station.code)!} />
+            : <StationDetail key={station.code} s={station} all={bikes ?? []} to={(code) => href("carte", "velo", code)} />}
         </Panel>
       )}
       {trip && (

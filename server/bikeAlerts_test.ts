@@ -40,7 +40,7 @@ function banc(...releves: [number, number][]) {
 const BACK = { code: "A", kind: "back" };
 const last = (min: number) => ({ code: "A", kind: "last", until: iso(min) });
 
-Deno.test("alerte vélo : un vélo revient, un seul envoi, effacée 5 min après", () => {
+Deno.test("alerte vélo : un vélo revient, un seul envoi, effacée 10 min après", () => {
   const b = banc([-60, 2], [-1, 0]);
   assertEquals(b.pose(0, BACK), undefined);
   assertEquals(b.examine(1), []);
@@ -49,7 +49,7 @@ Deno.test("alerte vélo : un vélo revient, un seul envoi, effacée 5 min après
   assertEquals(listBikeAlerts(b.db, 1, T0 + 3 * MIN), []); // elle ne compte plus
   b.releve(5, 4);
   assertEquals(b.examine(5), ["1 vélo à Madrid"]);
-  assertEquals([b.compte(), b.examine(9), b.compte()], [1, [], 0]);
+  assertEquals([b.compte(), b.examine(14), b.compte()], [1, [], 0]);
 });
 
 Deno.test("alerte vélo : le dernier vélo, ou la station vidée d'un coup", () => {
@@ -73,7 +73,7 @@ Deno.test("alerte vélo : fin, relevé trop vieux et appareil supprimé", () => 
   b.pose(0, BACK);
   b.releve(181, 3); // après les 3 h
   assertEquals([b.examine(181), b.compte()], [[], 1]);
-  assertEquals([b.examine(186), b.compte()], [[], 0]);
+  assertEquals([b.examine(191), b.compte()], [[], 0]);
 
   const c = banc([-1, 3]);
   c.pose(0, last(120));
