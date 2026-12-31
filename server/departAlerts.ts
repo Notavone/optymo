@@ -32,6 +32,7 @@ const STALE_MS = 3 * MIN; // flux des bus non lu depuis : plus de direct, comme 
 const EARLY_MS = 5 * MIN; // aucun bus n'a une telle avance : c'est un autre, pris pour celui-ci
 const LOST_MS = 15 * MIN; // après l'heure d'un bus jamais vu, plus rien à en dire
 const MOVED_MS = 10 * MIN; // une course renumérotée ou décalée par un nouvel horaire reste la même jusque-là
+const BIKES_STALE_MS = 10 * MIN; // comme /api/bikes : un relevé plus vieux ne dit plus rien
 const KEPT_MS = 5 * MIN; // après la fin : le temps que la dernière notification parte
 const START_MS = 3 * MIN; // au démarrage, attente de la première lecture des bus et des horaires (60 s si leur site ne répond pas)
 
@@ -39,14 +40,19 @@ const MAX_ALERTS = 10; // par appareil
 const MAX_WAY_MS = 2 * 60 * MIN; // d'un bout à l'autre d'un tronçon, à pied ou à vélo
 const MAX_AHEAD_MS = 31 * 24 * 60 * MIN;
 
-/** `note` : à ajouter aux deux alertes de départ. */
-export type Plan = Depart & { buses: Bus[]; note?: string };
+/** `note` : à ajouter aux deux alertes de départ. `dock` : station où prendre un vélo avant tout bus. */
+export type Plan = Depart & {
+  buses: Bus[];
+  note?: string;
+  dock?: { code: string; nom: string };
+};
 export type State = {
   prepared: boolean;
   left: number | null; // quand « Partez maintenant » a été envoyé
   announced: number | null; // dernière heure de passage annoncée du premier bus, par le site puis par nous
   lates: number;
   warned: boolean; // trajet dit compromis
+  dry?: boolean; // station dite vide ; à part de `warned`, qui ferait taire les alertes de bus raté
   over: number | null;
 };
 
@@ -126,14 +132,15 @@ const isWay = (x: unknown) =>
   Number.isInteger(x) && (x as number) >= 0 && (x as number) <= MAX_WAY_MS;
 /**
  * Départ demandé par le site, vérifié sur l'horaire officiel : seules ses durées de marche et de vélo sont crues, dans des
- * bornes. null s'il est invalide.
+ * bornes. null s'il est invalide. `db` : pour reconnaître la station de vélos ; inconnue, elle n'est pas surveillée.
  */
 export function planOf(
   tt: Timetable,
   body: unknown,
   now: number,
+  db: Db | null = null,
 ): Plan | null {
-  const { trip, start, lead, follows, buses } = (body ?? {}) as Partial<
+  const { trip, start, lead, follows, buses, dock } = (body ?? {}) as Partial<
     DepartRequest
   >;
   const leave = typeof start === "string" ? Date.parse(start) : NaN;
@@ -158,7 +165,17 @@ export function planOf(
   // Un bus peut avoir du retard, et l'on peut partir tôt vers une station de vélos qui se vide : pas l'inverse.
   const slack = out.length ? out[0].dep - leave - lead! : 0;
   if (slack < -NEAR_MS || (follows && slack > NEAR_MS)) return null;
-  return { trip, start: start!, lead: lead!, follows, buses: out };
+  const station = db && typeof dock === "string"
+    ? db.prepare("SELECT code, nom FROM bike_stations WHERE code = ?").get(dock)
+    : undefined;
+  return {
+    trip,
+    start: start!,
+    lead: lead!,
+    follows,
+    buses: out,
+    ...(station && { dock: station as Plan["dock"] }),
+  };
 }
 
 type Row = {
@@ -260,6 +277,7 @@ type Seen = {
 type Notice = Pick<Message, "title" | "body" | "expiresAt"> & {
   kind: string;
   code: string | null; // arrêt à ouvrir
+  dock?: string; // ou station de vélos
 };
 
 export const hour = (t: number) =>
@@ -276,8 +294,14 @@ const sourceOf = ({ live, stale }: Seen) =>
     ? "Horaire officiel : notre suivi en direct est en panne."
     : "Horaire officiel : nous ne voyons pas ce bus en direct.";
 
-/** Ce qu'il faut dire maintenant d'un départ ; met `s` à jour. */
-function step(plan: Plan, s: State, seen: Seen[], now: number): Notice[] {
+/** Ce qu'il faut dire maintenant d'un départ ; met `s` à jour. `bikes` : vélos à la station du départ, null sans relevé récent. */
+function step(
+  plan: Plan,
+  s: State,
+  seen: Seen[],
+  now: number,
+  bikes: number | null,
+): Notice[] {
   const out: Notice[] = [];
   const say = (
     kind: string,
@@ -317,13 +341,35 @@ function step(plan: Plan, s: State, seen: Seen[], now: number): Notice[] {
       : now > (x === first ? known : x.bus.dep) + LOST_MS;
   if (last ? ended(last) : now > leave + KEPT_MS) s.over = now;
 
+  const { dock } = plan;
+  if (
+    dock && bikes === 0 && !s.dry && s.left === null && s.over === null &&
+    now >= leave - PREPARE_MS
+  ) {
+    s.dry = true;
+    out.push({
+      kind: "sansvelo",
+      title: `Plus de vélo à ${dock.nom}`,
+      body:
+        "La station où commence votre trajet est vide. Touchez pour voir les stations proches.",
+      expiresAt: Math.max(leave, now) + KEPT_MS,
+      code: null,
+      dock: dock.code,
+    });
+  }
+  const stock = !dock || bikes === null
+    ? ""
+    : bikes
+    ? ` ${bikes} vélo${bikes > 1 ? "s" : ""} à ${dock.nom}.`
+    : ` Plus de vélo à ${dock.nom}.`;
+
   if (!first) {
     if (s.left === null && now >= leave && s.over === null) {
       s.left = now;
       say(
         "partez",
         "Partez maintenant",
-        "C'est l'heure de partir pour votre trajet.",
+        `C'est l'heure de partir pour votre trajet.${stock}`,
         leave + KEPT_MS,
       );
     } else if (!s.prepared && now >= leave - PREPARE_MS && now < leave) {
@@ -388,7 +434,7 @@ function step(plan: Plan, s: State, seen: Seen[], now: number): Notice[] {
       "Partez maintenant",
       `${ligne} à ${hour(dep)}, arrêt ${bus.from}${
         lead >= MIN / 2 ? `, à ${minutes(lead)} de chemin` : ""
-      }. ${sourceOf(first)}`,
+      }. ${sourceOf(first)}${stock}`,
       plan.follows ? dep - lead + MISSED_MS : leave + KEPT_MS,
     );
   } else if (first.unsure) {
@@ -448,6 +494,9 @@ export function createDepartWatch(db: Db, started = Date.now()) {
   const near = db.prepare("SELECT * FROM depart_alerts WHERE start < ?");
   const save = db.prepare(
     "UPDATE depart_alerts SET plan = ?, state = ? WHERE id = ?",
+  );
+  const lastBikes = db.prepare(
+    "SELECT available FROM bike_status WHERE station_code = ? AND fetched_at > ? ORDER BY fetched_at DESC LIMIT 1",
   );
   // Dernières prévisions des bus suivis : un relevé manquant ne doit pas ramener d'un coup à l'horaire. `sure` : la dernière
   // crue ; `jump` : depuis quand les nouvelles s'en écartent trop pour l'être tout de suite ; `used` : celle qui sert.
@@ -524,17 +573,27 @@ export function createDepartWatch(db: Db, started = Date.now()) {
           continue;
         }
         const seen = plan.buses.map(see);
-        const notices = step(plan, s, seen, now);
+        const bikes = plan.dock && lastBikes.get(
+          plan.dock.code,
+          new Date(now - BIKES_STALE_MS).toISOString(),
+        ) as { available: number } | undefined;
+        const notices = step(plan, s, seen, now, bikes?.available ?? null);
         // En file avant d'enregistrer : après un arrêt entre les deux, la même clé ne repart pas.
-        for (const { kind, code, ...n } of notices) {
+        for (const { kind, code, dock, ...n } of notices) {
           notify(db, { device: row.device_id }, {
             ...n,
             body: plan.note && /^p(reparez|artez)$/.test(kind)
               ? `${n.body} ${plan.note}`
               : n.body,
             key: `depart|${row.id}|${kind}`,
-            url: code ? `#/carte/arret/${encodeURIComponent(code)}` : "#/carte",
-            tag: `depart-${row.id}${kind === "rate" ? "-rate" : ""}`,
+            url: dock
+              ? `#/carte/velo/${encodeURIComponent(dock)}`
+              : code
+              ? `#/carte/arret/${encodeURIComponent(code)}`
+              : "#/carte",
+            tag: `depart-${row.id}${
+              kind === "rate" || kind === "sansvelo" ? "-rate" : ""
+            }`,
             urgency: "high",
           }, now);
         }

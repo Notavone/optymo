@@ -1,11 +1,13 @@
 import type { ReactNode } from "react";
+import { nearest } from "../../shared/bikes.ts";
 import type { BusLeg, Expected, Trip, TripLeg, Unsure } from "../../shared/trips.ts";
-import { time } from "../lib/api.ts";
+import { type BikeStation, time } from "../lib/api.ts";
+import { distance } from "../lib/places.ts";
 import { href } from "../lib/route.ts";
 import { dayOf, duration, FEW, isLive, minutes, tightness } from "../lib/trips.ts";
 import DepartAlert from "./DepartAlert.tsx";
 import { LegAlert } from "./GetOffAlert.tsx";
-import { type Colors, Icon, LineBadge, LiveMark, secondary, textLink } from "./ui.tsx";
+import { bikesText, type Colors, Icon, LineBadge, LiveMark, secondary, textLink } from "./ui.tsx";
 
 const when = (iso: string) => [dayOf(iso), time(iso)].filter(Boolean).join(" ");
 const meters = (m: number) => m < 1000 ? `${Math.round(m / 10) * 10} m` : `${(m / 1000).toLocaleString("fr-FR", { maximumFractionDigits: 1 })} km`;
@@ -61,7 +63,19 @@ function Bus({ leg, first, colors }: { leg: BusLeg; first: boolean; colors: Colo
   );
 }
 
-function Step({ leg, first, colors }: { leg: TripLeg; first: boolean; colors: Colors }) {
+/** Où aller si la station de départ se vide avant qu'on arrive. Le nombre est l'actuel : aucune heure n'est promise. */
+function PlanB({ of: { code, bikes }, all }: { of: { code: string; bikes: Expected }; all: BikeStation[] }) {
+  const s = all.find((x) => x.code === code);
+  if (!s || bikes.count === null || bikes.usual || bikes.count > FEW) return null;
+  const [next] = nearest(all, s, (x) => x !== s && (x.available ?? 0) >= 2);
+  return next && (
+    <p className="mt-1 text-sm">
+      {bikes.count ? "Si elle est vide" : "Vélos les plus proches"} : <a className={textLink} href={href("carte", "velo", next.s.code)}>{next.s.nom}</a>, à {distance(next.m)} à vol d'oiseau, {bikesText(next.s.available!)} en ce moment
+    </p>
+  );
+}
+
+function Step({ leg, first, colors, bikes }: { leg: TripLeg; first: boolean; colors: Colors; bikes: BikeStation[] }) {
   if (leg.kind === "bus") return <Bus leg={leg} first={first} colors={colors} />;
   const length = `${duration(leg)}, ${leg.approx ? "environ " : ""}${meters(leg.meters)}`;
   if (leg.kind === "bike") {
@@ -69,7 +83,11 @@ function Step({ leg, first, colors }: { leg: TripLeg; first: boolean; colors: Co
     return (
       <>
         <p className="flex items-center gap-2"><Icon name="velos" className="size-5 text-bien" /><span>Prendre un vélo à {station(leg.from)}</span></p>
-        <Count of={leg.from.bikes} one="vélo" many="vélos" />
+        {/* 0 : seulement un trajet partagé ou suivi, la recherche ne le proposerait plus. */}
+        {leg.from.bikes.count === 0 && !leg.from.bikes.usual
+          ? <Warning>Il n'y a plus de vélo à {leg.from.nom}</Warning>
+          : <Count of={leg.from.bikes} one="vélo" many="vélos" />}
+        <PlanB of={leg.from} all={bikes} />
         <p className="my-1 text-sm text-ardoise">{length}, prise et retour du vélo compris</p>
         <p>Le rendre à {station(leg.to)}</p>
         <Count of={leg.to.places} one="place" many="places" />
@@ -89,7 +107,7 @@ function Step({ leg, first, colors }: { leg: TripLeg; first: boolean; colors: Co
 }
 
 /** Étapes d'un trajet, dans le panneau de la carte. */
-export default function TripDetail({ trip, colors, onRepeat }: { trip: Trip; colors: Colors; onRepeat: () => void }) {
+export default function TripDetail({ trip, colors, bikes, onRepeat }: { trip: Trip; colors: Colors; bikes: BikeStation[]; onRepeat: () => void }) {
   const bus = trip.legs.findIndex((l) => l.kind === "bus");
   const parts = [trip.walk > 0 && `${minutes(trip.walk)} min à pied`, trip.bike > 0 && `${minutes(trip.bike)} min à vélo`].filter(Boolean);
   return (
@@ -104,7 +122,7 @@ export default function TripDetail({ trip, colors, onRepeat }: { trip: Trip; col
         {trip.legs.map((leg, i) => (
           <li key={i} className="grid grid-cols-[3.25rem_1fr] gap-3">
             <span className="pt-0.5 font-display font-bold tabular-nums">{time(leg.start)}</span>
-            <div className="border-l-2 border-trait pb-5 pl-4"><Step leg={leg} first={i === bus} colors={colors} /></div>
+            <div className="border-l-2 border-trait pb-5 pl-4"><Step leg={leg} first={i === bus} colors={colors} bikes={bikes} /></div>
           </li>
         ))}
         <li className="grid grid-cols-[3.25rem_1fr] gap-3">

@@ -116,6 +116,10 @@ export type TripAnswer = {
   timetable: boolean; // faux : aucun horaire de bus publié pour ce jour
 };
 
+/** « (3 vélos) », seulement si le nombre est connu et n'est pas l'habituel. */
+const stock = ({ count, usual }: Expected, one: string, many: string) =>
+  count === null || usual ? "" : ` (${count} ${count > 1 ? many : one})`;
+
 /** Ce qu'il y a à faire ensuite, et quand. null : plus rien avant l'arrivée. */
 export function nextStep(
   { legs }: Pick<Trip, "legs">,
@@ -133,8 +137,18 @@ export function nextStep(
     }
     if (l.kind === "bike") {
       return [
-        { at: l.start, text: `prendre un vélo à ${l.from.nom}` },
-        { at: l.end, text: `rendre le vélo à ${l.to.nom}` },
+        {
+          at: l.start,
+          text: `prendre un vélo à ${l.from.nom}${
+            stock(l.from.bikes, "vélo", "vélos")
+          }`,
+        },
+        {
+          at: l.end,
+          text: `rendre le vélo à ${l.to.nom}${
+            stock(l.to.places, "place annoncée", "places annoncées")
+          }`,
+        },
       ];
     }
     const verb = l.kind === "walk" ? "marcher" : "rouler";

@@ -100,7 +100,7 @@ function banc(db: Db = openDb(":memory:"), tt: Timetable | null = horaire()) {
       );
     },
     active(appareil: number, d = demande()) {
-      const plan = planOf(b.tt ?? horaire(), d, b.at);
+      const plan = planOf(b.tt ?? horaire(), d, b.at, db);
       assert(plan);
       assert(addDepart(db, appareil, plan, b.at, b.tt, d.seen));
     },
@@ -477,7 +477,13 @@ Deno.test("départ : un trajet falsifié est refusé", () => {
 
 Deno.test("departOf : chemin jusqu'au premier bus, entre deux bus, et vélo", () => {
   const leg = (kind: string, de: number, a: number, run?: unknown) =>
-    ({ kind, start: iso(h(8, de)), end: iso(h(8, a)), run }) as TripLeg;
+    ({
+      kind,
+      start: iso(h(8, de)),
+      end: iso(h(8, a)),
+      run,
+      from: { code: "st_v" },
+    }) as unknown as TripLeg;
   const trajet = (...legs: TripLeg[]) =>
     ({ id: "k", start: legs[0].start, legs }) as Trip;
   const { gap: _a, ...un } = PREMIER, { gap: _b, ...deux } = SECOND;
@@ -488,10 +494,14 @@ Deno.test("departOf : chemin jusqu'au premier bus, entre deux bus, et vélo", ()
     leg("bus", 36, 50, deux),
     leg("walk", 50, 55),
   ));
-  assertEquals(bus, { ...demande({ trip: "k" }), buses: [PREMIER, SECOND] });
+  assertEquals(bus, {
+    ...demande({ trip: "k" }),
+    dock: null,
+    buses: [PREMIER, SECOND],
+  });
   const velo = departOf(trajet(leg("walk", 0, 2), leg("bike", 2, 12)));
   assertEquals([velo.lead, velo.follows, velo.buses], [0, false, []]);
-  assertEquals(velo.seen, null);
+  assertEquals([velo.seen, velo.dock], [null, "st_v"]);
 
   // Le direct et la position de l'appareil bougent, pas les bus.
   assert(
@@ -651,4 +661,57 @@ Deno.test("départ : 300 alertes, dont 50 sur une course supprimée, vérifiées
   const [un, lu] = passe(h(7, 59)), [deux, relus] = passe(h(7, 59.25));
   console.log(`    ${un.toFixed(0)} ms, puis ${deux.toFixed(0)} ms`);
   assert(lu > 10_000 && relus < 1000, `${lu} puis ${relus} lectures`);
+});
+
+Deno.test("départ : station de vélos vide avant de partir, dite une fois ; sinon le nombre au départ", () => {
+  const sansBus = demande({
+    lead: 0,
+    follows: false,
+    seen: null,
+    buses: [],
+    dock: "st_v",
+  });
+  const essai = (d: DepartRequest, releves: [number, number][]) => {
+    const b = banc();
+    b.db.exec(
+      "INSERT INTO bike_stations (code, nom, lat, lng, capacity) VALUES ('st_v', 'Madrid', 0, 0, 20)",
+    );
+    b.active(b.appareil(), d);
+    const out: string[] = [];
+    for (const [min, n] of [...releves, [75, -1]]) {
+      out.push(...b.avance(h(7, min)).map(([, titre]) => titre));
+      if (n < 0) break;
+      b.db.prepare("INSERT INTO bike_status VALUES ('st_v', ?, ?, ?, 20)")
+        .run(iso(h(7, min)), iso(h(7, min)), n);
+    }
+    return { out, dernier: b.textes.at(-1) };
+  };
+  // Départ à 8 h 10. Vide à 7 h 55, encore vide à 8 h 2 ; vélo en main au départ.
+  assertEquals(essai(sansBus, [[55, 0], [62, 0], [66, 3]]), {
+    out: [
+      "Plus de vélo à Madrid",
+      "Préparez-vous : départ dans 10 min",
+      "Partez maintenant",
+    ],
+    dernier: "C'est l'heure de partir pour votre trajet. 3 vélos à Madrid.",
+  });
+  // Relevé trop vieux au départ, ou ancien site sans la station : rien à en dire.
+  for (
+    const [d, r] of [[sansBus, [[45, 0]]], [{ ...sansBus, dock: undefined }, [[
+      58,
+      0,
+    ]]]] as [DepartRequest, [number, number][]][]
+  ) {
+    assertEquals(essai(d, r), {
+      out: ["Préparez-vous : départ dans 10 min", "Partez maintenant"],
+      dernier: "C'est l'heure de partir pour votre trajet.",
+    });
+  }
+  // Avec un bus ensuite, l'alerte du bus suit son cours.
+  const avecBus = demande({ follows: false, dock: "st_v" });
+  assertEquals(essai(avecBus, [[58, 0]]).out, [
+    "Plus de vélo à Madrid",
+    "Préparez-vous : départ dans 10 min",
+    "Partez maintenant",
+  ]);
 });

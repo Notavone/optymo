@@ -43,7 +43,9 @@ Deno.test("nextStep : l'étape suivante d'un trajet suivi", () => {
   assertEquals(text(11), "ligne 1 vers Valdoie, à Gare");
   assertEquals(text(13), "ligne 1 vers Valdoie, à Gare"); // à l'arrêt
   assertEquals(text(16), "descendre à Clemenceau");
-  assertEquals(text(21), "prendre un vélo à A");
-  assertEquals(text(25), "rendre le vélo à B");
+  assertEquals(text(21), "prendre un vélo à A (5 vélos)");
+  assertEquals(text(25), "rendre le vélo à B (5 places annoncées)");
   assertEquals(text(31), undefined);
+  known.usual = true; // d'habitude seulement : aucun nombre
+  assertEquals(text(21), "prendre un vélo à A");
 });

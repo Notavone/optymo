@@ -277,7 +277,12 @@ export type BikeTable = {
   nowFrom: number;
   stations: Map<
     string,
-    { capacity: number | null; usualFrom: number; counts: (number | null)[] }
+    {
+      capacity: number | null;
+      over: boolean; // elle accepte des vélos au-delà de ses places annoncées
+      usualFrom: number;
+      counts: (number | null)[];
+    }
   >;
 };
 
@@ -374,7 +379,9 @@ export function trips(
     pied: has.has("pied"),
     maxBuses: q.maxTransfers + 1,
     bikes: (station, t) => count(station, t).count !== 0,
-    places: (station, t) => places(station, t).count !== 0,
+    places: (station, t) =>
+      !!bikes.stations.get(stations[station].code)?.over ||
+      places(station, t).count !== 0,
     wheelchair: q.wheelchair ? tt.stops.map((x) => x.accessible) : undefined,
     unverified: q.wheelchair ? (p) => !spotOf(p).verified : undefined,
   };

@@ -1226,6 +1226,7 @@ function bikeTable(from: number, until: number): BikeTable {
           (s.available === null ? BIKE_UNKNOWN_MS : BIKE_NOW_MS);
         return [s.code, {
           capacity: s.capacity,
+          over: !!counts?.over.includes(s.code),
           usualFrom,
           counts: Array.from({ length: n }, (_, i) => {
             const t = start + i * BIKE_STEP_MS;
@@ -1755,7 +1756,7 @@ app.post(
   "/api/depart-alerts",
   departRoute((device, req) => {
     if (!vapid || !timetable) return 503;
-    const now = Date.now(), plan = planOf(timetable, req.body, now);
+    const now = Date.now(), plan = planOf(timetable, req.body, now, db);
     if (!plan) return 400;
     if (Date.parse(plan.start) <= now) return 409; // déjà parti
     if (!addDepart(db, device, plan, now, timetable, req.body.seen)) return 429;

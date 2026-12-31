@@ -316,7 +316,7 @@ export function createRepeatWatch(
     /** Vérifié sur l'horaire, comme une demande du site ; null si le worker n'a pas encore le même. */
     const planned = (trip: Trip): Plan | null => {
       const tt = timetable();
-      const p = tt && planOf(tt, departOf(trip), clock());
+      const p = tt && planOf(tt, departOf(trip), clock(), db);
       return p && {
         ...p,
         ...(trip.legs.some((l) => l.unsure) &&
@@ -326,6 +326,9 @@ export function createRepeatWatch(
     const give = (device: number, depart: Plan) =>
       addDepart(db, device, depart, clock(), timetable(), null, row.id);
 
+    /** Bus raté, ou station de vélos vide : chercher un autre trajet. */
+    const failed = (a: { state: AlertState }) => a.state.warned || a.state.dry;
+
     if (s.depart) {
       const start = Date.parse(s.depart.start);
       const given = alerts();
@@ -333,7 +336,7 @@ export function createRepeatWatch(
       if (
         given.some((a) => a.state.left !== null) ||
         (given.length
-          ? given.every((a) => a.state.over !== null && !a.state.warned)
+          ? given.every((a) => a.state.over !== null && !failed(a))
           : now >= start)
       ) return finish();
       // Un appareil connecté depuis reçoit l'alerte ; celui où elle a été annulée, non.
@@ -348,7 +351,7 @@ export function createRepeatWatch(
         });
         row = one.get(row.id) as Row;
       }
-      if (!given.some((a) => a.state.warned) || now < s.retry || !from || !to) {
+      if (!given.some(failed) || now < s.retry || !from || !to) {
         return;
       }
       let trip = await find(s.at, plan.arriveBy);
@@ -356,7 +359,12 @@ export function createRepeatWatch(
       if (trip === undefined && plan.arriveBy) trip = await find(now, false);
       if (trip === null) return;
       const depart = trip && planned(trip);
-      if (!depart || sameDepart(depart, s.depart)) {
+      // `sameDepart` ne regarde que les bus : la station compte ici, puisqu'elle peut être ce qui manque.
+      if (
+        !depart ||
+        sameDepart(depart, s.depart) &&
+          depart.dock?.code === s.depart.dock?.code
+      ) {
         s.retry = now + RETRY_MS;
         return next(now);
       }
@@ -366,6 +374,16 @@ export function createRepeatWatch(
       const lost = old
         ? `Votre trajet prévu avec la ligne ${old.ligne} de ${hour(old.dep)}`
         : "Votre trajet prévu";
+      const dry = s.depart.dock && !waits.some((a) => a.state.warned)
+        ? `Plus de vélo à ${s.depart.dock.nom}.`
+        : null;
+      const take = [
+        depart.dock && `un vélo à ${depart.dock.nom}`,
+        bus &&
+        `la ligne ${bus.ligne} vers ${bus.course} à ${
+          hour(bus.dep)
+        }, arrêt ${bus.from}`,
+      ].filter(Boolean).join(", puis ");
       together(() => {
         for (const a of waits) {
           db.prepare("DELETE FROM depart_alerts WHERE id = ?").run(a.id);
@@ -375,16 +393,14 @@ export function createRepeatWatch(
             key: `depart|${id}|change`, // effacée avec l'alerte
             title: `Nouveau départ à ${hour(Date.parse(depart.start))}`,
             body: [
-              `${lost} n'est plus possible.`,
-              bus
-                ? `Prenez la ligne ${bus.ligne} vers ${bus.course} à ${
-                  hour(bus.dep)
-                }, arrêt ${bus.from}.`
-                : "Le nouveau se fait sans bus.",
+              dry ?? `${lost} n'est plus possible.`,
+              take ? `Prenez ${take}.` : "Le nouveau se fait sans bus.",
               `Arrivée vers ${hour(Date.parse(trip!.end))}.`,
               ...(depart.note ? [depart.note] : []),
             ].join(" "),
-            url: bus?.code
+            url: depart.dock
+              ? `#/carte/velo/${encodeURIComponent(depart.dock.code)}`
+              : bus?.code
               ? `#/carte/arret/${encodeURIComponent(bus.code)}`
               : "#/carte",
             tag: `depart-${a.id}-rate`, // à la place de « vous risquez de rater votre bus »

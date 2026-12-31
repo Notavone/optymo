@@ -815,3 +815,38 @@ Deno.test("trajet régulier : chacun les siens, et refusé si la page est resté
   assert(!isFor(basile, { username: "alice", ...trajet() }));
   assert(!isFor(basile, trajet()));
 });
+
+Deno.test("trajet régulier : station de vélos vide, le même bus est proposé depuis une autre station", async () => {
+  const b = banc("2026-12-23T07:30");
+  b.appareil("x");
+  b.db.exec(
+    "INSERT INTO bike_stations (code, nom, lat, lng) VALUES ('A', 'Madrid', 0, 0), ('B', 'Kennedy', 0, 0)",
+  );
+  const depuis = (code: string) => (x: Trip[]) =>
+    x.map((y) => ({
+      ...y,
+      legs: [
+        { ...y.legs[0], kind: "bike", from: { code, nom: "" } } as TripLeg,
+        ...y.legs.slice(1),
+      ],
+    }));
+  b.retouche = depuis("A");
+  b.enregistre();
+  await b.avance("2026-12-23T07:58");
+  const at = iso(t("2026-12-23T07:58"));
+  b.db.prepare("INSERT INTO bike_status VALUES ('A', ?, ?, 0, 10)").run(at, at);
+  b.retouche = depuis("B");
+  const titres = (await b.avance("2026-12-23T08:12")).map((x) => x[2]);
+  // En un seul message : l'alerte remplacée emporte le sien.
+  assertEquals(titres.filter((x) => /vélo|Nouveau/.test(x)), [
+    "Nouveau départ à 08:10",
+  ]);
+  const { body, url } = b.db.prepare(
+    "SELECT body, url FROM notifications WHERE key LIKE '%change'",
+  ).get() as { body: string; url: string };
+  assertEquals(
+    body,
+    "Plus de vélo à Madrid. Prenez un vélo à Kennedy, puis la ligne 1 vers Valdoie à 08:20, arrêt République. Arrivée vers 08:30.",
+  );
+  assertEquals(url, "#/carte/velo/B");
+});
