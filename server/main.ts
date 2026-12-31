@@ -20,6 +20,12 @@ import {
 } from "./accounts.ts";
 import { withOptymo } from "../shared/accuracy.ts";
 import { confidenceAt } from "./backtest.ts";
+import {
+  addBikeAlert,
+  checkBikeAlerts,
+  listBikeAlerts,
+  removeBikeAlert,
+} from "./bikeAlerts.ts";
 import { listDefects, reportDefect, voteDefect } from "./bikeDefects.ts";
 import {
   type BikeSeries,
@@ -1767,6 +1773,28 @@ app.delete(
   "/api/depart-alerts",
   departRoute((device, req) => removeDepart(db, device, req.body.id)),
 );
+// Alertes d'une station de vélos (bikeAlerts.ts), sur le même modèle.
+const bikeAlertRoute =
+  (change: (device: number, req: express.Request) => number | void) =>
+  (req: express.Request, res: express.Response) => {
+    const device = deviceOf(db, req.body);
+    const error = device ? change(device.id, req) : 404;
+    if (error) {
+      return void res.status(error).json({ error: "alerte impossible" });
+    }
+    res.json(listBikeAlerts(db, device!.id, Date.now()));
+  };
+app.post("/api/bike-alerts/list", bikeAlertRoute(() => {}));
+app.post(
+  "/api/bike-alerts",
+  bikeAlertRoute((device, req) =>
+    vapid ? addBikeAlert(db, device, req.body, Date.now()) : 503
+  ),
+);
+app.delete(
+  "/api/bike-alerts",
+  bikeAlertRoute((device, req) => removeBikeAlert(db, device, req.body.id)),
+);
 const watchDeparts = createDepartWatch(db);
 function checkDeparts() {
   try {
@@ -1783,6 +1811,11 @@ const watchRepeats = createRepeatWatch(db, () => timetable, async (q, now) => {
 });
 setInterval(() => {
   checkDeparts();
+  try {
+    checkBikeAlerts(db);
+  } catch (e) {
+    console.error("alertes vélos :", (e as Error).message);
+  }
   if (vapid) watchRepeats();
 }, 15_000);
 // Alertes de descente (getOffAlerts.ts), liées à l'appareil. Lignes urbaines seulement : les suburbaines passent deux fois à

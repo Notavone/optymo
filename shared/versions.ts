@@ -124,6 +124,7 @@ const CHANGES: Change[] = [
   { type: "ajout", date: "2026-12-31", text: "Défauts des vélos : consigne et téléphone d'Optymo, alerte sur les freins et le verrouillage, précisions, réponse modifiable et défaut revenu" },
   { type: "correction", date: "2026-12-31", text: "Vélos : nombres lus dans le flux officiel d'Optymo, toutes les stations d'un coup" },
   { type: "ajout", date: "2026-12-31", text: "Trajets à vélo : une autre station si la vôtre se vide, le nombre de vélos et de places dans le rappel, et l'alerte de départ prévient quand il n'y a plus de vélo" },
+  { type: "ajout", date: "2026-12-31", text: "Alertes d'une station de vélos : quand un vélo y revient, ou quand il n'en reste qu'un" },
 ];
 
 /** Toutes les versions, la plus récente d'abord. */

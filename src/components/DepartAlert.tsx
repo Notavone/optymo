@@ -7,7 +7,6 @@ import { href } from "../lib/route.ts";
 import { dayOf } from "../lib/trips.ts";
 import { Icon, secondary, textLink } from "./ui.tsx";
 
-const API = "/api/depart-alerts";
 const failure = (e: unknown) => {
   const status = e instanceof HttpError ? e.status : 0;
   return status === 400 || status === 409 ? "Ce trajet n'est plus valable. Actualisez-le, puis réessayez."
@@ -16,10 +15,10 @@ const failure = (e: unknown) => {
     : "Cela n'a pas marché. Vérifiez votre connexion, puis réessayez.";
 };
 
-/** Les alertes de départ de cet appareil, relues quand `key` change, et de quoi les changer. */
-export function useAlerts(key?: string) {
+/** Les alertes de cet appareil sur la route `api`, relues quand `key` change, et de quoi les changer. */
+export function useDeviceAlerts<T>(api: string, failure: (e: unknown) => string, key?: string) {
   const state = useNotifications();
-  const [alerts, setAlerts] = useState<ActiveDepart[]>([]);
+  const [alerts, setAlerts] = useState<T[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const latest = useRef(0); // une lecture partie avant un clic ne doit pas en effacer le résultat
@@ -28,12 +27,12 @@ export function useAlerts(key?: string) {
     const n = ++latest.current;
     setError(null);
     deviceEndpoint()
-      .then((endpoint) => endpoint ? postJson<ActiveDepart[]>(`${API}/list`, { endpoint }) : [])
+      .then((endpoint) => endpoint ? postJson<T[]>(`${api}/list`, { endpoint }) : [])
       .then((list) => { if (n === latest.current) setAlerts(list); })
       .catch(() => {}); // sans réseau, ou appareil inconnu du serveur
   }, [key, state]);
 
-  const run = (job: () => Promise<ActiveDepart[]>) => {
+  const run = (job: () => Promise<T[]>) => {
     setBusy(true);
     setError(null);
     job().then((list) => { latest.current++; setAlerts(list); }).catch((e) => setError(failure(e))).finally(() => setBusy(false));
@@ -41,10 +40,17 @@ export function useAlerts(key?: string) {
   const cancel = (id: number) =>
     run(async () => {
       const endpoint = await deviceEndpoint();
-      return endpoint ? postJson<ActiveDepart[]>(API, { endpoint, id }, "DELETE") : [];
+      return endpoint ? postJson<T[]>(api, { endpoint, id }, "DELETE") : [];
     });
-  return { state, alerts, busy, error, run, cancel };
+  /** À appeler droit dans le clic : Safari n'accepte la demande que là. */
+  const add = (body: object) =>
+    run(async () => {
+      const endpoint = await ensureDevice();
+      return endpoint ? postJson<T[]>(api, { endpoint, ...body }) : alerts;
+    });
+  return { state, alerts, busy, error, add, cancel };
 }
+export const useAlerts = (key?: string) => useDeviceAlerts<ActiveDepart>("/api/depart-alerts", failure, key);
 export const when = (t: string | number) => {
   const iso = new Date(t).toISOString();
   return [dayOf(iso), time(iso)].filter(Boolean).join(" ");
@@ -52,7 +58,7 @@ export const when = (t: string | number) => {
 
 /** « Me prévenir » : notifications avant le départ de ce trajet, sur cet appareil. */
 export default function DepartAlert({ trip }: { trip: Trip }) {
-  const { state, alerts, busy, error, run, cancel } = useAlerts(trip.id);
+  const { state, alerts, busy, error, add, cancel } = useAlerts(trip.id);
   const now = useNow();
   const depart = departOf(trip);
   const on = alerts.find((a) => sameDepart(a, depart));
@@ -60,12 +66,6 @@ export default function DepartAlert({ trip }: { trip: Trip }) {
   const start = on?.follows && depart.follows ? Date.parse(trip.start) + depart.lead - on.lead : Date.parse((on ?? trip).start);
   const left = start - now;
   if (!on && (left < 60_000 || state === undefined || state === "unsupported")) return null;
-
-  const enable = () =>
-    run(async () => {
-      const endpoint = await ensureDevice(); // d'abord : Safari n'accepte la demande que dans le clic
-      return endpoint ? postJson<ActiveDepart[]>(API, { endpoint, ...depart }) : alerts;
-    });
 
   return (
     <div>
@@ -75,7 +75,7 @@ export default function DepartAlert({ trip }: { trip: Trip }) {
           <a className={textLink} href={href("compte")}>voir comment</a>.
         </p>
       ) : (
-        <button type="button" className={`${secondary} w-full`} disabled={busy} onClick={on ? () => cancel(on.id) : enable}>
+        <button type="button" className={`${secondary} w-full`} disabled={busy} onClick={on ? () => cancel(on.id) : () => add(depart)}>
           <Icon name={on ? "close" : "cloche"} />{on ? "Annuler l'alerte de départ" : "Me prévenir du départ"}
         </button>
       )}

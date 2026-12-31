@@ -62,3 +62,13 @@ const UNSAFE_PARTS = ["Frein", "Levier de frein", "Fourche", "Guidon"];
 export const isUnsafe = (label: string) =>
   UNSAFE.includes(label) ||
   UNSAFE_PARTS.includes(label.match(/^[^›]+ › ([^:]+) :/)?.[1] ?? "");
+
+/** Alertes d'une station (server/bikeAlerts.ts) : `back`, un vélo est revenu ; `last`, il n'en reste qu'un, ou plus. */
+export type BikeAlertKind = "back" | "last";
+export type ActiveBikeAlert = {
+  id: number;
+  code: string;
+  nom: string;
+  kind: BikeAlertKind;
+  until: string;
+};

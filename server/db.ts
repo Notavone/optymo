@@ -137,6 +137,15 @@ export function openDb(path = "data/optymo.db") {
     -- Ses notifications aussi : elles nomment les arrêts. Sans l'alerte, leur clé ne peut plus resservir.
     CREATE TRIGGER IF NOT EXISTS depart_alerts_forget AFTER DELETE ON depart_alerts
     BEGIN DELETE FROM notifications WHERE device_id = OLD.device_id AND key LIKE 'depart|' || OLD.id || '|%'; END;
+    -- Alertes d'une station de vélos (bikeAlerts.ts), effacées avec leurs notifications comme les alertes de départ.
+    CREATE TABLE IF NOT EXISTS bike_alerts (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, device_id INTEGER NOT NULL, station_code TEXT NOT NULL,
+      kind TEXT NOT NULL, until TEXT NOT NULL, sent_at TEXT
+    );
+    CREATE TRIGGER IF NOT EXISTS bike_alerts_device AFTER DELETE ON push_devices
+    BEGIN DELETE FROM bike_alerts WHERE device_id = OLD.id; END;
+    CREATE TRIGGER IF NOT EXISTS bike_alerts_forget AFTER DELETE ON bike_alerts
+    BEGIN DELETE FROM notifications WHERE device_id = OLD.device_id AND key = 'velo|' || OLD.id; END;
     -- Trajets réguliers (repeats.ts), données privées : plan = lieux, jours, heure et options, en JSON ; next_at = prochain
     -- examen, null en pause ; state = où en est le prochain départ, en JSON.
     CREATE TABLE IF NOT EXISTS repeats (

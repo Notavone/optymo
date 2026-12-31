@@ -1,6 +1,7 @@
 import { CartesianGrid, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { daySummary, freeDocks, lasting, nearest } from "../../shared/bikes.ts";
 import { type BikeForecast, type BikeStation, dateTime, time, useNow, usePoll } from "../lib/api.ts";
+import BikeAlert from "./BikeAlert.tsx";
 import { placeKey } from "../lib/places.ts";
 import { href } from "../lib/route.ts";
 import { bikeLevel, bikesText as bikes, docksText, Icon, Neighbour, secondary } from "./ui.tsx";
@@ -103,6 +104,7 @@ export default function StationDetail({ s, all, to }: { s: BikeStation; all: Bik
       </div>
 
       <Other s={s} all={all} to={to} />
+      <BikeAlert s={s} emptySince={data?.empty_since ?? null} />
 
       {error && <p className="text-vide" role="alert">Prévision indisponible. Nouvel essai dans une minute.</p>}
       {!data && !error && <p className="text-ardoise" role="status">Calcul de la prévision…</p>}

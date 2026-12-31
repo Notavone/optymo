@@ -1,10 +1,11 @@
+import { BIKE_ALERT, useBikeAlerts } from "./BikeAlert.tsx";
 import { useAlerts as useDeparts, when } from "./DepartAlert.tsx";
 import { STATE, useAlerts as useGetOffs } from "./GetOffAlert.tsx";
 import { card, secondary } from "./ui.tsx";
 
 /** « Mes rappels » de la page Compte : ceux posés à la main sur cet appareil, à annuler sans retrouver leur trajet. */
 export default function Reminders() {
-  const departs = useDeparts(), getOffs = useGetOffs();
+  const departs = useDeparts(), getOffs = useGetOffs(), bikes = useBikeAlerts();
   const items = [
     ...departs.alerts.filter((a) => !a.repeat).map(({ id, start, buses: [bus] }) => ({
       key: `depart-${id}`,
@@ -20,8 +21,15 @@ export default function Reminders() {
       busy: getOffs.busy,
       cancel: () => getOffs.cancel(a),
     })),
+    ...bikes.alerts.map((a) => ({
+      key: `velo-${a.id}`,
+      label: `${BIKE_ALERT[a.kind]} à ${a.nom}, jusqu'à ${when(a.until)}`,
+      note: null,
+      busy: bikes.busy,
+      cancel: () => bikes.cancel(a.id),
+    })),
   ];
-  const errors = [departs.error, getOffs.message?.text].filter(Boolean);
+  const errors = [departs.error, getOffs.message?.text, bikes.error].filter(Boolean);
   if (!items.length && !errors.length) return null;
   return (
     <section className={`${card} mt-4`} aria-labelledby="rappels">
