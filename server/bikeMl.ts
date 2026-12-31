@@ -141,17 +141,61 @@ export function trainBikeMl(obs: BikeObs[], ext: External, now: number): BikeMl 
   return { gbm: r.model, samples: y.length, validLoss: r.validLoss, baseLoss: r.baseLoss, trainedAt: now };
 }
 
+/** Ce qui est servi : les vélos actuels, les profils ou la correction ML. */
+export type Served = "now" | "model" | "ml";
+type Windows = ReturnType<typeof bikeBacktest>[];
+
+/**
+ * Le modèle à servir : une erreur moyenne sous celle de l'état actuel sur toutes les fenêtres, 100 prévisions au moins par
+ * fenêtre ; le ML doit aussi battre les profils. Sinon l'état actuel : fin décembre 2026, aucun modèle ne faisait mieux.
+ */
+export function serveOf(windows: Windows): Served {
+  const beats = (k: "model" | "ml") =>
+    windows.length > 0 && windows.every(({ overall: { [k]: r, persistence: p } }) => !!r && !!p && r.n >= 100 && r.mae < p.mae);
+  const mlWins = windows.every(({ ml, overall: { model: m, ml: l } }) => ml.trees > 0 && !!m && !!l && l.mae < m.mae);
+  return beats("ml") && mlWins ? "ml" : beats("model") ? "model" : "now";
+}
+
+/** Chances qu'il reste un vélo dans une heure : "station|vélos" -> part, et "*|vélos" pour toutes les stations. */
+export type BikeChance = Map<string, number>;
+export const CHANCE_MAX = 3; // au-delà, une station ne se vide presque jamais en une heure (moins de 1 % des cas)
+const CHANCE_MIN = 60; // min
+const CHANCE_WEIGHT = 20; // cas de toutes les stations ajoutés à ceux de la station
+
+export function trainBikeChance(obs: BikeObs[]): BikeChance {
+  const series = bikeSeries(obs), seen = new Map<string, { n: number; left: number }>();
+  for (const a of anchors(series, -Infinity, Infinity)) {
+    if (a.v < 1 || a.v > CHANCE_MAX) continue;
+    const later = valueAt(series.get(a.code), a.t + CHANCE_MIN * MIN);
+    if (Number.isNaN(later)) continue;
+    for (const k of [`${a.code}|${a.v}`, `*|${a.v}`]) {
+      const s = seen.get(k) ?? seen.set(k, { n: 0, left: 0 }).get(k)!;
+      s.n++, s.left += later > 0 ? 1 : 0;
+    }
+  }
+  return new Map([...seen].map(([k, s]) => {
+    const all = seen.get(`*|${k.split("|")[1]}`)!, p = all.left / all.n;
+    return [k, (s.left + CHANCE_WEIGHT * p) / (s.n + CHANCE_WEIGHT)];
+  }));
+}
+
+/** null à 0 vélo ou au-dessus de `CHANCE_MAX`, et sans historique. */
+export const chanceOf = (m: BikeChance, code: string, available: number) => m.get(`${code}|${available}`) ?? m.get(`*|${available}`) ?? null;
+
 const mae = (errs: number[]) => (errs.length ? errs.reduce((s, e) => s + Math.abs(e), 0) / errs.length : null);
 
 /**
  * Backtest vélos : profils et correction ML appris sur [from, split[, puis prévisions à +15/+30/+60 min depuis chaque point
  * de départ de [split, to[ dont l'issue est connue. Erreur = réel - prévu, en vélos ; `mae` = erreur absolue moyenne
  * (les vélos sont entiers : la médiane est souvent la même pour tous). `persistence` = l'état actuel, sans modèle.
+ * `chance` : erreur quadratique moyenne de « il reste un vélo dans une heure », selon l'état actuel (oui) et `trainBikeChance`,
+ * sur les seuls cas où elle est affichée (1 à 3 vélos).
  */
 export function bikeBacktest(obs: BikeObs[], ext: External, from: number, split: number, to: number) {
   const train = obs.filter((o) => o.t >= from && o.t < split);
   const m = trainBikeModel(train);
   const ml = trainBikeMl(train, ext, split);
+  const chances = trainBikeChance(train), chance = { n: 0, now: 0, table: 0 };
   const series = bikeSeries(obs.filter((o) => o.t >= from && o.t < to));
   const names = ["persistence", "model", "ml"] as const;
   const errs = new Map<string, Record<(typeof names)[number], number[]>>();
@@ -168,18 +212,25 @@ export function bikeBacktest(obs: BikeObs[], ext: External, from: number, split:
         model: forecastBikes(m, a.code, a.v, a.cap, a.t, minutes),
         ml: forecastBikesMl(ml, m, series, ext, a.code, a.v, a.cap, a.t, minutes),
       };
+      const p = minutes === CHANCE_MIN ? chanceOf(chances, a.code, a.v) : null;
+      if (p !== null) {
+        const left = actual > 0 ? 1 : 0;
+        chance.n++, chance.now += (1 - left) ** 2, chance.table += (p - left) ** 2;
+      }
       for (const n of names) add("all", n, actual - preds[n]), add(String(minutes), n, actual - preds[n]);
     }
   }
+  const near = (errs: number[]) => 100 * errs.filter((e) => Math.abs(e) <= 1).length / errs.length;
   const row = (key: string) => {
     const g = errs.get(key);
-    return { key, ...Object.fromEntries(names.map((n) => [n, g && g[n].length ? { ...summarize(g[n])!, mae: mae(g[n])! } : null])) } as
+    return { key, ...Object.fromEntries(names.map((n) => [n, g && g[n].length ? { ...summarize(g[n])!, mae: mae(g[n])!, within1: near(g[n]) } : null])) } as
       & { key: string }
-      & Record<(typeof names)[number], (ReturnType<typeof summarize> & { mae: number }) | null>;
+      & Record<(typeof names)[number], (ReturnType<typeof summarize> & { mae: number; within1: number }) | null>;
   };
   return {
     from: new Date(from).toISOString(), split: new Date(split).toISOString(), to: new Date(to).toISOString(),
     ml: { samples: ml.samples, trees: ml.gbm.trees.length },
+    chance: { n: chance.n, now: chance.now / chance.n, table: chance.table / chance.n }, // NaN sans aucun cas
     overall: row("all"),
     byHorizon: BIKE_HORIZONS.map((h) => row(String(h))),
   };

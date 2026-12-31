@@ -19,6 +19,12 @@ export function Docks({ s, className = "h-3" }: { s: BikeStation; className?: st
 
 const bikes = (n: number) => `${n} vélo${n > 1 ? "s" : ""}`;
 
+/** « 9 chances », sans jamais promettre 10 sur 10. */
+function chances(p: number) {
+  const n = Math.round(p * 10);
+  return n > 9 ? "plus de 9 chances" : `${n} chance${n > 1 ? "s" : ""}`;
+}
+
 const DAY = 24 * 3600_000;
 
 /** Relevés réels puis habitudes, sur un même axe de temps (ms). */
@@ -65,7 +71,10 @@ export default function StationDetail({ s }: { s: BikeStation }) {
 
       {error && <p className="text-vide" role="alert">Prévision indisponible. Nouvel essai dans une minute.</p>}
       {!data && !error && <p className="text-ardoise" role="status">Calcul de la prévision…</p>}
-      {data && data.forecasts.length > 0 && (
+      {data?.chance != null && data.served === "now" && (
+        <p>Dans 1 h : <b className="font-semibold">{chances(data.chance)} sur 10</b> qu'il reste un vélo.</p>
+      )}
+      {data && data.served !== "now" && data.forecasts.length > 0 && (
         <section>
           <h3 className="mb-2 text-lg">Vélos prévus</h3>
           <dl className="grid grid-cols-3 gap-2">

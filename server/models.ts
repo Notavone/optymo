@@ -1,5 +1,5 @@
 import { deserialize, serialize } from "node:v8";
-import { type BikeMl, emptyBikeMl } from "./bikeMl.ts";
+import { type BikeChance, type BikeMl, emptyBikeMl } from "./bikeMl.ts";
 import { type BikeModel, trainBikeModel } from "./bikePredictor.ts";
 import { emptyMl, type MlModel } from "./features.ts";
 import { emptyModel, type Model } from "./predictor.ts";
@@ -12,6 +12,7 @@ export type Models = {
   ml: MlModel;
   bikeModel: BikeModel;
   bikeMl: BikeMl;
+  bikeChance: BikeChance;
   at: string; // fin de l'entraînement, ISO
 };
 
@@ -36,6 +37,7 @@ export function loadModels(file = MODELS_FILE): Models {
     ml: { ...emptyMl(), ...saved.ml },
     bikeModel: { ...trainBikeModel([]), ...saved.bikeModel },
     bikeMl: { ...emptyBikeMl(), ...saved.bikeMl },
+    bikeChance: saved.bikeChance ?? new Map(),
     at: saved.at ?? new Date().toISOString(),
   };
 }

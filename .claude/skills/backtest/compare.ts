@@ -3,6 +3,7 @@
 // Avant = référence git (HEAD par défaut), après = fichiers de travail. Les deux lisent une copie figée de la base :
 // le collecteur écrit en continu, et deux backtests à la suite n'auraient pas les mêmes cas.
 // deno run --allow-read --allow-write --allow-run=git .claude/skills/backtest/compare.ts [réf git] [jours]
+// Vélos : --velos, mêmes fenêtres (validateBikeMl), puis l'état actuel contre l'habituel à 3, 6 et 12 h.
 // Bases simulées (server/simulate.ts) : --base=a.db,b.db, notées sur leur table `fenetres`, ou sur --fenetres=de/split/a,…
 import { existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -16,7 +17,10 @@ type Score = { n: number; median: number; p90: number; bias: number; within2: nu
 type Row = { key: string; model: Score; ml: Score; nn?: Score }; // nn : absent avant le 2026-12-25
 type Result = { overall: Row; byBucket: Row[] };
 type Fenetre = { nom: string; de: string; split: string; a: string };
-type Job = { dir: string; db: string; from: string; split: string; to: string };
+type Job = { dir: string; db: string; from: string; split: string; to: string; velos?: boolean };
+type BikeScore = { n: number; mae: number; bias: number } | null;
+type BikeRow = { key: string; persistence: BikeScore; model: BikeScore; ml: BikeScore };
+type BikeResult = { rows: BikeRow[]; far: { hours: number; now: number; usual: number }[]; chance?: { n: number; now: number; table: number } };
 
 const load = (dir: string, file: string) => import(pathToFileURL(join(dir, file)).href);
 
@@ -40,9 +44,36 @@ async function runJob({ dir, db, from, split, to }: Job): Promise<Result> {
   }
 }
 
+async function runBikeJob({ dir, db, from, split, to }: Job): Promise<BikeResult> {
+  const [{ bikeBacktest, bikeSeries, valueAt }, { loadBikeObs, trainBikeModel, profileAt }, { loadExternal }] = await Promise.all(
+    ["bikeMl.ts", "bikePredictor.ts", "external.ts"].map((f) => load(dir, f)),
+  );
+  const conn = new DatabaseSync(db, { readOnly: true });
+  try {
+    const [a, s, b] = [from, split, to].map(Date.parse), obs = loadBikeObs(conn, from) as { t: number }[];
+    const { overall, byHorizon, chance } = bikeBacktest(obs, loadExternal(conn, a), a, s, b);
+    // Les modèles ne sont validés que jusqu'à 1 h : au-delà, un trajet lit l'état actuel, puis l'habituel.
+    const m = trainBikeModel(obs.filter((o) => o.t < s)), series = bikeSeries(obs) as Map<string, { t: number[]; v: number[] }>;
+    const far = [3, 6, 12].map((hours) => {
+      let n = 0, now = 0, usual = 0;
+      for (const [code, x] of series) {
+        for (let t = s; t + hours * 3600_000 < b; t += 10 * 60_000) {
+          const v = valueAt(x, t), real = valueAt(x, t + hours * 3600_000), p = profileAt(m, code, t + hours * 3600_000);
+          if (Number.isNaN(v) || Number.isNaN(real) || p === null) continue;
+          n++, now += Math.abs(real - v), usual += Math.abs(real - p);
+        }
+      }
+      return { hours, now: now / n, usual: usual / n };
+    });
+    return { rows: [overall, ...byHorizon], far, chance };
+  } finally {
+    conn.close();
+  }
+}
+
 // Un worker par (version, fenêtre) : le backtest est synchrone, et les 6 sont indépendants.
-const inWorker = (job: Job) =>
-  new Promise<Result>((ok, ko) => {
+const inWorker = <T = Result>(job: Job) =>
+  new Promise<T>((ok, ko) => {
     const w = new Worker(import.meta.url, { type: "module" });
     w.onmessage = ({ data }) => (w.terminate(), ok(data));
     w.onerror = (e) => (e.preventDefault(), w.terminate(), ko(new Error(`${job.dir} : ${e.message}`)));
@@ -63,6 +94,28 @@ async function pool(jobs: Job[], n: number) {
     for (let k; (k = next++) < jobs.length;) out[k] = await inWorker(jobs[k]);
   }));
   return out;
+}
+
+/** Vélos : écart moyen de chaque méthode par échéance, avant → après, puis l'état actuel contre l'habituel. */
+async function mainBikes(dirs: string[], db: string, days: number) {
+  const conn = new DatabaseSync(db, { readOnly: true });
+  const { a, b } = conn.prepare("SELECT MIN(fetched_at) AS a, MAX(fetched_at) AS b FROM bike_status WHERE fetched_at > ?")
+    .get(new Date(Date.now() - days * 86_400_000).toISOString()) as { a: string | null; b: string | null };
+  conn.close();
+  if (!a || !b) throw new Error(`Aucun relevé de vélos sur ${days} jours`);
+  const at = (share: number) => new Date(Date.parse(a) + share * (Date.parse(b) - Date.parse(a))).toISOString();
+  const jobs = WINDOWS.map(([s, e]) => ({ db, from: a, split: at(s), to: at(e), velos: true }));
+  const [before, after] = await Promise.all(dirs.map((dir) => Promise.all(jobs.map((job) => inWorker<BikeResult>({ dir, ...job })))));
+  console.log(`Données : ${a} → ${b}\nÉcart moyen en vélos, avant → après`);
+  after.forEach((r, i) => {
+    r.rows.forEach((y, k) => {
+      const x = before[i].rows[k];
+      const cells = (["persistence", "model", "ml"] as const).map((m) => `${m} ${x[m]?.mae.toFixed(3) ?? "-"} → ${y[m]?.mae.toFixed(3) ?? "-"}`.padEnd(30));
+      console.log(`F${i + 1}`, (y.key === "all" ? "tous" : `${y.key} min`).padEnd(7), cells.join(" "), `n ${x.model?.n ?? 0} → ${y.model?.n ?? 0}`);
+    });
+    for (const { hours, now, usual } of r.far) console.log(`F${i + 1}`, `${hours} h`.padEnd(7), `état actuel ${now.toFixed(2)}, habituel ${usual.toFixed(2)}`);
+    if (r.chance) console.log(`F${i + 1}`, "chance ", `« il en restera » ${r.chance.now.toFixed(4)}, table ${r.chance.table.toFixed(4)} (n ${r.chance.n})`);
+  });
 }
 
 /** Bases simulées : p90 et médiane moyens par scénario (`nom`), un tirage par base. */
@@ -111,6 +164,7 @@ async function main(...args: string[]) {
     const { a, b } = copy.prepare("SELECT MIN(arrived_at) AS a, MAX(arrived_at) AS b FROM arrivals WHERE arrived_at > ?")
       .get(new Date(Date.now() - Number(days) * 86_400_000).toISOString()) as { a: string | null; b: string | null };
     copy.close();
+    if (args.includes("--velos")) return await mainBikes([beforeDir, afterDir], db, Number(days));
     if (!a || !b) throw new Error(`Aucun passage sur ${days} jours`);
 
     const at = (share: number) => new Date(Date.parse(a) + share * (Date.parse(b) - Date.parse(a))).toISOString();
@@ -138,5 +192,5 @@ async function main(...args: string[]) {
 }
 
 if ("DedicatedWorkerGlobalScope" in globalThis) {
-  self.onmessage = async ({ data }: MessageEvent<Job>) => self.postMessage(await runJob(data));
+  self.onmessage = async ({ data }: MessageEvent<Job>) => self.postMessage(await (data.velos ? runBikeJob : runJob)(data));
 } else await main(...Deno.args);

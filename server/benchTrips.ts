@@ -128,7 +128,7 @@ export async function engine() {
   const zip = await Deno.readFile("data/gtfs.zip");
   const worker = await import("./tripWorker.ts"); // ouvre data/optymo.db dès l'import : après le changement de dossier
   await worker.prepare(await parseGtfs(zip, shapesFromDb(db), stops));
-  const bikes = { from: 0, step: 900_000, usualFrom: 0, stations: new Map() };
+  const bikes = { from: 0, step: 900_000, nowFrom: 0, stations: new Map() };
   return ({ from, to, at, arriveBy }: Search, modes: TripMode[]) => {
     const t = instant(at), point = ([lat, lng]: number[]) => ({ lat, lng });
     return worker.trips(

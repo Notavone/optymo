@@ -26,11 +26,11 @@ function Access({ unsure }: { unsure?: Unsure[] }) {
   );
 }
 
-/** « 4 vélos prévus », « d'habitude 4 vélos »… En rouge s'il en reste peu. */
-function Count({ of: { count, usual }, one, many }: { of: Expected; one: string; many: string }) {
+/** « 4 vélos prévus », « 4 vélos en ce moment », « d'habitude 4 vélos »… En rouge s'il en reste peu. */
+function Count({ of: { count, usual, now }, one, many }: { of: Expected; one: string; many: string }) {
   if (count === null) return <p className="text-sm text-ardoise">Nombre de {many} inconnu</p>;
   const n = `${count} ${count > 1 ? many : one}`;
-  const text = usual ? `D'habitude ${n} à cette heure` : `${n} prévu${one === "place" ? "e" : ""}${count > 1 ? "s" : ""}`;
+  const text = usual ? `D'habitude ${n} à cette heure` : now ? `${n} en ce moment` : `${n} prévu${one === "place" ? "e" : ""}${count > 1 ? "s" : ""}`;
   return count <= FEW ? <Warning>{text}</Warning> : <p className="text-sm text-ardoise">{text}</p>;
 }
 

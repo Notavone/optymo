@@ -4,8 +4,11 @@ import {
   bikeBacktest,
   bikeFeatures,
   bikeSeries,
+  chanceOf,
   emptyBikeMl,
   forecastBikesMl,
+  serveOf,
+  trainBikeChance,
   valueAt,
 } from "./bikeMl.ts";
 import { trainBikeModel } from "./bikePredictor.ts";
@@ -335,6 +338,37 @@ Deno.test("bikeBacktest : station constante, toutes les prévisions exactes", ()
   for (const k of ["persistence", "model", "ml"] as const) {
     assertEquals(r.overall[k]!.mae, 0);
   }
+});
+
+Deno.test("serveOf : l'état actuel, sauf si un modèle fait mieux sur toutes les fenêtres", () => {
+  const w = (persistence: number, model: number, ml: number, n = 100) => {
+    const row = (mae: number) => ({ n, mae });
+    return {
+      ml: { trees: 1 },
+      overall: { persistence: row(persistence), model: row(model), ml: row(ml) },
+    } as unknown as ReturnType<typeof bikeBacktest>;
+  };
+  assertEquals(serveOf([]), "now");
+  assertEquals(serveOf([w(0.4, 0.6, 0.5), w(0.4, 0.6, 0.5)]), "now"); // le ML ne bat que les profils
+  assertEquals(serveOf([w(0.4, 0.3, 0.2), w(0.4, 0.3, 0.2)]), "ml");
+  assertEquals(serveOf([w(0.4, 0.3, 0.2), w(0.4, 0.3, 0.5)]), "model");
+  assertEquals(serveOf([w(0.4, 0.3, 0.2), w(0.4, 0.5, 0.5)]), "now");
+  assertEquals(serveOf([w(0.4, 0.3, 0.2, 99)]), "now");
+});
+
+Deno.test("trainBikeChance : part des cas où il reste un vélo une heure plus tard", () => {
+  const of = (code: string, f: (t: number) => number) =>
+    bikeObs(2, f).map((o) => ({ ...o, station_code: code }));
+  // A garde son vélo ; B se vide une heure après chaque retour, donc 1 vélo y annonce toujours 0.
+  const m = trainBikeChance([
+    ...of("A", () => 1),
+    ...of("B", (t) => (Math.floor(t / 3600_000) % 2 ? 0 : 1)),
+  ]);
+  const [a, b, unknown] = ["A", "B", "Z"].map((c) => chanceOf(m, c, 1)!);
+  assert(a > 0.95 && b < 0.2, `${a} ${b}`);
+  assert(b < unknown && unknown < a); // station jamais vue : celle de toutes les stations
+  assertEquals(chanceOf(m, "A", 0), null);
+  assertEquals(chanceOf(m, "A", 4), null);
 });
 
 Deno.test("trainBikeMl apprend une remontée régulière que les profils ignorent", () => {

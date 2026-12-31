@@ -21,7 +21,13 @@ import {
 import { withOptymo } from "../shared/accuracy.ts";
 import { confidenceAt } from "./backtest.ts";
 import { listDefects, reportDefect, voteDefect } from "./bikeDefects.ts";
-import { type BikeSeries, bikeSeries, forecastBikesMl } from "./bikeMl.ts";
+import {
+  type BikeSeries,
+  bikeSeries,
+  chanceOf,
+  forecastBikesMl,
+  type Served,
+} from "./bikeMl.ts";
 import { forecastBikes, loadBikeObs, profileAt } from "./bikePredictor.ts";
 import { alongAt, onPath, stopPosition } from "../shared/busTrack.ts";
 import {
@@ -218,10 +224,10 @@ setInterval(refreshCounts, 10 * 60_000);
 
 // Modèles relus de data/models.bin au démarrage, puis réentraînés chaque heure sur les 28 derniers jours (worker.ts).
 const TRAIN_DAYS = 28;
-let { model, ml, bikeModel, bikeMl, at: modelAt } = loadModels();
+let { model, ml, bikeModel, bikeMl, bikeChance, at: modelAt } = loadModels();
 const retrain = () =>
   inWorker<Models>("train", TRAIN_DAYS).then((r) => {
-    ({ model, ml, bikeModel, bikeMl, at: modelAt } = r);
+    ({ model, ml, bikeModel, bikeMl, bikeChance, at: modelAt } = r);
   }).catch((e) => console.error("entraînement :", e.message));
 setInterval(retrain, 3600_000);
 // Horaires théoriques (GTFS), rechargés après chaque lecture des tracés ; sans eux le modèle ignore seulement les attentes à l'horaire.
@@ -373,7 +379,7 @@ function mlStatus() {
     trainedAt: ml.trainedAt ? new Date(ml.trainedAt).toISOString() : null,
   };
 }
-// Vélos, même principe : toutes les 2 min, prévisions profils et ML à +15/+30/+60 min de chaque station, notées au
+// Vélos, même principe : toutes les 2 min, état actuel, prévisions profils et ML à +15/+30/+60 min de chaque station, notées au
 // relevé le plus proche de l'échéance (à ±3 min). Relevés des 70 dernières minutes : tendances du modèle ML.
 let bikeCtxCache: {
   at: number;
@@ -391,9 +397,9 @@ function bikeCtx() {
   }
   return bikeCtxCache;
 }
-type PendingBike = { code: string; due: number; model: number; ml: number };
+type PendingBike = { code: string; due: number } & Record<Served, number>;
 let pendingBikes: PendingBike[] = [];
-let bikeErrs: { at: number; model: number; ml: number }[] = [];
+let bikeErrs: ({ at: number } & Record<Served, number>)[] = [];
 const bikeStatusNear = db.prepare(`
   SELECT available FROM bike_status WHERE station_code = ? AND fetched_at BETWEEN ? AND ?
   ORDER BY abs(julianday(fetched_at) - julianday(?)) LIMIT 1`);
@@ -410,6 +416,7 @@ function trackBikes() {
     if (r) {
       bikeErrs.push({
         at: now,
+        now: Math.abs(r.available - p.now),
         model: Math.abs(r.available - p.model),
         ml: Math.abs(r.available - p.ml),
       });
@@ -417,7 +424,6 @@ function trackBikes() {
     return false;
   });
   bikeErrs = bikeErrs.filter((e) => e.at > now - 3600_000);
-  if (!bikeMl.gbm.trees.length) return;
   const { series, ext } = bikeCtx();
   for (const s of db.prepare(BIKES_SQL).all() as BikeRow[]) {
     if (s.available === null) continue;
@@ -425,6 +431,7 @@ function trackBikes() {
       pendingBikes.push({
         code: s.code,
         due: now + minutes * 60_000,
+        now: s.available,
         model: forecastBikes(
           bikeModel,
           s.code,
@@ -451,13 +458,21 @@ function trackBikes() {
 function bikeMlStatus() {
   const live = {
     n: bikeErrs.length,
+    now: mean(bikeErrs.map((e) => e.now)),
     model: mean(bikeErrs.map((e) => e.model)),
     ml: mean(bikeErrs.map((e) => e.ml)),
   };
-  const active = !!bikeMlValidation?.beats && bikeMl.gbm.trees.length > 0 &&
-    live.n >= 100 && live.ml < live.model;
+  // Servi seulement si la validation et la dernière heure le trouvent plus juste que l'état actuel (et, pour le ML, que les profils).
+  const best = bikeMlValidation?.serve ?? "now";
+  const served: Served = best !== "now" && live.n >= 100 &&
+      live[best] < live.now &&
+      (best === "model" ||
+        bikeMl.gbm.trees.length > 0 && live.ml < live.model)
+    ? best
+    : "now";
   return {
-    active,
+    active: served === "ml",
+    served,
     live,
     validation: bikeMlValidation,
     trees: bikeMl.gbm.trees.length,
@@ -471,13 +486,13 @@ function bikeMlStatus() {
 const alertLines = createLineAlerts(db, shapesByLine);
 let lineAlerts: LineAlert[] | null = null; // pas encore cherchées
 let service: ReturnType<typeof serviceState> | null = null; // pas encore cherché
-let mlActive = false, bikeMlActive = false;
+let mlActive = false, bikeServed: Served = "now";
 setInterval(() => {
   try {
     trackLive();
     mlActive = mlStatus().active;
     trackBikes();
-    bikeMlActive = bikeMlStatus().active;
+    bikeServed = bikeMlStatus().served;
     const now = Date.now();
     service = serviceState(shapesByLine, timetable, feedReads, now);
     lineAlerts = alertLines(
@@ -550,9 +565,14 @@ app.get("/api/bikes", (_, res) => {
   res.json(db.prepare(`${BIKES_SQL} ORDER BY s.nom`).all());
 });
 
-/** Vélos prévus à une station dont on a le dernier relevé. Le ML n'est appris que jusqu'à une heure. */
+/**
+ * Vélos prévus à une station dont on a le dernier relevé. Les modèles ne sont validés que jusqu'à une heure ; au-delà, l'état
+ * actuel : de 1 à 12 h, il se trompe moins que les profils (10 jours de décembre 2026).
+ */
 const bikesIn = (s: BikeRow, now: number, minutes: number) =>
-  bikeMlActive && minutes <= 60
+  bikeServed === "now" || minutes > 60
+    ? s.available!
+    : bikeServed === "ml"
     ? forecastBikesMl(
       bikeMl,
       bikeModel,
@@ -590,12 +610,17 @@ app.get("/api/bikes/:code/forecast", (req, res) => {
       capacity: s.capacity,
       updated_at: s.updated_at,
     },
-    // Correction ML seulement quand le garde-fou l'a validée (bikeMlStatus).
+    // Un modèle seulement quand le garde-fou l'a validé (bikeMlStatus), sinon l'état actuel.
     forecasts: s.available === null ? [] : [15, 30, 60].map((minutes) => ({
       minutes,
       available: bikesIn(s, now, minutes),
     })),
-    ml_active: bikeMlActive,
+    ml_active: bikeServed === "ml",
+    served: bikeServed,
+    // Chances qu'il reste un vélo dans une heure, de 1 à 3 vélos ; null si la table n'a pas fait ses preuves.
+    chance: s.available !== null && bikeMlValidation?.chance
+      ? chanceOf(bikeChance, s.code, s.available)
+      : null,
     history: db.prepare(
       "SELECT fetched_at AS at, available FROM bike_status WHERE station_code = ? AND fetched_at >= ? ORDER BY fetched_at",
     ).all(s.code, minutesAgo(24 * 60)),
@@ -1165,29 +1190,36 @@ function findLiveTrips(): Live[] {
   return [...trips.values()];
 }
 
-// Vélos prévus à chaque station de `from` à `until`, tous les quarts d'heure : prévision jusqu'à 3 h (supposé, à mesurer avec
-// plus d'historique), puis nombre habituel à cette heure. Station sans relevé récent : inconnu jusque-là.
-const BIKE_STEP_MS = 15 * 60_000, BIKE_FORECAST_MS = 3 * 3600_000;
+// Vélos prévus à chaque station de `from` à `until`, tous les quarts d'heure : `bikesIn` jusqu'à 12 h, puis nombre habituel à
+// cette heure (à 3 h, il se trompe de 3 vélos, contre 1,1 à 1,5 pour l'état actuel ; à 12 h, à peu près autant). Station sans
+// relevé récent : inconnu jusqu'à 3 h (supposé), puis habituel.
+const BIKE_STEP_MS = 15 * 60_000;
+const BIKE_NOW_MS = 12 * 3600_000, BIKE_UNKNOWN_MS = 3 * 3600_000;
 function bikeTable(from: number, until: number): BikeTable {
-  const now = Date.now(), usualFrom = now + BIKE_FORECAST_MS;
+  const now = Date.now();
   const start = Math.max(from, now);
   const n = Math.max(1, Math.ceil((until - start) / BIKE_STEP_MS) + 1);
   return {
     from: start,
     step: BIKE_STEP_MS,
-    usualFrom,
+    nowFrom: bikeServed === "now" ? now : now + 3600_000,
     stations: new Map(
-      (db.prepare(BIKES_SQL).all() as BikeRow[]).map((s) => [s.code, {
-        capacity: s.capacity,
-        counts: Array.from({ length: n }, (_, i) => {
-          const t = start + i * BIKE_STEP_MS;
-          return t >= usualFrom
-            ? profileAt(bikeModel, s.code, t)
-            : s.available === null
-            ? null
-            : bikesIn(s, now, (t - now) / 60_000);
-        }),
-      }]),
+      (db.prepare(BIKES_SQL).all() as BikeRow[]).map((s) => {
+        const usualFrom = now +
+          (s.available === null ? BIKE_UNKNOWN_MS : BIKE_NOW_MS);
+        return [s.code, {
+          capacity: s.capacity,
+          usualFrom,
+          counts: Array.from({ length: n }, (_, i) => {
+            const t = start + i * BIKE_STEP_MS;
+            return t >= usualFrom
+              ? profileAt(bikeModel, s.code, t)
+              : s.available === null
+              ? null
+              : bikesIn(s, now, (t - now) / 60_000);
+          }),
+        }];
+      }),
     ),
   };
 }

@@ -267,12 +267,18 @@ async function build() {
   };
 }
 
-/** Vélos prévus par station : `counts` à `from`, puis tous les `step` ms ; d'habitude (`usual`) à partir de `usualFrom`. */
+/**
+ * Vélos par station : `counts` à `from`, puis tous les `step` ms. Prévision d'un modèle jusqu'à `nowFrom`, puis vélos
+ * actuels, puis nombre habituel à partir de `usualFrom`.
+ */
 export type BikeTable = {
   from: number;
   step: number;
-  usualFrom: number;
-  stations: Map<string, { capacity: number | null; counts: (number | null)[] }>;
+  nowFrom: number;
+  stations: Map<
+    string,
+    { capacity: number | null; usualFrom: number; counts: (number | null)[] }
+  >;
 };
 
 const iso = (t: number) => new Date(t).toISOString();
@@ -324,18 +330,20 @@ export function trips(
     const n = i < 0 // trajet partagé, déjà fait
       ? null
       : b?.counts[Math.min(b.counts.length - 1, i)];
+    const usual = !!b && t >= b.usualFrom;
     return {
       count: n === null || n === undefined ? null : Math.round(n),
-      usual: t >= bikes.usualFrom,
+      usual,
+      ...(!usual && t >= bikes.nowFrom && { now: true }),
     };
   };
   const places = (station: number, t: number): Expected => {
-    const { count: n, usual } = count(station, t);
+    const { count: n, ...rest } = count(station, t);
     const { capacity } = bikes.stations.get(stations[station].code) ??
       { capacity: null };
     return {
       count: n === null || capacity === null ? null : Math.max(0, capacity - n),
-      usual,
+      ...rest,
     };
   };
 

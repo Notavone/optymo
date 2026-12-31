@@ -1,6 +1,6 @@
 import { type ReactNode, useState } from "react";
 import { Bar, BarChart, CartesianGrid, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { type Backtest, type BacktestRow, type BikeRowStats, dateTime, type Group, type Punctuality, type Stats, type Summary, usePoll } from "../lib/api.ts";
+import { type Backtest, type BacktestRow, type BikeRowStats, type BikeServed, dateTime, type Group, type Punctuality, type Stats, type Summary, usePoll } from "../lib/api.ts";
 import { card, Icon } from "../components/ui.tsx";
 import { VERSIONS } from "../../shared/versions.ts";
 
@@ -323,21 +323,35 @@ const BIKE_SERIES = [
   { key: "ml", label: "Habitudes + ML", color: ML },
 ] as const;
 
+const BIKE_VERDICT: Record<BikeServed, string> = {
+  now: "Le plus juste est de supposer que la station garde ses vélos : le site montre donc le nombre actuel, sans prévision.",
+  model: "Les habitudes de la station font mieux que son nombre actuel : le site s'en sert jusqu'à 1 h.",
+  ml: "Les habitudes corrigées par le ML font mieux que le nombre actuel : le site s'en sert jusqu'à 1 h.",
+};
+const SERIES_OF = { now: "persistence", model: "model", ml: "ml" } as const;
+
 /** Vélos : erreur moyenne des prévisions de vélos disponibles, sur la plus récente des 3 fenêtres de validation. */
 function BikeSection({ ml }: { ml: Stats["bikeMl"] }) {
   const w = ml.validation?.windows.at(-1);
   const rows: BikeRowStats[] = w ? [w.overall, ...w.byHorizon] : [];
+  const hour = w?.byHorizon.at(-1)?.[SERIES_OF[ml.served]];
   return (
     <section className={card}>
       <h3 className="text-xl">Prévision des vélos disponibles</h3>
       <p className="max-w-prose text-sm text-ardoise">
         Écart moyen, en vélos, entre la prévision et le nombre réellement disponible. Plus c'est bas, mieux c'est.
       </p>
+      {w && (
+        <p className="mt-3 max-w-prose">
+          <b className="font-semibold">{BIKE_VERDICT[ml.served]}</b>
+          {hour && ` Une heure plus tard, ce nombre est juste à 1 vélo près dans ${Math.round(hour.within1)} % des cas.`}
+        </p>
+      )}
       {!w ? <p className="mt-3 text-ardoise">Pas encore de validation.</p> : (
         <div className="mt-3 overflow-x-auto">
           <table className="w-full">
             <thead>
-              <tr><th className={th}>Échéance</th>{BIKE_SERIES.map((x) => <th key={x.key} className={th}>{x.label}</th>)}<th className={th}>Prévisions</th></tr>
+              <tr><th className={th}>Échéance</th>{BIKE_SERIES.map((x) => <th key={x.key} className={th}>{x.label}</th>)}<th className={th}>À 1 vélo près</th><th className={th}>Prévisions</th></tr>
             </thead>
             <tbody>
               {rows.map((r) => {
@@ -354,6 +368,7 @@ function BikeSection({ ml }: { ml: Stats["bikeMl"] }) {
                         </Best>
                       </td>
                     ))}
+                    <td className={td}>{r[SERIES_OF[ml.served]] ? `${Math.round(r[SERIES_OF[ml.served]]!.within1)} %` : "–"}</td>
                     <td className={`${td} text-ardoise`}>{r.model ? fmt(r.model.n) : "–"}</td>
                   </tr>
                 );
@@ -370,9 +385,8 @@ function BikeSection({ ml }: { ml: Stats["bikeMl"] }) {
           <li><b className="font-semibold">Habitudes + ML</b> corrige les habitudes selon la tendance récente, la météo et le calendrier.</li>
         </ul>
         <p className="mt-2 max-w-prose text-sm text-ardoise">
-          {ml.active
-            ? "La correction ML est utilisée en direct."
-            : "La correction ML n'est pas encore utilisée en direct : elle doit d'abord faire mieux que les habitudes sur 3 périodes de test et sur la dernière heure."}
+          Une méthode n'est utilisée en direct que si elle fait mieux que « Rien ne change » sur 3 périodes de test et sur la
+          dernière heure. « À 1 vélo près » : part des prévisions justes à 1 vélo près, avec la méthode utilisée.
           {w && ` Période de test : du ${dateTime(w.split)} au ${dateTime(w.to)}.`}
         </p>
       </details>

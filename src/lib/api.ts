@@ -23,9 +23,13 @@ export type BikeStation = {
   code: string; nom: string; lat: number; lng: number;
   available: number | null; capacity: number | null; updated_at: string | null;
 };
+/** D'où vient la prévision : les vélos actuels, les habitudes, ou les habitudes corrigées par le ML. */
+export type BikeServed = "now" | "model" | "ml";
 export type BikeForecast = {
   current: { available: number; capacity: number; updated_at: string } | null;
   forecasts: { minutes: number; available: number }[];
+  served: BikeServed;
+  chance: number | null; // chances (0 à 1) qu'il reste un vélo dans une heure, null si inconnues ou sans objet
   history: { at: string; available: number }[]; // relevés des dernières 24 h
   profile: { at: string; available: number | null }[];
 };
@@ -75,8 +79,8 @@ export type Stats = {
     validation: { at: string; beats: boolean } | null;
   };
   bikeMl: {
-    active: boolean; trees: number; samples: number; trainedAt: string | null;
-    live: { n: number; model: number; ml: number };
+    active: boolean; served: BikeServed; trees: number; samples: number; trainedAt: string | null;
+    live: { n: number; now: number; model: number; ml: number };
     validation: { at: string; beats: boolean; windows: BikeWindow[] } | null;
   };
   disruptions: { kind: string; label: string; lignes: string[] }[];
@@ -90,7 +94,7 @@ type NetworkState = "marche" | "arret" | "panne" | null;
 export type Service = { urb: NetworkState; sub: NetworkState };
 /** Perturbation confirmée en cours ; `link` : l'info sur le site d'Optymo, null pour une détection à nous. */
 export type LineAlert = { lignes: string[]; title: string; body: string; link: string | null };
-export type BikeSummary = { n: number; median: number; p90: number; bias: number; mae: number } | null;
+export type BikeSummary = { n: number; median: number; p90: number; bias: number; mae: number; within1: number } | null;
 export type BikeRowStats = { key: string; persistence: BikeSummary; model: BikeSummary; ml: BikeSummary };
 export type BikeWindow = { split: string; to: string; ml: { trees: number; samples: number }; overall: BikeRowStats; byHorizon: BikeRowStats[] };
 

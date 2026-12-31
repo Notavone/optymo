@@ -3,7 +3,7 @@
 // (API et collecte). Connexion SQLite à part : en WAL, ses lectures n'attendent pas les écritures du collecteur.
 import { matchSnapshot } from "../shared/accuracy.ts";
 import { backtest, bucketOf, firstIndex, parisHour, summarize as summary } from "./backtest.ts";
-import { bikeBacktest, trainBikeMl } from "./bikeMl.ts";
+import { bikeBacktest, serveOf, trainBikeChance, trainBikeMl } from "./bikeMl.ts";
 import { loadBikeObs, trainBikeModel } from "./bikePredictor.ts";
 import { shapesFromDb } from "./collector.ts";
 import { openDb } from "./db.ts";
@@ -35,6 +35,7 @@ export function train(days: number): Models {
     ml: trainMl(arrivals, shapes, timetable, ext, now),
     bikeModel,
     bikeMl: trainBikeMl(bikeObs, ext, now),
+    bikeChance: trainBikeChance(bikeObs),
     at: new Date().toISOString(),
   };
   try {
@@ -114,6 +115,7 @@ export function validateMl(days: number) {
 /**
  * Même validation pour les vélos (bikeMl.ts) : persistance, profils et ML sur 3 fenêtres disjointes. `beats` : erreur
  * absolue moyenne du ML inférieure à celle des profils sur les 3 fenêtres, avec 100 prévisions au moins par fenêtre.
+ * `serve` : ce qui bat l'état actuel, à servir ; `chance` : la table des chances bat « il en restera » sur les 3 fenêtres.
  */
 export function validateBikeMl(days: number) {
   const obs = loadBikeObs(db, minutesAgo(days * 1440));
@@ -121,7 +123,8 @@ export function validateBikeMl(days: number) {
   const a = obs[0].t, span = obs.at(-1)!.t - a, ext = loadExternal(db, a);
   const windows = ML_WINDOWS.map(([s, e]) => bikeBacktest(obs, ext, a, a + s * span, a + e * span));
   const beats = windows.every(({ ml, overall: { model: m, ml: l } }) => !!m && !!l && l.n >= 100 && ml.trees > 0 && l.mae < m.mae);
-  return { at: new Date().toISOString(), days, windows, beats };
+  const chance = windows.every((w) => w.chance.n >= 30 && w.chance.table < w.chance.now);
+  return { at: new Date().toISOString(), days, windows, beats, serve: serveOf(windows), chance };
 }
 
 // Erreur des estimations Optymo : arrivée réelle (détectée par GPS) - heure annoncée, sur les annonces faites entre

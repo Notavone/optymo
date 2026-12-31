@@ -73,8 +73,8 @@ type Street = {
   approx: boolean;
   unsure?: Unsure[];
 };
-/** Vélos ou places prévus à l'heure du passage, null si inconnus. `usual` : d'habitude à cette heure, trop loin pour une prévision. */
-export type Expected = { count: number | null; usual: boolean };
+/** Vélos ou places prévus à l'heure du passage, null si inconnus. `usual` : d'habitude à cette heure, trop loin pour une prévision. `now` : le nombre actuel, supposé inchangé. */
+export type Expected = { count: number | null; usual: boolean; now?: boolean };
 type Station = { nom: string; code: string };
 type Times = { start: string; end: string }; // ISO
 

@@ -115,6 +115,8 @@ const CHANGES: Change[] = [
   { type: "ajout", date: "2026-12-30", text: "Heures prévues par nous : des ondes les distinguent des horaires théoriques, avec leur score de confiance (part des prévisions justes à 2 min près)" },
   { type: "correction", date: "2026-12-31", text: "Annonces d'Optymo relevées toutes les minutes à chaque arrêt, au lieu de toutes les 2 min environ" },
   { type: "correction", date: "2026-12-31", text: "Vélos prévus : une station qui a plus de vélos que de places annoncées ne semble plus se vider toute seule" },
+  { type: "correction", date: "2026-12-31", text: "Vélos : le site montre le nombre actuel tant qu'aucune prévision ne fait mieux, et les trajets n'écartent plus une station encore garnie" },
+  { type: "ajout", date: "2026-12-31", text: "Station de vélos : les chances qu'il en reste un dans une heure, quand il n'y en a que quelques-uns" },
 ];
 
 /** Toutes les versions, la plus récente d'abord. */

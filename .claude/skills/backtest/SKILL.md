@@ -1,7 +1,7 @@
 ---
 name: backtest
-description: Compare the bus arrival model before and after a change, on one frozen copy of the data and the 3 test windows of validateMl. Use after changing predictor.ts, features.ts, ml.ts, nn.ts, accuracy.ts, timetable.ts or backtest.ts, and before claiming that a model change helps. Buses only, not bikes.
-argument-hint: "[git ref to compare with, default HEAD] [days, default 7] [--base=a.db,b.db]"
+description: Compare the bus arrival model before and after a change, on one frozen copy of the data and the 3 test windows of validateMl. Use after changing predictor.ts, features.ts, ml.ts, nn.ts, accuracy.ts, timetable.ts or backtest.ts, and before claiming that a model change helps. With --velos, compares the bike forecasts instead (after changing bikePredictor.ts or bikeMl.ts).
+argument-hint: "[git ref to compare with, default HEAD] [days, default 7] [--velos] [--base=a.db,b.db]"
 context: fork
 agent: runner
 ---
@@ -15,6 +15,8 @@ deno run --no-prompt --allow-read --allow-write --allow-run=git .claude/skills/b
 "Before" is the git ref, "after" is the working tree. The script reads a temporary copy of `data/optymo.db`, never writes to the real one, and deletes the copy at the end.
 
 With `--base=a.db,b.db` (databases written by `server/simulate.ts`, about 13 minutes for 65 of them: run it in the background), it scores both versions on the windows of each database's `fenetres` table, or on `--fenetres=from/split/to,…` (ISO dates), and prints the mean per scenario. The facts below then become: the scenarios where `p90` moves by more than 1 %, and any `n` shown.
+
+With `--velos`, it scores the bike forecasts (mean error in bikes) at 15, 30 and 60 min, then the current count against the usual one at 3, 6 and 12 h. The facts below then become: the rows where `model` or `ml` changes, any `n` that differs, and the rows where `model` or `ml` beats `persistence`.
 
 Return its whole output word for word, in a code block, then these facts only:
 
