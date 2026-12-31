@@ -17,7 +17,7 @@ function Get-Tunnel {
     Where-Object { $_.CommandLine -match '--url http://127\.0\.0\.1:(\d+) --logfile "([^"]+)"' } |
     ForEach-Object {
       $p = [int]$Matches[1]
-      $text = Get-Content $Matches[2] -Raw -Encoding UTF8 -ErrorAction SilentlyContinue
+      $text = [string](Get-Content $Matches[2] -Raw -Encoding UTF8 -ErrorAction SilentlyContinue) # vide juste après le lancement
       [pscustomobject]@{
         Id = $_.ProcessId
         Port = $p
