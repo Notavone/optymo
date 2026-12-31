@@ -44,8 +44,15 @@ export function profileAt(m: BikeModel, code: string, t: number): number | null 
 }
 
 /**
+ * Borne une prévision, au dixième : de 0 à la capacité, ou aux vélos déjà là s'ils la dépassent. On peut en poser plus que
+ * le nombre annoncé (jusqu'à 20 pour 10 places en décembre 2026) ; bornée à la capacité, la prévision en retirait aussitôt.
+ */
+export const within = (v: number, available: number, capacity: number) =>
+  Math.round(Math.min(Math.max(capacity, available), Math.max(0, v)) * 10) / 10;
+
+/**
  * Prévision à now + minutes : état actuel + variation habituelle du profil entre maintenant et l'échéance, lue au même
- * niveau (créneau, sinon heure tous jours) et apprise sur au moins 3 jours ; sinon l'état actuel. Bornée à [0, capacité].
+ * niveau (créneau, sinon heure tous jours) et apprise sur au moins 3 jours ; sinon l'état actuel. Bornée par `within`.
  * L'ancienne formule (profil + écart actuel amorti en 45 min) tirait vers des profils d'un seul jour, ou vers la médiane
  * de la station pour une heure jamais vue : sur 3 fenêtres de test, elle se trompait deux fois plus que l'état actuel.
  */
@@ -58,7 +65,7 @@ export function forecastBikes(m: BikeModel, code: string, available: number, cap
     v = available + p1 - p0;
     break;
   }
-  return Math.round(Math.min(capacity, Math.max(0, v)) * 10) / 10;
+  return within(v, available, capacity);
 }
 
 export function loadBikeObs(db: Db, from: string): BikeObs[] {

@@ -344,6 +344,7 @@ Deno.test("trainBikeModel : médiane par créneau, repli sur l'heure puis sur la
   assertEquals(forecastBikes(m, "A", 6, 20, now, 0), 6); // maintenant = état actuel
   assertEquals(forecastBikes(m, "A", 6, 20, now, 60), 14); // + variation habituelle de 8 h à 9 h (2 -> 10), vue 3 jours
   assertEquals(forecastBikes(m, "A", 12, 12, now, 60), 12); // jamais au-delà de la capacité
+  assertEquals(forecastBikes(m, "A", 16, 10, now, 60), 16); // sauf si la station la dépasse déjà : rien n'est retiré
   assertEquals(forecastBikes(m, "C", 3, 10, now, 30), 3); // sans historique : état actuel
   // Un seul jour connu : pas de variation fiable, état actuel.
   const one = trainBikeModel(

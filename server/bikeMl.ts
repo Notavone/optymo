@@ -1,4 +1,4 @@
-import { type BikeModel, type BikeObs, forecastBikes, profileAt, trainBikeModel } from "./bikePredictor.ts";
+import { type BikeModel, type BikeObs, forecastBikes, profileAt, trainBikeModel, within } from "./bikePredictor.ts";
 import { summarize } from "./backtest.ts";
 import type { External } from "./external.ts";
 import { parisTime } from "./features.ts";
@@ -97,12 +97,12 @@ export function bikeFeatures(m: BikeModel, series: BikeSeries, ext: External, co
 export type BikeMl = { gbm: Gbm; samples: number; validLoss: number | null; baseLoss: number | null; trainedAt: number };
 export const emptyBikeMl = (): BikeMl => ({ gbm: emptyGbm(), samples: 0, validLoss: null, baseLoss: null, trainedAt: 0 });
 
-/** Prévision corrigée (bornée à [0, capacité]) ; celle de bikePredictor.ts si le modèle ML est vide. */
+/** Prévision corrigée (bornée par `within`) ; celle de bikePredictor.ts si le modèle ML est vide. */
 export function forecastBikesMl(ml: BikeMl, m: BikeModel, series: BikeSeries, ext: External, code: string, available: number, cap: number, t: number, minutes: number) {
   const { base, x } = bikeFeatures(m, series, ext, code, available, cap, t, minutes);
   if (!ml.gbm.trees.length) return base;
   const corr = Math.max(-MAX_CORRECTION, Math.min(MAX_CORRECTION, predictGbm(ml.gbm, x)));
-  return Math.round(Math.min(cap, Math.max(0, base + corr * cap)) * 10) / 10;
+  return within(base + corr * cap, available, cap);
 }
 
 /** Points de départ (station, instant, vélos) espacés de 10 min par station, entre `from` et `to`. */
