@@ -113,9 +113,11 @@ Redémarrer le serveur, ouvrir `http://<ip>:8000/certificat.crt` sur l'iPhone po
 
 ## Sources des données
 
+Les licences, et celles des logiciels utilisés, sont sur la page Données du site.
+
 - [Optymo](https://www.optymo.fr) : positions des bus, passages, stations de vélos, infos trafic
 - [transport.data.gouv.fr](https://transport.data.gouv.fr) : horaires officiels (GTFS)
 - [OpenStreetMap](https://www.openstreetmap.org/copyright) : rues, chemins, lieux (commerces, écoles, services…) et fond de carte
-- [Géoplateforme de l'IGN](https://geoservices.ign.fr) : recherche d'adresses, et altitudes (BD ALTI) pour les montées des trajets
+- [Géoplateforme de l'IGN](https://geoservices.ign.fr) : recherche d'adresses, et altitudes (RGE ALTI) pour les montées des trajets
 - [Open-Meteo](https://open-meteo.com) : météo
 - [calendrier.api.gouv.fr](https://calendrier.api.gouv.fr) et [data.education.gouv.fr](https://data.education.gouv.fr) : jours fériés et vacances scolaires

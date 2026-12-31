@@ -1,4 +1,4 @@
-// Altitudes de la zone des rues (IGN, BD ALTI au pas de 25 m, Licence Ouverte), pour compter les montées des trajets à pied et à
+// Altitudes de la zone des rues (IGN, RGE ALTI lue au pas de 25 m, Licence Ouverte), pour compter les montées des trajets à pied et à
 // vélo. Une seule demande, gardée pour toujours : le relief ne change pas.
 
 const FILE = "data/altitudes.bil"; // float32 petit-boutiste, du nord au sud puis d'ouest en est

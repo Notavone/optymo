@@ -1,7 +1,7 @@
 import { type ReactNode, useState } from "react";
 import { Bar, BarChart, CartesianGrid, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { type Backtest, type BacktestRow, type BikeRowStats, type BikeServed, dateTime, type Group, type Punctuality, type Stats, type Summary, usePoll } from "../lib/api.ts";
-import { card, Icon } from "../components/ui.tsx";
+import { card, Icon, textLink } from "../components/ui.tsx";
 import { lasting } from "../../shared/bikes.ts";
 import { VERSIONS } from "../../shared/versions.ts";
 
@@ -629,6 +629,88 @@ function Collected({ stats }: { stats: Stats }) {
   );
 }
 
+const LICENCES = {
+  odbl: ["ODbL 1.0", "https://opendatacommons.org/licenses/odbl/1-0/"],
+  lo: ["Licence Ouverte 2.0", "https://github.com/etalab/licence-ouverte/blob/master/LO.md"],
+  ccby: ["CC BY 4.0", "https://creativecommons.org/licenses/by/4.0/deed.fr"],
+  optymo: ["Droits réservés, pas de licence ouverte", "https://www.optymo.fr/mentions-legales/"],
+  mit: ["MIT", "https://opensource.org/license/mit"],
+  bsd2: ["BSD 2-Clause", "https://opensource.org/license/bsd-2-clause"],
+  apache: ["Apache 2.0", "https://www.apache.org/licenses/LICENSE-2.0"],
+  mpl: ["MPL 2.0", "https://www.mozilla.org/MPL/2.0/"],
+  ofl: ["SIL OFL 1.1", "https://openfontlicense.org/open-font-license-official-text/"],
+  hippocratic: ["Hippocratic 2.1", "https://firstdonoharm.dev/version/2/1/license/"],
+} as const;
+type Credit = { name: string; url: string; owner: string; licence: keyof typeof LICENCES; use: string };
+
+// Mentions exigées par les licences : tout nouveau paquet ou toute nouvelle source s'ajoute ici.
+const SOURCES: Credit[] = [
+  { name: "Horaires du réseau Optymo", url: "https://transport.data.gouv.fr/datasets/arrets-circuits-et-horaires-du-reseau-optymo-de-belfort", owner: "Optymo - Belfort", licence: "odbl", use: "Horaires, arrêts et accessibilité" },
+  { name: "Vélos en libre-service Optymo", url: "https://transport.data.gouv.fr/datasets/optymo-velo-en-libre-service", owner: "Optymo - Belfort", licence: "odbl", use: "Stations, vélos et places" },
+  { name: "Site d'Optymo", url: "https://www.optymo.fr/", owner: "© Optymo", licence: "optymo", use: "Position des bus, annonces aux arrêts, tracés des lignes et infos trafic" },
+  { name: "OpenStreetMap", url: "https://www.openstreetmap.org/copyright", owner: "© les contributeurs d'OpenStreetMap", licence: "odbl", use: "Fond de carte, rues, chemins et lieux" },
+  { name: "Base Adresse Nationale", url: "https://www.data.gouv.fr/datasets/base-adresse-nationale", owner: "Base Adresse Nationale, par le géocodeur de l'IGN", licence: "lo", use: "Recherche d'adresses, interrogée en direct" },
+  { name: "RGE ALTI", url: "https://www.data.gouv.fr/datasets/rge-alti-r", owner: "IGN", licence: "lo", use: "Montées des trajets à pied et à vélo, altitudes téléchargées en décembre 2026" },
+  { name: "Jours fériés en France", url: "https://www.data.gouv.fr/datasets/jours-feries-en-france", owner: "data.gouv.fr", licence: "lo", use: "Prévisions, relus chaque jour" },
+  { name: "Le calendrier scolaire", url: "https://data.education.gouv.fr/explore/dataset/fr-en-calendrier-scolaire/", owner: "Ministère de l'Éducation nationale", licence: "lo", use: "Prévisions, relu chaque jour" },
+  { name: "Open-Meteo", url: "https://open-meteo.com/", owner: "Open-Meteo.com", licence: "ccby", use: "Météo de Belfort, combinée à nos relevés pour les prévisions" },
+];
+const SOFTWARE: Credit[] = [
+  { name: "React", url: "https://react.dev/", owner: "© Meta Platforms, Inc. et ses filiales", licence: "mit", use: "Affichage du site" },
+  { name: "Leaflet", url: "https://leafletjs.com/", owner: "© Volodymyr Agafonkin, CloudMade", licence: "bsd2", use: "Carte" },
+  { name: "React Leaflet", url: "https://react-leaflet.js.org/", owner: "© Paul Le Cam et contributeurs", licence: "hippocratic", use: "Carte" },
+  { name: "Recharts", url: "https://recharts.org/", owner: "© recharts", licence: "mit", use: "Graphiques" },
+  { name: "jsQR", url: "https://github.com/cozmo/jsQR", owner: "Auteurs de jsQR", licence: "apache", use: "Lecture du QR code des vélos" },
+  { name: "Tailwind CSS", url: "https://tailwindcss.com/", owner: "© Tailwind Labs, Inc.", licence: "mit", use: "Mise en forme" },
+  { name: "Barlow et Barlow Semi Condensed", url: "https://github.com/jpt/barlow", owner: "© 2017 The Barlow Project Authors", licence: "ofl", use: "Polices, fournies par Fontsource" },
+  { name: "Vite", url: "https://vite.dev/", owner: "© VoidZero Inc. et contributeurs", licence: "mit", use: "Construction du site" },
+  { name: "TypeScript", url: "https://www.typescriptlang.org/", owner: "© Microsoft Corporation", licence: "apache", use: "Construction du site" },
+  { name: "Deno", url: "https://deno.com/", owner: "© the Deno authors", licence: "mit", use: "Serveur" },
+  { name: "Express", url: "https://expressjs.com/", owner: "© TJ Holowaychuk, Roman Shtylman, Douglas Christopher Wilson", licence: "mit", use: "Serveur" },
+  { name: "web-push", url: "https://github.com/web-push-libs/web-push", owner: "© Marco Castelluccio", licence: "mpl", use: "Notifications" },
+];
+
+function Credits({ list }: { list: Credit[] }) {
+  return (
+    <ul className="my-3 grid gap-x-8 sm:grid-cols-2">
+      {list.map((c) => {
+        const [licence, url] = LICENCES[c.licence];
+        return (
+          <li key={c.name} className="border-t border-trait py-2">
+            <a className={textLink} href={c.url}>{c.name}</a>
+            <p className="text-sm">{c.use}.</p>
+            <p className="text-sm text-ardoise">{c.owner} · <a className={textLink} href={url}>{licence}</a></p>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+function CreditsSection() {
+  return (
+    <section className={card}>
+      <h3 className="text-xl">Sources et licences</h3>
+      <p className="max-w-prose text-ardoise">
+        Données d'Optymo, d'OpenStreetMap, de l'IGN, de la Base Adresse Nationale, de data.gouv.fr, du ministère de l'Éducation nationale et d'Open-Meteo.
+        Site développé avec l'aide de <a className={textLink} href="https://claude.com/">Claude</a>, l'IA d'Anthropic.
+      </p>
+      <details className="mt-2">
+        <summary className={summary}>Voir le détail et les licences</summary>
+        <h4 className="pt-2 font-semibold">Données</h4>
+        <Credits list={SOURCES} />
+        <p className="max-w-prose text-sm text-ardoise">
+          Citer ces producteurs ne veut pas dire qu'ils cautionnent ce site. Les horaires, les stations de vélos, les lieux et les tracés recalés
+          sur les rues que le site redistribue restent sous licence ODbL.
+        </p>
+        <h4 className="pt-6 font-semibold">Logiciels</h4>
+        <Credits list={SOFTWARE} />
+        <a className={`${textLink} inline-flex min-h-11 items-center`} href="/licences.txt" target="_blank">Texte complet des licences des logiciels livrés avec le site</a>
+      </details>
+    </section>
+  );
+}
+
 function VersionsSection() {
   return (
     <section className={card}>
@@ -682,6 +764,7 @@ export default function DataView() {
       {stats?.lines && <LinesSection lines={stats.lines} />}
       {stats && <Collected stats={stats} />}
       <VersionsSection />
+      <CreditsSection />
     </div>
   );
 }
