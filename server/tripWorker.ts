@@ -330,11 +330,12 @@ export function trips(
     const n = i < 0 // trajet partagé, déjà fait
       ? null
       : b?.counts[Math.min(b.counts.length - 1, i)];
-    const usual = !!b && t >= b.usualFrom;
+    const at = bikes.from + i * bikes.step; // l'instant du nombre lu, pas `t` : sinon son étiquette pourrait être fausse
+    const usual = !!b && at >= b.usualFrom;
     return {
       count: n === null || n === undefined ? null : Math.round(n),
       usual,
-      ...(!usual && t >= bikes.nowFrom && { now: true }),
+      ...(!usual && at >= bikes.nowFrom && { now: true }),
     };
   };
   const places = (station: number, t: number): Expected => {

@@ -6,6 +6,12 @@ import { go, href } from "../lib/route.ts";
 import StationDetail, { Docks } from "../components/StationDetail.tsx";
 import { card, FavoriteButton, Icon, SearchField, secondary, Star, TwoPanes } from "../components/ui.tsx";
 
+/** « 3 places annoncées » pour rendre un vélo. */
+function freeText(s: BikeStation) {
+  const n = Math.max(0, (s.capacity ?? 0) - (s.available ?? 0));
+  return n ? `${n} place${n > 1 ? "s" : ""} annoncée${n > 1 ? "s" : ""}` : "Plus de place annoncée";
+}
+
 function StationRow({ s, fav, current }: { s: BikeStation; fav: boolean; current: boolean }) {
   return (
     <a href={href("velos", "station", s.code)} aria-current={current || undefined}
@@ -17,6 +23,7 @@ function StationRow({ s, fav, current }: { s: BikeStation; fav: boolean; current
         </span>
       </span>
       <Docks s={s} className="mt-1 h-2" />
+      {fav && s.available !== null && <span className="mt-1 block text-sm text-ardoise">{freeText(s)}</span>}
     </a>
   );
 }

@@ -277,9 +277,9 @@ function PunctualitySection({ byLigne, byHour }: Stats["punctuality"]) {
   );
 }
 
-const OFTEN = 0.05; // part du temps au-delà de laquelle une station vide ou pleine se remarque
+const OFTEN = 0.05; // part du temps au-delà de laquelle une station vide ou sans place annoncée se remarque
 
-/** Stations de vélos vides (rien à prendre) ou pleines (nulle part où rendre), en part des relevés. */
+/** Stations de vélos vides (rien à prendre) ou sans place annoncée pour en rendre un, en part des relevés. */
 function StationsSection({ stations }: { stations: Stats["bikes"] }) {
   const sorted = stations.toSorted((a, b) => (b.empty + b.full) / b.n - (a.empty + a.full) / a.n);
   const often = sorted.filter((s) => s.empty / s.n > OFTEN || s.full / s.n > OFTEN);
@@ -287,10 +287,10 @@ function StationsSection({ stations }: { stations: Stats["bikes"] }) {
   const table = (rows: Stats["bikes"]) => (
     <div className="overflow-x-auto">
       <table className="w-full">
-        <thead><tr><th className={th}>Station</th><th className={th}>Vide</th><th className={th}>Pleine</th></tr></thead>
+        <thead><tr><th className={th}>Station</th><th className={th}>Vide</th><th className={th}>Plus de place annoncée</th><th className={th}>Maximum vu</th></tr></thead>
         <tbody>
           {rows.map((s) => (
-            <tr key={s.key}><td className={td}>{s.key}</td><td className={td}>{percent(s.empty, s.n)}</td><td className={td}>{percent(s.full, s.n)}</td></tr>
+            <tr key={s.key}><td className={td}>{s.key}</td><td className={td}>{percent(s.empty, s.n)}</td><td className={td}>{percent(s.full, s.n)}</td><td className={td}>{s.max} pour {s.capacity}</td></tr>
           ))}
         </tbody>
       </table>
@@ -298,13 +298,14 @@ function StationsSection({ stations }: { stations: Stats["bikes"] }) {
   );
   return (
     <section className={card}>
-      <h3 className="text-xl">Stations de vélos vides ou pleines</h3>
+      <h3 className="text-xl">Stations de vélos vides ou sans place annoncée</h3>
       <p className="mb-3 max-w-prose text-sm text-ardoise">
-        Part du temps, nuit comprise, sans aucun vélo à prendre ou sans aucune place pour en rendre un.
+        Part du temps, nuit comprise, sans aucun vélo à prendre ou sans aucune place annoncée pour en rendre un. Certaines
+        stations acceptent plus de vélos que de places annoncées : voir le maximum.
       </p>
       {stations.length === 0 ? <p className="text-ardoise">Pas encore de données.</p> : (
         <>
-          {often.length > 0 ? table(often) : <p>Aucune station n'est vide ou pleine plus de 5 % du temps.</p>}
+          {often.length > 0 ? table(often) : <p>Aucune station n'est vide ou sans place annoncée plus de 5 % du temps.</p>}
           {others.length > 0 && (
             <details className="mt-2">
               <summary className={summary}>Voir les autres stations ({others.length})</summary>
@@ -343,7 +344,11 @@ function BikeSection({ ml }: { ml: Stats["bikeMl"] }) {
       </p>
       {w && (
         <p className="mt-3 max-w-prose">
-          <b className="font-semibold">{BIKE_VERDICT[ml.served]}</b>
+          <b className="font-semibold">
+            {ml.served === "now" && ml.validation?.serve !== "now"
+              ? "Une prévision fait mieux que le nombre actuel sur ces périodes, mais pas encore sur la dernière heure : le site montre donc le nombre actuel."
+              : BIKE_VERDICT[ml.served]}
+          </b>
           {hour && ` Une heure plus tard, ce nombre est juste à 1 vélo près dans ${Math.round(hour.within1)} % des cas.`}
         </p>
       )}

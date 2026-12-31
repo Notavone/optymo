@@ -30,8 +30,10 @@ export type BikeForecast = {
   forecasts: { minutes: number; available: number }[];
   served: BikeServed;
   chance: number | null; // chances (0 à 1) qu'il reste un vélo dans une heure, null si inconnues ou sans objet
+  empty_since: string | null; // dernier relevé avec un vélo, si la station est vide
+  over: boolean; // on y rend encore des vélos quand plus aucune place n'est annoncée
   history: { at: string; available: number }[]; // relevés des dernières 24 h
-  profile: { at: string; available: number | null }[];
+  profile: { at: string; available: number | null }[]; // habitude de l'heure qui commence à `at`, null avant 3 jours observés
 };
 export type BikeDefect = {
   id: number; label: string; created_at: string; present: number; fixed: number; last_vote_at: string; isFixed: boolean;
@@ -72,7 +74,7 @@ export type Stats = {
   gaps: { from: string; to: string }[];
   perDay: Record<"positions" | "passages" | "arrivals", { day: string; n: number }[]>;
   punctuality: { byLigne: Punctuality[]; byHour: Punctuality[] };
-  bikes: { key: string; n: number; empty: number; full: number }[]; // relevés par station
+  bikes: { key: string; n: number; empty: number; full: number; max: number; capacity: number }[]; // relevés par station
   ml: {
     active: boolean; trees: number; samples: number; trainedAt: string | null;
     live: { n: number; model: number; ml: number };
@@ -81,7 +83,7 @@ export type Stats = {
   bikeMl: {
     active: boolean; served: BikeServed; trees: number; samples: number; trainedAt: string | null;
     live: { n: number; now: number; model: number; ml: number };
-    validation: { at: string; beats: boolean; windows: BikeWindow[] } | null;
+    validation: { at: string; beats: boolean; serve: BikeServed; windows: BikeWindow[] } | null;
   };
   disruptions: { kind: string; label: string; lignes: string[] }[];
   lines: {

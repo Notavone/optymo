@@ -28,7 +28,12 @@ import {
   forecastBikesMl,
   type Served,
 } from "./bikeMl.ts";
-import { forecastBikes, loadBikeObs, profileAt } from "./bikePredictor.ts";
+import {
+  forecastBikes,
+  loadBikeObs,
+  profileAt,
+  usualAt,
+} from "./bikePredictor.ts";
 import { alongAt, onPath, stopPosition } from "../shared/busTrack.ts";
 import {
   cancelAlert,
@@ -593,6 +598,16 @@ const bikesIn = (s: BikeRow, now: number, minutes: number) =>
       minutes,
     );
 
+/** Dernier relevé avec un vélo, ou le plus ancien des 30 derniers jours si la station n'en a jamais eu depuis. */
+const emptySince = (code: string) => {
+  const from = minutesAgo(30 * 1440);
+  const read = (where: string, order: string) =>
+    (db.prepare(
+      `SELECT fetched_at AS at FROM bike_status WHERE station_code = ? AND fetched_at >= ? ${where} ORDER BY fetched_at ${order} LIMIT 1`,
+    ).get(code, from) as { at: string } | undefined)?.at;
+  return read("AND available > 0", "DESC") ?? read("", "ASC") ?? null;
+};
+
 // Prévision : état actuel, +15/+30/+60 min, relevés des dernières 24 h et profil habituel des 24 prochaines heures.
 app.get("/api/bikes/:code/forecast", (req, res) => {
   const s = db.prepare(`${BIKES_SQL} WHERE s.code = ?`).get(req.params.code) as
@@ -621,6 +636,8 @@ app.get("/api/bikes/:code/forecast", (req, res) => {
     chance: s.available !== null && bikeMlValidation?.chance
       ? chanceOf(bikeChance, s.code, s.available)
       : null,
+    empty_since: s.available === 0 ? emptySince(s.code) : null,
+    over: !!counts?.over.includes(s.code),
     history: db.prepare(
       "SELECT fetched_at AS at, available FROM bike_status WHERE station_code = ? AND fetched_at >= ? ORDER BY fetched_at",
     ).all(s.code, minutesAgo(24 * 60)),
@@ -628,7 +645,7 @@ app.get("/api/bikes/:code/forecast", (req, res) => {
       const t = hour + (h + 1) * 3600_000;
       return {
         at: new Date(t).toISOString(),
-        available: profileAt(bikeModel, s.code, t),
+        available: usualAt(bikeModel, s.code, t),
       };
     }),
   });
@@ -1411,7 +1428,7 @@ app.get("/api/stats", (req, res) => {
   const { totals, gaps, perDay } = counts;
   const recent = <T extends { day: string }>(rows: T[]) =>
     rows.filter((r) => r.day >= since.slice(0, 10));
-  const passes = recent(counts.punctuality);
+  const passes = recent(counts.punctuality), bikes = recent(counts.bikes);
   const { last } = db.prepare("SELECT MAX(fetched_at) AS last FROM positions")
     .get() as { last: string | null };
   const disruptions = loadExternal(db, Date.now()).disruptions.filter((d) =>
@@ -1435,7 +1452,14 @@ app.get("/api/stats", (req, res) => {
       byLigne: totalBy(passes, "ligne", ["early", "ok", "late"]),
       byHour: totalBy(passes, "hour", ["early", "ok", "late"]),
     },
-    bikes: totalBy(recent(counts.bikes), "nom", ["n", "empty", "full"]),
+    bikes: totalBy(bikes, "nom", ["n", "empty", "full"]).map((s) => {
+      const days = bikes.filter((b) => b.nom === s.key);
+      return {
+        ...s,
+        max: Math.max(...days.map((d) => d.max)),
+        capacity: days.at(-1)!.capacity,
+      };
+    }),
   });
 });
 

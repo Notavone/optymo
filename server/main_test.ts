@@ -35,7 +35,12 @@ import {
 import { stopPosition } from "../shared/busTrack.ts";
 import { serviceDate, upcoming } from "../shared/departures.ts";
 import { cutPath, measure, passesOnPath } from "../shared/geoUtils.ts";
-import { forecastBikes, profileAt, trainBikeModel } from "./bikePredictor.ts";
+import {
+  forecastBikes,
+  profileAt,
+  trainBikeModel,
+  usualAt,
+} from "./bikePredictor.ts";
 import {
   emptyModel,
   onOwnShape,
@@ -346,6 +351,7 @@ Deno.test("trainBikeModel : médiane par créneau, repli sur l'heure puis sur la
   assertEquals(forecastBikes(m, "A", 12, 12, now, 60), 12); // jamais au-delà de la capacité
   assertEquals(forecastBikes(m, "A", 16, 10, now, 60), 16); // sauf si la station la dépasse déjà : rien n'est retiré
   assertEquals(forecastBikes(m, "C", 3, 10, now, 30), 3); // sans historique : état actuel
+  assertEquals(usualAt(m, "A", now + 3600_000), 10);
   // Un seul jour connu : pas de variation fiable, état actuel.
   const one = trainBikeModel(
     [0, 1, 2].flatMap((

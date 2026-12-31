@@ -201,7 +201,9 @@ const PRECISE_SINCE = "2026-12-21T22:08:00.000Z";
 
 /**
  * Volumes par jour (UTC), totaux et trous de collecte (> 5 min sans relevé de positions) des `days` derniers jours, avec la
- * ponctualité des bus et les relevés de stations vides ou pleines.
+ * ponctualité des bus et les relevés de stations vides ou pleines. `over` : stations où l'on rend encore des vélos quand plus
+ * aucune place n'est annoncée (3 retours vus au moins). Le maximum ne suffit pas : 11 vélos pour 10 places à Laurencie, sans un
+ * seul retour une fois pleine.
  */
 export function counts(days: number) {
   const since = minutesAgo(days * 1440);
@@ -229,10 +231,16 @@ export function counts(days: number) {
       timetable,
     ),
     bikes: db.prepare(`
-      SELECT substr(b.fetched_at, 1, 10) AS day, s.nom, COUNT(*) AS n, SUM(b.available = 0) AS empty,
+      SELECT substr(b.fetched_at, 1, 10) AS day, s.nom, MAX(b.available) AS max, MAX(b.capacity) AS capacity, COUNT(*) AS n, SUM(b.available = 0) AS empty,
         SUM(b.available >= b.capacity AND b.available > 0) AS full
       FROM bike_status b JOIN bike_stations s ON s.code = b.station_code WHERE b.fetched_at > ? GROUP BY day, s.code`)
-      .all(since) as { day: string; nom: string; n: number; empty: number; full: number }[],
+      .all(since) as { day: string; nom: string; max: number; capacity: number; n: number; empty: number; full: number }[],
+    over: (db.prepare(`
+      SELECT station_code AS code FROM (
+        SELECT station_code, available, fetched_at, LAG(available) OVER w AS v0, LAG(capacity) OVER w AS cap0, LAG(fetched_at) OVER w AS t0
+        FROM bike_status WHERE fetched_at > ? WINDOW w AS (PARTITION BY station_code ORDER BY fetched_at)
+      ) WHERE v0 >= cap0 AND available > v0 AND julianday(fetched_at) - julianday(t0) < 10.0 / 1440
+      GROUP BY station_code HAVING COUNT(*) >= 3`).all(since) as { code: string }[]).map((r) => r.code),
   };
 }
 

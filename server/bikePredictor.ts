@@ -43,6 +43,16 @@ export function profileAt(m: BikeModel, code: string, t: number): number | null 
   return m.slot.get(`${code}|${s}`) ?? m.hour.get(`${code}|${s.slice(4)}`) ?? m.all.get(code) ?? null;
 }
 
+/** Comme `profileAt`, mais seulement ce qui a été vu sur au moins `MIN_DAYS` jours : ce qu'on peut appeler « d'habitude ». */
+export function usualAt(m: BikeModel, code: string, t: number): number | null {
+  const s = slotOf(t);
+  for (const [map, k] of [[m.slot, `${code}|${s}`], [m.hour, `${code}|${s.slice(4)}`]] as const) {
+    const v = map.get(k);
+    if (v !== undefined && (m.days.get(k) ?? 0) >= MIN_DAYS) return v;
+  }
+  return null;
+}
+
 /**
  * Borne une prévision, au dixième : de 0 à la capacité, ou aux vélos déjà là s'ils la dépassent. On peut en poser plus que
  * le nombre annoncé (jusqu'à 20 pour 10 places en décembre 2026) ; bornée à la capacité, la prévision en retirait aussitôt.

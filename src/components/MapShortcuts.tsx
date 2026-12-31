@@ -3,7 +3,9 @@ import { useFavorites, useSavedPlaces, useUsername } from "../lib/favorites.ts";
 import { foundSaved } from "../lib/places.ts";
 import { href } from "../lib/route.ts";
 import { tripNow } from "../lib/trips.ts";
-import { Icon, Star } from "./ui.tsx";
+import { bikeLevel, Icon, Star } from "./ui.tsx";
+
+const INK = { unknown: "text-ardoise", empty: "text-vide", low: "text-peu", ok: "text-bien" };
 
 /**
  * « Je suis dans un bus », les trajets vers Maison et Travail, et les favoris.
@@ -30,7 +32,10 @@ export default function MapShortcuts({ stops, bikes }: { stops: Stop[]; bikes: B
           {favBikes.map((s) => (
             <a key={s.code} className={chip} href={href("carte", "velo", s.code)}>
               <Star on className="size-4" />{s.nom}
-              <span className="flex items-center gap-1 text-sm text-ardoise"><Icon name="velos" className="size-4" />{s.available ?? "?"}</span>
+              <span className="flex items-center gap-1 text-sm">
+                <Icon name="velos" className={`size-4 ${INK[bikeLevel(s)]}`} />{s.available ?? "?"}
+                <span className="sr-only">{s.available === null ? "vélos, pas de relevé récent" : s.available > 1 ? "vélos" : "vélo"}</span>
+              </span>
             </a>
           ))}
           {unset && <a className={`${chip} text-ardoise`} href={href("compte")}><Icon name="maison" />Ajouter Maison et Travail</a>}

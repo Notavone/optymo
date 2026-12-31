@@ -1,15 +1,16 @@
 import { CartesianGrid, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { daySummary, lasting } from "../../shared/bikes.ts";
 import { type BikeForecast, type BikeStation, dateTime, time, useNow, usePoll } from "../lib/api.ts";
 import { bikeLevel } from "./ui.tsx";
 
 const FILL = { unknown: "bg-ardoise", empty: "bg-vide", low: "bg-peu", ok: "bg-bien" };
-const LEVEL_TEXT = { unknown: "Pas de relevé récent", empty: "Station vide", low: "Bientôt vide", ok: "" };
+const LEVEL_TEXT = { unknown: "Pas de relevé récent", empty: "Station vide", low: "Peu de vélos", ok: "" };
 
-/** Une case par borne : pleine s'il y a un vélo. */
+/** Une case par place annoncée : pleine s'il y a un vélo. */
 export function Docks({ s, className = "h-3" }: { s: BikeStation; className?: string }) {
   if (s.available === null || !s.capacity) return null;
   return (
-    <span className={`flex gap-0.5 ${className}`} role="img" aria-label={`${s.available} vélos pour ${s.capacity} bornes`}>
+    <span className={`flex gap-0.5 ${className}`} role="img" aria-label={`${s.available} vélos pour ${s.capacity} places`}>
       {Array.from({ length: Math.max(s.capacity, s.available) }, (_, i) => (
         <span key={i} className={`max-w-4 flex-1 rounded-[2px] ${i < s.available! ? FILL[bikeLevel(s)] : "bg-trait"}`} />
       ))}
@@ -37,8 +38,15 @@ function chartPoints(d: BikeForecast) {
     points.push({ t, real: r.available });
     last = t;
   }
-  for (const p of d.profile) points.push({ t: Date.parse(p.at), usual: p.available });
+  for (const p of d.profile) points.push({ t: Date.parse(p.at) + 30 * 60_000, usual: p.available }); // milieu de l'heure
   return points;
+}
+
+/** « entre 0 et 6 vélos, vide pendant 1 h 10 » */
+function daySentence(history: BikeForecast["history"]) {
+  const d = daySummary(history);
+  if (!d) return null;
+  return `${d.min === d.max ? `toujours ${bikes(d.min)}` : `entre ${d.min} et ${bikes(d.max)}`}${d.emptyMs && d.max ? `, vide pendant ${lasting(d.emptyMs)}` : ""}`;
 }
 
 /** État, prévision et habitudes d'une station. Partagé par la carte et la page Vélos. */
@@ -47,6 +55,8 @@ export default function StationDetail({ s }: { s: BikeStation }) {
   const level = bikeLevel(s);
   const now = useNow(60_000);
   const points = data ? chartPoints(data) : [];
+  const free = Math.max(0, (s.capacity ?? 0) - (s.available ?? 0));
+  const day = data && daySentence(data.history);
   const ticks = (data?.profile ?? []).flatMap((p) => [Date.parse(p.at) - DAY, Date.parse(p.at)])
     .filter((t) => new Date(t).getHours() % 6 === 0).sort((a, b) => a - b);
   return (
@@ -57,14 +67,15 @@ export default function StationDetail({ s }: { s: BikeStation }) {
             <p className="flex flex-wrap items-baseline gap-x-5">
               <span className="font-display text-4xl font-bold">{bikes(s.available)}</span>
               <span className="text-ardoise">
-                {Math.max(0, (s.capacity ?? 0) - s.available)} places libres sur {s.capacity}
+                {free} place{free > 1 ? "s" : ""} libre{free > 1 ? "s" : ""} sur {s.capacity} annoncées
               </span>
             </p>
             <Docks s={s} className="mt-3 h-6" />
             <p className="mt-2 text-sm text-ardoise">
-              {LEVEL_TEXT[level] && <b className="font-semibold text-encre">{LEVEL_TEXT[level]}. </b>}
+              {LEVEL_TEXT[level] && <b className="font-semibold text-encre">{LEVEL_TEXT[level]}{level === "empty" && data?.empty_since && ` depuis ${lasting(now - Date.parse(data.empty_since))}`}. </b>}
               {s.updated_at && `Relevé à ${time(s.updated_at)}.`}
             </p>
+            {free === 0 && data?.over && <p className="mt-1 text-sm text-ardoise">Plus de place annoncée, mais d'autres vélos s'y accrochent parfois.</p>}
           </>
         )}
       </div>
@@ -90,7 +101,8 @@ export default function StationDetail({ s }: { s: BikeStation }) {
       {data && (
         <section>
           <h3 className="text-lg">Hier, aujourd'hui, demain</h3>
-          <p className="mb-2 text-sm text-ardoise">Trait plein : vélos relevés ces dernières 24 h. Pointillés : nombre habituel pour les 24 h à venir.</p>
+          <p className="mb-2 text-sm text-ardoise">Trait plein : vélos relevés ces dernières 24 h. {data.profile.some((p) => p.available !== null) ? "Pointillés : nombre habituel pour les 24 h à venir." : "Pas encore assez de jours observés pour montrer les habitudes."}</p>
+          {day && <p className="mb-2 text-sm">Ces 24 dernières heures : {day}.</p>}
           {points.some((p) => p.real != null || p.usual != null)
             ? (
               <ResponsiveContainer width="100%" height={180}>
@@ -107,6 +119,10 @@ export default function StationDetail({ s }: { s: BikeStation }) {
                     formatter={(v, name) => [bikes(Math.round(Number(v))), name]} separator=" : "
                   />
                   <ReferenceLine x={now} stroke="var(--color-ardoise)" label={{ value: "maintenant", position: "top", fontSize: 13, fill: "var(--color-ardoise)" }} />
+                  {s.capacity && (
+                    <ReferenceLine y={s.capacity} ifOverflow="extendDomain" stroke="var(--color-axe)" strokeDasharray="2 3"
+                      label={{ value: "places annoncées", position: "insideBottomRight", fontSize: 13, fill: "var(--color-ardoise)" }} />
+                  )}
                   <Line dataKey="real" name="Relevé" type="stepAfter" stroke="var(--color-courbe)" strokeWidth={2} dot={false} isAnimationActive={false} />
                   <Line dataKey="usual" name="D'habitude" type="monotone" stroke="var(--color-courbe)" strokeWidth={2} strokeDasharray="4 4" dot={false} isAnimationActive={false} />
                 </LineChart>
