@@ -350,29 +350,33 @@ Deno.test("flux des vélos : relevés, capacité, station interdite, flux figé 
     },
   });
   const info = { data: { stations: [{ station_id: "st_a", capacity: 10 }] } };
-  const read = parseGbfs(status(), info, now);
+  const read = parseGbfs(status(), info);
   assertEquals(read.map((r) => [r.code, r.available, r.capacity]), [
     ["st_a", 7, 10],
     ["st_b", 7, null], // jamais vélos + places
   ]);
-  assertThrows(() => parseGbfs(status(), info, now + 10 * 60_000)); // figé
-  assertThrows(() => parseGbfs({ data: {} }, info, now)); // vide
+  assertThrows(() => parseGbfs({ data: {} }, info)); // vide
 
   const db = openDb(":memory:");
   db.exec(
     "INSERT INTO bike_stations (code, nom, lat, lng, capacity) VALUES ('st_a', 'A', 0, 0, NULL), ('st_b', 'B', 0, 0, 20)",
   );
   const at = (min: number) => new Date(now + min * 60_000).toISOString();
-  assertEquals(recordBikes(db, read, at(0)), []); // ouvertes : rien à noter
+  assertEquals(recordBikes(db, read, at(10)).missing, ["st_a", "st_b"]); // figées : rien n'est enregistré
+  assertEquals(recordBikes(db, read.slice(1), at(0)), { // ouvertes : rien à noter
+    changes: [],
+    missing: ["st_a"],
+  });
+  recordBikes(db, read, at(0));
   const rows = () =>
     db.prepare(
       "SELECT station_code, available, capacity FROM bike_status ORDER BY 1",
     ).all().map((r) => Object.values(r));
   assertEquals(rows(), [["st_a", 7, 10], ["st_b", 7, 20]]);
-  const closed = parseGbfs(status({ is_renting: false }), info, now);
-  assertEquals(recordBikes(db, closed, at(2)).length, 2);
-  assertEquals(recordBikes(db, closed, at(4)), []); // une ligne par changement
-  assertEquals(recordBikes(db, read, at(6)).length, 2); // réouverture
+  const closed = parseGbfs(status({ is_renting: false }), info);
+  assertEquals(recordBikes(db, closed, at(2)).changes.length, 2);
+  assertEquals(recordBikes(db, closed, at(3)).changes, []); // une ligne par changement
+  assertEquals(recordBikes(db, read, at(4)).changes.length, 2); // réouverture
   assertEquals(rows().length, 2); // même heure de relevé : pas de doublon
 });
 

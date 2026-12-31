@@ -73,22 +73,21 @@ export type BikeReading = {
   code: string; updated_at: string; available: number; capacity: number | null;
   installed: boolean; renting: boolean; returning: boolean;
 };
-const GBFS_STALE_MS = 5 * 60_000; // le flux est renouvelé chaque minute
 
 /** Flux officiel des vélos (GBFS 2.2, licence ODbL) : toutes les stations en deux requêtes. */
 export async function fetchGbfs(): Promise<BikeReading[]> {
   const read = async (name: string) => (await getOk(`https://data.optymo.fr/vls/${name}.json`)).json();
   // Sans les capacités, les nombres restent utiles : la dernière capacité connue sert.
   const [status, info] = await Promise.all([read("station_status"), read("station_information").catch(() => null)]);
-  return parseGbfs(status, info, Date.now());
+  return parseGbfs(status, info);
 }
 
 type GbfsStatus = {
   station_id: string; num_bikes_available: number; last_reported: number;
   is_installed: boolean; is_renting: boolean; is_returning: boolean;
 };
-/** Lève une erreur si le flux est vide, figé ou illisible : les pages des stations prennent le relais. */
-export function parseGbfs(status: unknown, info: unknown, now: number): BikeReading[] {
+/** Lève une erreur si le flux est vide ou illisible. */
+export function parseGbfs(status: unknown, info: unknown): BikeReading[] {
   const list = <T>(feed: unknown) => (feed as { data?: { stations?: T[] } } | null)?.data?.stations ?? [];
   const capacity = new Map(list<{ station_id: string; capacity?: number }>(info).map((s) => [s.station_id, s.capacity]));
   const out = list<GbfsStatus>(status)
@@ -99,7 +98,6 @@ export function parseGbfs(status: unknown, info: unknown, now: number): BikeRead
       installed: s.is_installed !== false, renting: s.is_renting !== false, returning: s.is_returning !== false,
     }));
   if (!out.length) throw new Error("flux des vélos vide");
-  if (out.every((s) => now - Date.parse(s.updated_at) > GBFS_STALE_MS)) throw new Error("flux des vélos figé");
   return out;
 }
 

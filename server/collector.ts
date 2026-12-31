@@ -38,6 +38,7 @@ const STOPS_ROUND_MS = 60_000; // 2,6 requêtes/s ; Optymo en a accepté 5/s pen
 const POSITIONS_MS = 30_000;
 const DAILY_MS = 24 * 3600_000;
 const BIKES_ROUND_MS = 2 * 60_000;
+const GBFS_STALE_MS = 5 * 60_000; // le flux des vélos est renouvelé chaque minute
 const POSITION_AGE_MS = 30_000; // âge moyen d'une position à la collecte : ~15 s de retard du flux + une demi-période de collecte
 const STILL_MS = 45_000; // plus d'une période de collecte : un bus arrêté à un feu ne compte pas comme en attente
 
@@ -300,8 +301,8 @@ export function onePerKey<T>(job: (key: string) => Promise<T>) {
 }
 
 /**
- * Enregistre un tour du flux des vélos, pour les stations déjà connues (`bike_stations`). Une fermeture ou une réouverture est
- * notée et rendue. Une station sans capacité connue est passée : `bike_status` l'exige.
+ * Enregistre un tour du flux des vélos, pour les stations déjà connues (`bike_stations`). Rend les fermetures et réouvertures,
+ * notées en base, et `missing` : les stations absentes du flux, figées ou sans capacité connue, à lire sur leur page.
  */
 export function recordBikes(db: Db, readings: BikeReading[], at: string) {
   const known = new Map(
@@ -323,7 +324,7 @@ export function recordBikes(db: Db, readings: BikeReading[], at: string) {
   const change = db.prepare(
     "INSERT INTO bike_station_changes (station_code, at, installed, renting, returns) VALUES (?, ?, ?, ?, ?)",
   );
-  const changes: string[] = [];
+  const changes: string[] = [], missing = new Set(known.keys());
   transaction(db, () => {
     for (const r of readings) {
       const s = known.get(r.code);
@@ -338,12 +339,16 @@ export function recordBikes(db: Db, readings: BikeReading[], at: string) {
         );
       }
       const capacity = r.capacity ?? s.capacity;
-      if (capacity === null) continue;
+      if (
+        capacity === null ||
+        Date.parse(at) - Date.parse(r.updated_at) > GBFS_STALE_MS
+      ) continue;
+      missing.delete(r.code);
       insert.run(r.code, at, r.updated_at, r.available, capacity);
       if (capacity !== s.capacity) setCapacity.run(capacity, r.code);
     }
   });
-  return changes;
+  return { changes, missing: [...missing] };
 }
 
 const NO_SHAPE_MS = 3600_000;
@@ -632,13 +637,15 @@ export function startCollector(
     setTimeout(refreshBikeStations, delay);
   }
 
-  /** Secours quand le flux ne répond pas : la page de chaque station, réparties sur le tour. */
-  async function readBikePages() {
-    for (const code of bikeCodes) {
+  /** Secours : la page de chaque station que le flux n'a pas donnée, réparties sur le tour. */
+  async function readBikePages(codes: string[]) {
+    let failed = 0;
+    for (const code of codes) {
       const now = Temporal.Instant.fromEpochMilliseconds(Date.now());
-      const html = await fetchBikeStationHtml(code); // réseau ou site en panne : inutile d'insister avant le tour suivant
-      const s = parseBikeStation(html, now);
-      if (s) {
+      try {
+        const s = parseBikeStation(await fetchBikeStationHtml(code), now);
+        failed = 0; // le site répond
+        if (!s) throw new Error("réponse illisible"); // passagère : « Station inconnue »
         insertBikeStatus.run(
           code,
           iso(now),
@@ -647,7 +654,10 @@ export function startCollector(
           s.capacity,
         );
         setBikeCapacity.run(s.capacity, code);
-      } else console.error(`station vélos ${code}: réponse illisible`); // passagère (« Station inconnue ») : les autres suivent
+      } catch (e) {
+        console.error(`station vélos ${code}:`, (e as Error).message);
+        if (++failed === 3) return; // site en panne : inutile d'insister avant le tour suivant
+      }
       await new Promise((ok) =>
         setTimeout(ok, BIKES_ROUND_MS / bikeCodes.length)
       );
@@ -657,17 +667,19 @@ export function startCollector(
   // Un tour toutes les 2 min, pas plus : les médianes des modèles comptent les relevés.
   async function bikesTick() {
     const start = performance.now();
+    let missing = bikeCodes;
     try {
-      const at = new Date().toISOString();
-      for (const c of recordBikes(db, await fetchGbfs(), at)) {
-        console.warn(`station vélos ${c}`);
+      const readings = await fetchGbfs();
+      const round = recordBikes(db, readings, new Date().toISOString());
+      missing = round.missing;
+      for (const c of round.changes) console.warn(`station vélos ${c}`);
+      if (missing.length) {
+        console.error(`flux vélos: ${missing.length} stations sans relevé`);
       }
     } catch (e) {
       console.error("flux vélos:", (e as Error).message);
-      await readBikePages().catch((e) =>
-        console.error("pages vélos:", (e as Error).message)
-      );
     }
+    await readBikePages(missing);
     setTimeout(
       bikesTick,
       Math.max(0, BIKES_ROUND_MS - (performance.now() - start)),
