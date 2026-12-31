@@ -5,6 +5,7 @@ import { matchSnapshot } from "../shared/accuracy.ts";
 import { backtest, bucketOf, firstIndex, parisHour, summarize as summary } from "./backtest.ts";
 import { bikeBacktest, serveOf, trainBikeChance, trainBikeMl } from "./bikeMl.ts";
 import { loadBikeObs, trainBikeModel } from "./bikePredictor.ts";
+import { bikeUse } from "./bikeStats.ts";
 import { shapesFromDb } from "./collector.ts";
 import { openDb } from "./db.ts";
 import { loadExternal } from "./external.ts";
@@ -235,6 +236,7 @@ export function counts(days: number) {
         SUM(b.available >= b.capacity AND b.available > 0) AS full
       FROM bike_status b JOIN bike_stations s ON s.code = b.station_code WHERE b.fetched_at > ? GROUP BY day, s.code`)
       .all(since) as { day: string; nom: string; max: number; capacity: number; n: number; empty: number; full: number }[],
+    bikeUse: bikeUse(db, since),
     over: (db.prepare(`
       SELECT station_code AS code FROM (
         SELECT station_code, available, fetched_at, LAG(available) OVER w AS v0, LAG(capacity) OVER w AS cap0, LAG(fetched_at) OVER w AS t0

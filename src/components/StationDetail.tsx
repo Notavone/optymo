@@ -1,7 +1,9 @@
+import { useState } from "react";
 import { CartesianGrid, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { daySummary, freeDocks, lasting, nearest } from "../../shared/bikes.ts";
 import { type BikeForecast, type BikeStation, dateTime, time, useNow, usePoll } from "../lib/api.ts";
 import { readAt } from "../lib/bikes.ts";
+import { toggleClass } from "./TripSearch.tsx";
 import BikeAlert from "./BikeAlert.tsx";
 import { placeKey } from "../lib/places.ts";
 import { href } from "../lib/route.ts";
@@ -73,6 +75,67 @@ function Other({ s, all, to }: { s: BikeStation; all: BikeStation[]; to: (code: 
   );
 }
 
+/** Minuits des 7 derniers jours, à l'heure de l'appareil. */
+const midnights = (now: number) => Array.from({ length: 7 }, (_, i) => new Date(now).setHours(0, 0, 0, 0) - i * DAY)
+  .map((t) => new Date(t + DAY / 2).setHours(0, 0, 0, 0)).reverse(); // midi d'abord : un jour de 23 ou 25 h ne décale rien
+
+/** Courbe de la station : hier et demain, ou la semaine passée. */
+function History({ s, data, now }: { s: BikeStation; data: BikeForecast; now: number }) {
+  const [week, setWeek] = useState(false);
+  const past = usePoll<{ at: number; available: number | null }[]>(week ? `/api/bikes/${encodeURIComponent(s.code)}/history` : null, 600_000);
+  const points: { t: number; real?: number | null; usual?: number | null }[] = week ? (past.data ?? []).map((r) => ({ t: r.at, real: r.available })) : chartPoints(data);
+  const day = daySentence(data.history);
+  const ticks = week ? midnights(now) : data.profile.flatMap((p) => [Date.parse(p.at) - DAY, Date.parse(p.at)])
+    .filter((t) => new Date(t).getHours() % 6 === 0).sort((a, b) => a - b);
+  return (
+    <section>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className="text-lg">{week ? "Ces 7 derniers jours" : "Hier, aujourd'hui, demain"}</h3>
+        <div role="group" aria-label="Durée affichée" className="grid grid-cols-2 gap-2">
+          <button type="button" aria-pressed={!week} className={toggleClass} onClick={() => setWeek(false)}>24 h</button>
+          <button type="button" aria-pressed={week} className={toggleClass} onClick={() => setWeek(true)}>7 jours</button>
+        </div>
+      </div>
+      <p className="my-2 text-sm text-ardoise">
+        {week ? "Vélos relevés. Un blanc : pas de relevé à ce moment-là."
+          : `Trait plein : vélos relevés ces dernières 24 h. ${data.profile.some((p) => p.available !== null) ? "Pointillés : nombre habituel pour les 24 h à venir." : "Pas encore assez de jours observés pour montrer les habitudes."}`}
+      </p>
+      {!week && day && <p className="mb-2 text-sm">Ces 24 dernières heures : {day}.</p>}
+      {points.some((p) => p.real != null || p.usual != null)
+        ? (
+          <ResponsiveContainer width="100%" height={180}>
+            <LineChart data={points} margin={{ top: 18, right: 6, bottom: 0, left: 0 }}>
+              <CartesianGrid vertical={false} stroke="var(--color-trait)" />
+              <XAxis
+                dataKey="t" type="number" domain={week ? [now - 7 * DAY, now] : [now - DAY, now + DAY]} allowDataOverflow ticks={ticks}
+                tickFormatter={(t) => week ? new Date(t).toLocaleDateString("fr-FR", { weekday: "short" }) : `${new Date(t).getHours()} h`}
+                tickLine={week} axisLine={{ stroke: "var(--color-axe)" }} tick={{ fontSize: 13, fill: "var(--color-ardoise)" }}
+              />
+              <YAxis width={28} allowDecimals={false} tickLine={false} axisLine={false} tick={{ fontSize: 13, fill: "var(--color-ardoise)" }} />
+              <Tooltip
+                labelFormatter={(t) => dateTime(new Date(Number(t)).toISOString())}
+                formatter={(v, name) => [bikes(Math.round(Number(v))), name]} separator=" : "
+              />
+              {week ? ticks.map((t) => <ReferenceLine key={t} x={t} stroke="var(--color-trait)" />)
+                : <ReferenceLine x={now} stroke="var(--color-ardoise)" label={{ value: "maintenant", position: "top", fontSize: 13, fill: "var(--color-ardoise)" }} />}
+              {s.capacity && (
+                <ReferenceLine y={s.capacity} ifOverflow="extendDomain" stroke="var(--color-axe)" strokeDasharray="2 3"
+                  label={{ value: "places annoncées", position: "insideBottomRight", fontSize: 13, fill: "var(--color-ardoise)" }} />
+              )}
+              <Line dataKey="real" name="Relevé" type="stepAfter" stroke="var(--color-courbe)" strokeWidth={2} dot={false} isAnimationActive={false} />
+              {!week && <Line dataKey="usual" name="D'habitude" type="monotone" stroke="var(--color-courbe)" strokeWidth={2} strokeDasharray="4 4" dot={false} isAnimationActive={false} />}
+            </LineChart>
+          </ResponsiveContainer>
+        )
+        : (
+          <p className="text-ardoise" role="status">
+            {!week || past.data ? "Pas encore assez d'historique pour cette station." : past.error ? "Historique indisponible. Réessayez plus tard." : "Chargement…"}
+          </p>
+        )}
+    </section>
+  );
+}
+
 /** À la place de la fiche quand le serveur ne répond pas : le dernier nombre reçu, sans couleur ni prévision. */
 export function OfflineStation({ s }: { s: BikeStation }) {
   return (
@@ -94,11 +157,7 @@ export default function StationDetail({ s, all, to }: { s: BikeStation; all: Bik
   const { data, error } = usePoll<BikeForecast>(`/api/bikes/${encodeURIComponent(s.code)}/forecast`, 60_000);
   const level = bikeLevel(s);
   const now = useNow(60_000);
-  const points = data ? chartPoints(data) : [];
   const free = freeDocks(s) ?? 0;
-  const day = data && daySentence(data.history);
-  const ticks = (data?.profile ?? []).flatMap((p) => [Date.parse(p.at) - DAY, Date.parse(p.at)])
-    .filter((t) => new Date(t).getHours() % 6 === 0).sort((a, b) => a - b);
   return (
     <div className="space-y-5">
       <div>
@@ -141,39 +200,7 @@ export default function StationDetail({ s, all, to }: { s: BikeStation; all: Bik
           </dl>
         </section>
       )}
-      {data && (
-        <section>
-          <h3 className="text-lg">Hier, aujourd'hui, demain</h3>
-          <p className="mb-2 text-sm text-ardoise">Trait plein : vélos relevés ces dernières 24 h. {data.profile.some((p) => p.available !== null) ? "Pointillés : nombre habituel pour les 24 h à venir." : "Pas encore assez de jours observés pour montrer les habitudes."}</p>
-          {day && <p className="mb-2 text-sm">Ces 24 dernières heures : {day}.</p>}
-          {points.some((p) => p.real != null || p.usual != null)
-            ? (
-              <ResponsiveContainer width="100%" height={180}>
-                <LineChart data={points} margin={{ top: 18, right: 6, bottom: 0, left: 0 }}>
-                  <CartesianGrid vertical={false} stroke="var(--color-trait)" />
-                  <XAxis
-                    dataKey="t" type="number" domain={[now - DAY, now + DAY]} allowDataOverflow ticks={ticks}
-                    tickFormatter={(t) => `${new Date(t).getHours()} h`} tickLine={false} axisLine={{ stroke: "var(--color-axe)" }}
-                    tick={{ fontSize: 13, fill: "var(--color-ardoise)" }}
-                  />
-                  <YAxis width={28} allowDecimals={false} tickLine={false} axisLine={false} tick={{ fontSize: 13, fill: "var(--color-ardoise)" }} />
-                  <Tooltip
-                    labelFormatter={(t) => dateTime(new Date(Number(t)).toISOString())}
-                    formatter={(v, name) => [bikes(Math.round(Number(v))), name]} separator=" : "
-                  />
-                  <ReferenceLine x={now} stroke="var(--color-ardoise)" label={{ value: "maintenant", position: "top", fontSize: 13, fill: "var(--color-ardoise)" }} />
-                  {s.capacity && (
-                    <ReferenceLine y={s.capacity} ifOverflow="extendDomain" stroke="var(--color-axe)" strokeDasharray="2 3"
-                      label={{ value: "places annoncées", position: "insideBottomRight", fontSize: 13, fill: "var(--color-ardoise)" }} />
-                  )}
-                  <Line dataKey="real" name="Relevé" type="stepAfter" stroke="var(--color-courbe)" strokeWidth={2} dot={false} isAnimationActive={false} />
-                  <Line dataKey="usual" name="D'habitude" type="monotone" stroke="var(--color-courbe)" strokeWidth={2} strokeDasharray="4 4" dot={false} isAnimationActive={false} />
-                </LineChart>
-              </ResponsiveContainer>
-            )
-            : <p className="text-ardoise">Pas encore assez d'historique pour cette station.</p>}
-        </section>
-      )}
+      {data && <History s={s} data={data} now={now} />}
       <div className="flex flex-wrap gap-2">
         <a className={secondary} href={href("carte", "trajet", placeKey({ nom: s.nom, at: { lat: s.lat, lng: s.lng } }), "?")}><Icon name="itineraire" />Partir d'ici</a>
         <a className={secondary} href={href("velos", "signaler")}>Vérifier ou signaler un vélo</a>

@@ -103,6 +103,7 @@ import {
 import {
   type ArrivalRow,
   loadArrivals,
+  median,
   nextStopIndex,
   onOwnShape,
   predict,
@@ -119,6 +120,7 @@ import {
 } from "./reports.ts";
 import { currentLines, matchStats } from "./roadMatch.ts";
 import { totalBy } from "./punctuality.ts";
+import { changesOf, readingsOf } from "./bikeStats.ts";
 import { loadPois, parsePois } from "./pois.ts";
 import {
   departureOf,
@@ -655,6 +657,15 @@ app.get("/api/bikes/:code/forecast", (req, res) => {
       };
     }),
   });
+});
+
+// Les 7 derniers jours d'une station : changements seulement. Hors du flux (LIVE_RE), le site la relit de temps en temps.
+app.get("/api/bikes/:code/history", (req, res) => {
+  const { code } = req.params;
+  if (!db.prepare("SELECT 1 FROM bike_stations WHERE code = ?").get(code)) {
+    return void res.status(404).json({ error: "station inconnue" });
+  }
+  res.json(changesOf(readingsOf(db, code, minutesAgo(7 * 1440))));
 });
 
 // Compressée et gardée jusqu'à la prochaine lecture des tracés ou des horaires : 0,3 s et 2 Mo sinon, à chaque visiteur. Une
@@ -1436,6 +1447,8 @@ app.get("/api/stats", (req, res) => {
   const recent = <T extends { day: string }>(rows: T[]) =>
     rows.filter((r) => r.day >= since.slice(0, 10));
   const passes = recent(counts.punctuality), bikes = recent(counts.bikes);
+  const uses = recent(counts.bikeUse.uses);
+  const spells = Map.groupBy(recent(counts.bikeUse.spells), (s) => s.nom);
   const { last } = db.prepare("SELECT MAX(fetched_at) AS last FROM positions")
     .get() as { last: string | null };
   const disruptions = loadExternal(db, Date.now()).disruptions.filter((d) =>
@@ -1465,8 +1478,15 @@ app.get("/api/stats", (req, res) => {
         ...s,
         max: Math.max(...days.map((d) => d.max)),
         capacity: days.at(-1)!.capacity,
+        // Combien de fois elle s'est vidée, et pour combien de temps (médiane, en minutes).
+        spells: spells.get(s.key)?.length ?? 0,
+        spell: median(spells.get(s.key)?.map((x) => x.minutes) ?? []),
       };
     }),
+    bikesTaken: {
+      byHour: totalBy(uses, "hour", ["n"]),
+      byStation: totalBy(uses, "nom", ["n"]),
+    },
   });
 });
 

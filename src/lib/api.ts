@@ -74,7 +74,8 @@ export type Stats = {
   gaps: { from: string; to: string }[];
   perDay: Record<"positions" | "passages" | "arrivals", { day: string; n: number }[]>;
   punctuality: { byLigne: Punctuality[]; byHour: Punctuality[] };
-  bikes: { key: string; n: number; empty: number; full: number; max: number; capacity: number }[]; // relevés par station
+  bikes: { key: string; n: number; empty: number; full: number; max: number; capacity: number; spells: number; spell: number | null }[]; // relevés par station ; fois vide, et durée médiane (min)
+  bikesTaken: Record<"byHour" | "byStation", { key: string; n: number }[]>;
   ml: {
     active: boolean; trees: number; samples: number; trainedAt: string | null;
     live: { n: number; model: number; ml: number };

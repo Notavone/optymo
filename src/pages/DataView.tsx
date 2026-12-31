@@ -2,6 +2,7 @@ import { type ReactNode, useState } from "react";
 import { Bar, BarChart, CartesianGrid, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { type Backtest, type BacktestRow, type BikeRowStats, type BikeServed, dateTime, type Group, type Punctuality, type Stats, type Summary, usePoll } from "../lib/api.ts";
 import { card, Icon } from "../components/ui.tsx";
+import { lasting } from "../../shared/bikes.ts";
 import { VERSIONS } from "../../shared/versions.ts";
 
 const fmt = (n: number) => n.toLocaleString("fr-FR", { maximumFractionDigits: 1 });
@@ -287,10 +288,10 @@ function StationsSection({ stations }: { stations: Stats["bikes"] }) {
   const table = (rows: Stats["bikes"]) => (
     <div className="overflow-x-auto">
       <table className="w-full">
-        <thead><tr><th className={th}>Station</th><th className={th}>Vide</th><th className={th}>Plus de place annoncée</th><th className={th}>Maximum vu</th></tr></thead>
+        <thead><tr><th className={th}>Station</th><th className={th}>Vide</th><th className={th}>Fois vide</th><th className={th}>Durée habituelle</th><th className={th}>Plus de place annoncée</th><th className={th}>Maximum vu</th></tr></thead>
         <tbody>
           {rows.map((s) => (
-            <tr key={s.key}><td className={td}>{s.key}</td><td className={td}>{percent(s.empty, s.n)}</td><td className={td}>{percent(s.full, s.n)}</td><td className={td}>{s.max} pour {s.capacity}</td></tr>
+            <tr key={s.key}><td className={td}>{s.key}</td><td className={td}>{percent(s.empty, s.n)}</td><td className={td}>{s.spells}</td><td className={td}>{s.spell === null ? "" : lasting(s.spell * 60_000)}</td><td className={td}>{percent(s.full, s.n)}</td><td className={td}>{s.max} pour {s.capacity}</td></tr>
           ))}
         </tbody>
       </table>
@@ -300,7 +301,7 @@ function StationsSection({ stations }: { stations: Stats["bikes"] }) {
     <section className={card}>
       <h3 className="text-xl">Stations de vélos vides ou sans place annoncée</h3>
       <p className="mb-3 max-w-prose text-sm text-ardoise">
-        Part du temps, nuit comprise, sans aucun vélo à prendre ou sans aucune place annoncée pour en rendre un. Certaines
+        Part du temps, nuit comprise, sans aucun vélo à prendre ou sans aucune place annoncée pour en rendre un. Durée habituelle : une fois sur deux, la station reste vide moins longtemps. Certaines
         stations acceptent plus de vélos que de places annoncées : voir le maximum.
       </p>
       {stations.length === 0 ? <p className="text-ardoise">Pas encore de données.</p> : (
@@ -312,6 +313,48 @@ function StationsSection({ stations }: { stations: Stats["bikes"] }) {
               {table(others)}
             </details>
           )}
+        </>
+      )}
+    </section>
+  );
+}
+
+/** Vélos pris aux stations : l'heure, puis les stations les plus utilisées. */
+function TakenSection({ byHour, byStation }: Stats["bikesTaken"]) {
+  const hour = (k: string) => `${Number(k)} h`;
+  const tick = { fontSize: 13, fill: "var(--color-ardoise)" };
+  const hours = Array.from({ length: 24 }, (_, i) => String(i).padStart(2, "0")).map((key) => ({ key, n: byHour.find((h) => h.key === key)?.n ?? 0 }));
+  const total = byStation.reduce((s, r) => s + r.n, 0);
+  const sorted = byStation.toSorted((a, b) => b.n - a.n);
+  const table = (keyLabel: string, rows: { key: string; n: number }[], label = (k: string) => k) => (
+    <table className="w-full max-w-md">
+      <thead><tr><th className={th}>{keyLabel}</th><th className={th}>Vélos pris</th></tr></thead>
+      <tbody>{rows.map((r) => <tr key={r.key}><td className={td}>{label(r.key)}</td><td className={td}>{fmt(r.n)}</td></tr>)}</tbody>
+    </table>
+  );
+  return (
+    <section className={card}>
+      <h3 className="text-xl">Quand prend-on un vélo ?</h3>
+      {!total ? <p className="mt-3 text-ardoise">Pas encore de données.</p> : (
+        <>
+          <p className="max-w-prose text-sm text-ardoise">
+            Au moins {fmt(total)} vélos pris sur la période, par heure. C'est un minimum : un vélo pris et un autre rendu entre deux relevés ne se
+            voient pas, et les départs de 4 vélos ou plus d'un coup, sans doute le camion d'Optymo, ne sont pas comptés.
+          </p>
+          <ResponsiveContainer width="100%" height={220} className="mt-3">
+            <BarChart data={hours} barCategoryGap="22%" margin={{ top: 8, right: 0, bottom: 0, left: 0 }}>
+              <CartesianGrid vertical={false} stroke="var(--color-trait)" />
+              <XAxis dataKey="key" interval={2} tickFormatter={hour} tickLine={false} axisLine={{ stroke: "var(--color-axe)" }} tick={tick} />
+              <YAxis width={44} allowDecimals={false} tickLine={false} axisLine={false} tick={tick} />
+              <Tooltip cursor={{ fill: "var(--color-azur-50)" }} separator=" : " itemStyle={{ color: "var(--color-encre)" }}
+                labelFormatter={(k) => `De ${hour(String(k))} à ${Number(k) + 1} h`} formatter={(v) => [fmt(Number(v)), "Vélos pris, au moins"]} />
+              <Bar dataKey="n" fill="var(--color-courbe)" maxBarSize={28} isAnimationActive={false} />
+            </BarChart>
+          </ResponsiveContainer>
+          <details className="mt-2"><summary className={summary}>Voir les chiffres</summary>{table("Heure", hours, hour)}</details>
+          <h4 className="mt-4 font-semibold">Stations les plus utilisées</h4>
+          {table("Station", sorted.slice(0, 5))}
+          <details className="mt-2"><summary className={summary}>Voir les autres stations ({sorted.length - 5})</summary>{table("Station", sorted.slice(5))}</details>
         </>
       )}
     </section>
@@ -634,6 +677,7 @@ export default function DataView() {
       {error && <p className="text-vide" role="alert">Statistiques indisponibles. Nouvel essai dans une minute.</p>}
       {stats && <PunctualitySection {...stats.punctuality} />}
       {stats?.bikeMl && <BikeSection ml={stats.bikeMl} />}
+      {stats && <TakenSection {...stats.bikesTaken} />}
       {stats && <StationsSection stations={stats.bikes} />}
       {stats?.lines && <LinesSection lines={stats.lines} />}
       {stats && <Collected stats={stats} />}

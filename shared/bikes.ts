@@ -23,7 +23,7 @@ export const nearest = <S extends Point>(
 
 type Reading = { at: string; available: number };
 
-const GAP_MS = 10 * 60_000; // au-delà, un trou de collecte : on ne sait pas ce qu'il s'y est passé
+export const GAP_MS = 10 * 60_000; // au-delà, un trou de collecte : on ne sait pas ce qu'il s'y est passé
 
 /** Le moins et le plus de vélos relevés, et le temps passé sans aucun vélo (ms, hors trous de collecte). null sans relevé. */
 export function daySummary(history: Reading[]) {
