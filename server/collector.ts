@@ -1,5 +1,5 @@
 import { arrets } from "./arrets.ts";
-import type { Db } from "./db.ts";
+import { type Db, transaction } from "./db.ts";
 import {
   refreshCalendar,
   refreshTrafficInfos,
@@ -11,8 +11,10 @@ import {
   projectOnPath,
 } from "../shared/geoUtils.ts";
 import {
+  type BikeReading,
   fetchBikeStationHtml,
   fetchBuses,
+  fetchGbfs,
   fetchLine,
   fetchPassagesHtml,
   getBikeStations,
@@ -297,6 +299,53 @@ export function onePerKey<T>(job: (key: string) => Promise<T>) {
   };
 }
 
+/**
+ * Enregistre un tour du flux des vélos, pour les stations déjà connues (`bike_stations`). Une fermeture ou une réouverture est
+ * notée et rendue. Une station sans capacité connue est passée : `bike_status` l'exige.
+ */
+export function recordBikes(db: Db, readings: BikeReading[], at: string) {
+  const known = new Map(
+    (db.prepare("SELECT code, nom, capacity FROM bike_stations").all() as {
+      code: string;
+      nom: string;
+      capacity: number | null;
+    }[]).map((s) => [s.code, s]),
+  );
+  const insert = db.prepare(
+    "INSERT OR IGNORE INTO bike_status (station_code, fetched_at, updated_at, available, capacity) VALUES (?, ?, ?, ?, ?)",
+  );
+  const setCapacity = db.prepare(
+    "UPDATE bike_stations SET capacity = ? WHERE code = ?",
+  );
+  const last = db.prepare(
+    "SELECT installed, renting, returns FROM bike_station_changes WHERE station_code = ? ORDER BY rowid DESC LIMIT 1",
+  );
+  const change = db.prepare(
+    "INSERT INTO bike_station_changes (station_code, at, installed, renting, returns) VALUES (?, ?, ?, ?, ?)",
+  );
+  const changes: string[] = [];
+  transaction(db, () => {
+    for (const r of readings) {
+      const s = known.get(r.code);
+      if (!s) continue;
+      const now = [r.installed, r.renting, r.returning].map(Number);
+      const was = last.get(r.code) as Record<string, number> | undefined;
+      const before = was ? [was.installed, was.renting, was.returns] : [1, 1, 1];
+      if (now.join() !== before.join()) {
+        change.run(r.code, at, now[0], now[1], now[2]);
+        changes.push(
+          `${s.nom} : installée ${now[0]}, retrait ${now[1]}, retour ${now[2]}`,
+        );
+      }
+      const capacity = r.capacity ?? s.capacity;
+      if (capacity === null) continue;
+      insert.run(r.code, at, r.updated_at, r.available, capacity);
+      if (capacity !== s.capacity) setCapacity.run(capacity, r.code);
+    }
+  });
+  return changes;
+}
+
 const NO_SHAPE_MS = 3600_000;
 
 /** `onLines` : appelé quand des tracés ont été relus chez Optymo ; `onPositions` : après chaque lecture des positions, même en échec. */
@@ -548,7 +597,7 @@ export function startCollector(
     setTimeout(stopsTick, delay);
   }
 
-  // Stations e-VLS : liste rafraîchie chaque jour, état d'une station toutes les 2 min / N.
+  // Stations e-VLS : liste relue chaque jour, ou une heure après un échec ; état de toutes les stations toutes les 2 min.
   const upsertBikeStation = db.prepare(
     `INSERT INTO bike_stations (code, nom, lat, lng) VALUES (?, ?, ?, ?)
      ON CONFLICT (code) DO UPDATE SET nom = excluded.nom, lat = excluded.lat, lng = excluded.lng`,
@@ -564,32 +613,32 @@ export function startCollector(
       .map((r) => r.code);
 
   async function refreshBikeStations() {
+    let delay = DAILY_MS;
     try {
       const stations = await getBikeStations();
+      if (!stations.length) throw new Error("liste vide");
       for (const s of stations) {
         upsertBikeStation.run(s.code, s.nom, s.lat, s.lng);
       }
-      if (stations.length) {
-        bikeCodes = stations.map((s) => s.code);
-        // Stations disparues de la liste ; leurs relevés (bike_status) restent.
-        db.prepare(
-          "DELETE FROM bike_stations WHERE code NOT IN (SELECT value FROM json_each(?))",
-        ).run(JSON.stringify(bikeCodes));
-      }
+      bikeCodes = stations.map((s) => s.code);
+      // Stations disparues de la liste ; leurs relevés (bike_status) restent.
+      db.prepare(
+        "DELETE FROM bike_stations WHERE code NOT IN (SELECT value FROM json_each(?))",
+      ).run(JSON.stringify(bikeCodes));
     } catch (e) {
       console.error("stations vélos:", (e as Error).message);
+      delay = 3600_000;
     }
+    setTimeout(refreshBikeStations, delay);
   }
 
-  let j = 0;
-  async function bikesTick() {
-    let delay = bikeCodes.length ? BIKES_ROUND_MS / bikeCodes.length : 60_000;
-    const code = bikeCodes[j++ % bikeCodes.length];
-    try {
-      if (code) {
-        const now = Temporal.Instant.fromEpochMilliseconds(Date.now());
-        const s = parseBikeStation(await fetchBikeStationHtml(code), now);
-        if (!s) throw new Error("réponse illisible");
+  /** Secours quand le flux ne répond pas : la page de chaque station, réparties sur le tour. */
+  async function readBikePages() {
+    for (const code of bikeCodes) {
+      const now = Temporal.Instant.fromEpochMilliseconds(Date.now());
+      const html = await fetchBikeStationHtml(code); // réseau ou site en panne : inutile d'insister avant le tour suivant
+      const s = parseBikeStation(html, now);
+      if (s) {
         insertBikeStatus.run(
           code,
           iso(now),
@@ -598,12 +647,31 @@ export function startCollector(
           s.capacity,
         );
         setBikeCapacity.run(s.capacity, code);
+      } else console.error(`station vélos ${code}: réponse illisible`); // passagère (« Station inconnue ») : les autres suivent
+      await new Promise((ok) =>
+        setTimeout(ok, BIKES_ROUND_MS / bikeCodes.length)
+      );
+    }
+  }
+
+  // Un tour toutes les 2 min, pas plus : les médianes des modèles comptent les relevés.
+  async function bikesTick() {
+    const start = performance.now();
+    try {
+      const at = new Date().toISOString();
+      for (const c of recordBikes(db, await fetchGbfs(), at)) {
+        console.warn(`station vélos ${c}`);
       }
     } catch (e) {
-      console.error(`station vélos ${code}:`, (e as Error).message);
-      delay = 60_000;
+      console.error("flux vélos:", (e as Error).message);
+      await readBikePages().catch((e) =>
+        console.error("pages vélos:", (e as Error).message)
+      );
     }
-    setTimeout(bikesTick, delay);
+    setTimeout(
+      bikesTick,
+      Math.max(0, BIKES_ROUND_MS - (performance.now() - start)),
+    );
   }
 
   // Données externes du modèle ML : météo chaque heure, infos trafic toutes les 10 min, calendrier chaque jour.
@@ -618,7 +686,6 @@ export function startCollector(
   every("calendrier", refreshCalendar, DAILY_MS);
 
   refreshBikeStations().then(bikesTick);
-  setInterval(refreshBikeStations, DAILY_MS);
 
   (async () => {
     await refreshLines();

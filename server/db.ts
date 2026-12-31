@@ -56,6 +56,11 @@ export function openDb(path = "data/optymo.db") {
     );
     CREATE INDEX IF NOT EXISTS bike_status_station ON bike_status (station_code, fetched_at);
     CREATE INDEX IF NOT EXISTS bike_status_fetched ON bike_status (fetched_at);
+    -- Stations fermées, au retrait ou au retour, selon le flux d'Optymo : une ligne par changement. Aucune ligne : ouverte.
+    CREATE TABLE IF NOT EXISTS bike_station_changes (
+      station_code TEXT NOT NULL, at TEXT NOT NULL,
+      installed INTEGER NOT NULL, renting INTEGER NOT NULL, returns INTEGER NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS bike_defects (
       id INTEGER PRIMARY KEY, bike TEXT NOT NULL, label TEXT NOT NULL, created_at TEXT NOT NULL
     );

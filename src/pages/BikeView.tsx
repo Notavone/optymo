@@ -79,6 +79,7 @@ function Stations({ code }: { code: string | null }) {
           : here ? "Autour de moi" : "Toutes les stations",
         rows(from ? nearest(all, from) : plain(all)),
       )}
+      <p className="text-sm text-ardoise">Nombre de vélos : données d'Optymo, <a className={textLink} href="https://opendatacommons.org/licenses/odbl/">licence ODbL</a>.</p>
     </div>
   );
   const detail = current

@@ -1,5 +1,10 @@
 import { zipOf } from "./zip_test_util.ts";
-import { assert, assertAlmostEquals, assertEquals } from "@std/assert";
+import {
+  assert,
+  assertAlmostEquals,
+  assertEquals,
+  assertThrows,
+} from "@std/assert";
 import {
   alignInOrder,
   announcementForStill,
@@ -21,6 +26,7 @@ import {
   onePerKey,
   positionTime,
   prunePassages,
+  recordBikes,
   type Shape,
   untilNight,
   waitingAt,
@@ -29,6 +35,7 @@ import {
   horodateToIso,
   parseBikeStation,
   parseBikeStations,
+  parseGbfs,
   parsePassages,
   PRIVATE_STATION,
 } from "./optymo.ts";
@@ -324,6 +331,49 @@ Deno.test("parseBikeStation lit vélos disponibles, capacité et heure de mise �
     "2026-12-21T22:59:50.000Z",
   );
   assertEquals(parseBikeStation("<p>Erreur</p>", now), null);
+});
+
+Deno.test("flux des vélos : relevés, capacité, station interdite, flux figé et fermetures", () => {
+  const now = Date.parse("2026-12-31T11:31:00Z");
+  const status = (over: Record<string, unknown> = {}) => ({
+    data: {
+      stations: ["st_a", "st_b", PRIVATE_STATION].map((station_id) => ({
+        station_id,
+        num_bikes_available: 7,
+        num_docks_available: 2,
+        last_reported: now / 1000 - 60,
+        is_installed: true,
+        is_renting: true,
+        is_returning: true,
+        ...over,
+      })),
+    },
+  });
+  const info = { data: { stations: [{ station_id: "st_a", capacity: 10 }] } };
+  const read = parseGbfs(status(), info, now);
+  assertEquals(read.map((r) => [r.code, r.available, r.capacity]), [
+    ["st_a", 7, 10],
+    ["st_b", 7, null], // jamais vélos + places
+  ]);
+  assertThrows(() => parseGbfs(status(), info, now + 10 * 60_000)); // figé
+  assertThrows(() => parseGbfs({ data: {} }, info, now)); // vide
+
+  const db = openDb(":memory:");
+  db.exec(
+    "INSERT INTO bike_stations (code, nom, lat, lng, capacity) VALUES ('st_a', 'A', 0, 0, NULL), ('st_b', 'B', 0, 0, 20)",
+  );
+  const at = (min: number) => new Date(now + min * 60_000).toISOString();
+  assertEquals(recordBikes(db, read, at(0)), []); // ouvertes : rien à noter
+  const rows = () =>
+    db.prepare(
+      "SELECT station_code, available, capacity FROM bike_status ORDER BY 1",
+    ).all().map((r) => Object.values(r));
+  assertEquals(rows(), [["st_a", 7, 10], ["st_b", 7, 20]]);
+  const closed = parseGbfs(status({ is_renting: false }), info, now);
+  assertEquals(recordBikes(db, closed, at(2)).length, 2);
+  assertEquals(recordBikes(db, closed, at(4)), []); // une ligne par changement
+  assertEquals(recordBikes(db, read, at(6)).length, 2); // réouverture
+  assertEquals(rows().length, 2); // même heure de relevé : pas de doublon
 });
 
 Deno.test("trainBikeModel : médiane par créneau, repli sur l'heure puis sur la station", () => {

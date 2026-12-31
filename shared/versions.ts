@@ -122,6 +122,7 @@ const CHANGES: Change[] = [
   { type: "ajout", date: "2026-12-31", text: "Trouver un vélo : stations autour de moi, d'un lieu, de Maison ou de Travail, et une autre station proche quand celle-ci est vide ou pleine" },
   { type: "ajout", date: "2026-12-31", text: "Carte : le vélo le plus proche en un clic, les places pour rendre un vélo, et « Partir d'ici » depuis une station" },
   { type: "ajout", date: "2026-12-31", text: "Défauts des vélos : consigne et téléphone d'Optymo, alerte sur les freins et le verrouillage, précisions, réponse modifiable et défaut revenu" },
+  { type: "correction", date: "2026-12-31", text: "Vélos : nombres lus dans le flux officiel d'Optymo, toutes les stations d'un coup" },
 ];
 
 /** Toutes les versions, la plus récente d'abord. */
