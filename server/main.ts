@@ -116,6 +116,8 @@ import {
   addReport,
   alongWith,
   checkReports,
+  isPlausible,
+  NEAR_M,
   recentReports,
 } from "./reports.ts";
 import { currentLines, matchStats } from "./roadMatch.ts";
@@ -888,6 +890,7 @@ type Seen = {
   prev: LiveBus | null;
   shape: Shape;
   along: number;
+  gps: number; // `along` au dernier relevé GPS, sans les signalements
   trip: Trip | null;
   run: Trip | null;
 };
@@ -908,7 +911,7 @@ function seenBuses(buses = liveBuses(), passes = recentPasses()): Seen[] {
     if (!loc) return [];
     const t = Date.parse(b.horodate);
     const trip = tripOn(timetable, run, loc.shape, loc.along, t);
-    const me = { b, prev, ...loc, run, trip };
+    const me = { b, prev, ...loc, gps: loc.along, run, trip };
     const report = reports.findLast((r) =>
       r.pupitre === b.pupitre && r.course === b.course && r.at > b.horodate
     );
@@ -973,6 +976,20 @@ const activeFactor = ({ b, shape }: Seen) =>
       `${b.pupitre}|${b.course}`,
     )
     : paceFactor(liveCtx().pace, shape, Date.parse(b.horodate));
+
+// Où le bus devrait être à `now`, en m le long du tracé d'Optymo.
+const placeNow = (me: Seen, now: number) =>
+  isStill(me) ? me.along : alongAt(
+    timeline(
+      model,
+      me.shape,
+      me.along,
+      Date.parse(me.b.horodate),
+      me.trip,
+      activeFactor(me),
+    ),
+    now,
+  );
 
 // Position estimée maintenant sur le tracé de la carte, et trajet des 2 min qui suivent la position GPS (`points`) : le site y
 // avance le bus en continu entre deux appels. Un bus à l'arrêt y reste : sur 8 h de relevés, le faire repartir donnait
@@ -1069,7 +1086,7 @@ const confidence = (eta: number, shape: Shape) =>
 // `ahead` : les arrêts devant un bus (`rank` : rang sur son tracé), avec notre prévision et l'annonce Optymo de ce bus
 // (`estimate`), s'il en a une. Tous, et pas le prochain seul : le site passe au suivant sans attendre. `place` : son tracé,
 // sa position parmi les arrêts (`stopPosition`) et son heure à chaque arrêt (`times` : passage détecté, sinon prévision, null
-// si inconnue) ; null si on ne sait pas le situer. Pas d'heure au premier arrêt : on n'y détecte que l'arrivée du bus au
+// si inconnue), et `from`, le rang du premier arrêt où un usager peut encore le signaler (-1 : aucun) ; null si on ne sait pas le situer. Pas d'heure au premier arrêt : on n'y détecte que l'arrivée du bus au
 // terminus, pas son départ. Ailleurs, jamais avant l'arrêt précédent : l'annonce Optymo mêlée à chaque prévision les
 // croisait parfois (31 s au plus).
 app.get("/api/bus/:pupitre/next", (req, res) => {
@@ -1094,6 +1111,9 @@ app.get("/api/bus/:pupitre/next", (req, res) => {
     ? {
       shape_id: me.shape.shape_id,
       pos: stopPosition(me.shape, me.along),
+      from: me.shape.stops.findIndex((s) =>
+        s.along >= me.gps - NEAR_M
+      ),
       times: me.shape.stops.map(({ code }, i) => {
         const t = i && (served!.get(code) ?? etas[i]?.eta);
         return t ? new Date(last = Math.max(last, t)).toISOString() : null;
@@ -1347,7 +1367,8 @@ app.post("/api/trips", async (req, res) => {
 
 // Un usager à l'arrêt voit le bus attendu, ou ne le voit pas (reports.ts). Seulement le premier bus de sa ligne et
 // destination, prévu bientôt : 5 min s'il est là (il peut être en avance), 1 min s'il manque, plus 1 min de marge pour
-// l'âge de la page affichée.
+// l'âge de la page affichée. Ou l'usager suit ce bus, depuis son panneau ou un trajet, et dit à quel arrêt il est
+// (`isPlausible`) ; pas pour un bus hors service : accepter dirait où il est garé.
 app.post("/api/stops/:code/reports", (req, res) => {
   const code = req.params.code;
   const { pupitre, present } = req.body ?? {};
@@ -1373,9 +1394,13 @@ app.post("/api/stops/:code/reports", (req, res) => {
       target,
       me.trip,
     )?.eta;
+  const expected = me && eta && raw &&
+    eta - now <= (present ? 6 : 2) * 60_000 &&
+    !othersTo(code, me, all).some((o) => o !== null && o < raw - 60_000);
   if (
-    !me || !eta || !raw || eta - now > (present ? 6 : 2) * 60_000 ||
-    othersTo(code, me, all).some((o) => o !== null && o < raw - 60_000)
+    !me ||
+    !(expected || present && busesOnDuty().has(pupitre) &&
+        isPlausible(me.shape, code, me.gps, placeNow(me, now)))
   ) {
     return void res.status(409).json({ error: "bus non attendu à cet arrêt" });
   }
@@ -1385,7 +1410,7 @@ app.post("/api/stops/:code/reports", (req, res) => {
   const last = lastPass(me.b, passes);
   const seen = shapesById().get(last?.shape_id ?? "");
   const rank = (c?: string) => seen?.stops.findIndex((s) => s.code === c) ?? -1;
-  const shape = seen && rank(code) > rank(last?.stop_code) ? seen : me.shape;
+  const shape = seen && rank(code) >= rank(last?.stop_code) ? seen : me.shape;
   const weight = addReport(
     db,
     {
@@ -1398,6 +1423,8 @@ app.post("/api/stops/:code/reports", (req, res) => {
     },
     userOf(db, tokenOf(req))?.id ?? null,
     now,
+    // Au premier arrêt, le bus attend souvent son départ : cette attente serait apprise comme temps de trajet.
+    shape.stops[0]?.code !== code,
   );
   shared.clear();
   // Signaleur de confiance : montré à tous tout de suite, les autres au prochain relevé GPS.

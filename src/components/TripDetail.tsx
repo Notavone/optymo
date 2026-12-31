@@ -1,10 +1,11 @@
 import type { ReactNode } from "react";
 import { nearest } from "../../shared/bikes.ts";
 import type { BusLeg, Expected, Trip, TripLeg, Unsure } from "../../shared/trips.ts";
-import { type BikeStation, time } from "../lib/api.ts";
+import { type BikeStation, type Line, time } from "../lib/api.ts";
 import { distance } from "../lib/places.ts";
 import { href } from "../lib/route.ts";
 import { dayOf, duration, FEW, isLive, minutes, tightness } from "../lib/trips.ts";
+import { LegReport } from "./BusReport.tsx";
 import DepartAlert from "./DepartAlert.tsx";
 import { LegAlert } from "./GetOffAlert.tsx";
 import { bikesText, type Colors, Icon, LineBadge, LiveMark, secondary, textLink } from "./ui.tsx";
@@ -36,7 +37,7 @@ function Count({ of: { count, usual, now }, one, many }: { of: Expected; one: st
   return count <= FEW ? <Warning>{text}</Warning> : <p className="text-sm text-ardoise">{text}</p>;
 }
 
-function Bus({ leg, first, colors }: { leg: BusLeg; first: boolean; colors: Colors }) {
+function Bus({ leg, first, colors, lines }: { leg: BusLeg; first: boolean; colors: Colors; lines: Line[] }) {
   const [on, off] = [leg.stops[0], leg.stops.at(-1)!];
   const name = ({ code, nom }: typeof on) => code ? <a className={textLink} href={href("carte", "arret", code)}>{nom}</a> : <b>{nom}</b>;
   return (
@@ -44,6 +45,7 @@ function Bus({ leg, first, colors }: { leg: BusLeg; first: boolean; colors: Colo
       <p className="flex items-center gap-2"><LineBadge ligne={leg.ligne} colors={colors} className="size-8" /><b className="leading-tight">vers {leg.course}</b></p>
       <p className="mt-1">Monter à {name(on)}</p>
       <p className="text-sm text-ardoise">{leg.pupitre ? <>{isLive(leg) && <LiveMark confidence={leg.confidence} />} Notre prévision, bus suivi en direct</> : "Horaire théorique"}</p>
+      <LegReport leg={leg} lines={lines} />
       <Access unsure={leg.unsure} />
       {leg.tight && <Warning>{tightness(leg, first)}</Warning>}
       {leg.next && (
@@ -75,8 +77,8 @@ function PlanB({ of: { code, bikes }, all }: { of: { code: string; bikes: Expect
   );
 }
 
-function Step({ leg, first, colors, bikes }: { leg: TripLeg; first: boolean; colors: Colors; bikes: BikeStation[] }) {
-  if (leg.kind === "bus") return <Bus leg={leg} first={first} colors={colors} />;
+function Step({ leg, first, colors, lines, bikes }: { leg: TripLeg; first: boolean; colors: Colors; lines: Line[]; bikes: BikeStation[] }) {
+  if (leg.kind === "bus") return <Bus leg={leg} first={first} colors={colors} lines={lines} />;
   const length = `${duration(leg)}, ${leg.approx ? "environ " : ""}${meters(leg.meters)}`;
   if (leg.kind === "bike") {
     const station = ({ code, nom }: { code: string; nom: string }) => <a className={textLink} href={href("carte", "velo", code)}>{nom}</a>;
@@ -107,7 +109,7 @@ function Step({ leg, first, colors, bikes }: { leg: TripLeg; first: boolean; col
 }
 
 /** Étapes d'un trajet, dans le panneau de la carte. */
-export default function TripDetail({ trip, colors, bikes, onRepeat }: { trip: Trip; colors: Colors; bikes: BikeStation[]; onRepeat: () => void }) {
+export default function TripDetail({ trip, colors, lines, bikes, onRepeat }: { trip: Trip; colors: Colors; lines: Line[]; bikes: BikeStation[]; onRepeat: () => void }) {
   const bus = trip.legs.findIndex((l) => l.kind === "bus");
   const parts = [trip.walk > 0 && `${minutes(trip.walk)} min à pied`, trip.bike > 0 && `${minutes(trip.bike)} min à vélo`].filter(Boolean);
   return (
@@ -122,7 +124,7 @@ export default function TripDetail({ trip, colors, bikes, onRepeat }: { trip: Tr
         {trip.legs.map((leg, i) => (
           <li key={i} className="grid grid-cols-[3.25rem_1fr] gap-3">
             <span className="pt-0.5 font-display font-bold tabular-nums">{time(leg.start)}</span>
-            <div className="border-l-2 border-trait pb-5 pl-4"><Step leg={leg} first={i === bus} colors={colors} bikes={bikes} /></div>
+            <div className="border-l-2 border-trait pb-5 pl-4"><Step leg={leg} first={i === bus} colors={colors} lines={lines} bikes={bikes} /></div>
           </li>
         ))}
         <li className="grid grid-cols-[3.25rem_1fr] gap-3">

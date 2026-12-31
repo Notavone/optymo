@@ -2,9 +2,10 @@ import L from "leaflet";
 import { type RefObject, useEffect, useMemo, useRef, useState } from "react";
 import { Circle, CircleMarker, MapContainer, Marker, Pane, TileLayer, Tooltip, useMap, useMapEvents, ZoomControl } from "react-leaflet";
 import { type Arrivals, minutesTo, useArrivals } from "../lib/arrivals.ts";
-import { type Bus, type Line, type Next, nextUrl, type Service, time, useNow, usePoll, useStops } from "../lib/api.ts";
+import { type Bus, type Line, type Service, time, useNow, usePoll, useStops } from "../lib/api.ts";
 import { useBikes } from "../lib/bikes.ts";
-import BusMarker, { shownAt, useShownAlong } from "../components/BusMarker.tsx";
+import BusMarker, { shownAt } from "../components/BusMarker.tsx";
+import { PlaceReport, useBusNext } from "../components/BusReport.tsx";
 import { LineAlertHint } from "../components/FavoriteLines.tsx";
 import FindBus from "../components/FindBus.tsx";
 import Finder from "../components/Finder.tsx";
@@ -117,11 +118,7 @@ function Camera({ target, points, follow, here, asked, recenter, onZoom }: {
 }
 
 function BusDetail({ bus, lines, colors }: { bus: Bus; lines: Line[]; colors: Colors }) {
-  const { data, at, error } = usePoll<Next>(nextUrl(bus.pupitre), 15_000);
-  const line = lines.find((l) => l.shape_id === data?.place?.shape_id);
-  const along = useShownAlong()(bus.pupitre, line?.shape_id ?? "");
-  // Le premier arrêt que le bus de la carte n'a pas encore passé, sans attendre le relevé GPS suivant.
-  const next = data?.ahead.find(({ rank }) => along === undefined || !(line!.stops[rank]?.along < along));
+  const { data, at, error, line, next, reload } = useBusNext(bus.pupitre, lines);
   const now = useNow();
   const when = (e: { eta_at: string } | null) => {
     if (!e) return "Inconnu";
@@ -155,6 +152,7 @@ function BusDetail({ bus, lines, colors }: { bus: Bus; lines: Line[]; colors: Co
           <a className={`${secondary} w-full`} href={href("carte", "arret", next.stop.code, bus.pupitre)}>Tous les bus à cet arrêt</a>
         </>
       )}
+      {next && line && <PlaceReport pupitre={bus.pupitre} line={line} place={data!.place!} next={next.rank} reload={reload} />}
       {next && line && isUrban(line) && <BusAlert bus={bus.pupitre} stops={data!.ahead.filter((s) => s.rank > 0 && s.rank >= next.rank).map((s) => s.stop)} />}
       {line?.complete && <LineStops line={line} colors={colors} bus={bus.pupitre} place={data!.place!} link={(c) => href("carte", "arret", c, bus.pupitre)} />}
       <p className="text-sm text-ardoise">Véhicule {bus.pupitre}, {bus.estimated ? "position estimée depuis le relevé GPS" : "position"} de {time(bus.horodate)}.</p>
@@ -364,7 +362,7 @@ export default function MapView({ lines, colors, parts }: { lines: Line[]; color
               {Date.parse(trip.end) < Date.now() ? "Ce trajet est terminé." : `Ce trajet a commencé à ${time(trip.start)}.`}
             </p>
           )}
-          <TripDetail trip={trip} colors={colors} bikes={bikes ?? []} onRepeat={trips.repeat} />
+          <TripDetail trip={trip} lines={lines} colors={colors} bikes={bikes ?? []} onRepeat={trips.repeat} />
         </Panel>
       )}
       {kind === "ici" && <Panel title="Je suis dans un bus"><FindBus colors={colors} /></Panel>}

@@ -45,9 +45,10 @@ export type Passage = { rank: number; ligne: string; destination: string; raw: s
 export type Prediction = { pupitre: string; ligne: string; course: string; shape_id: string; eta_at: string; minutes: number; learned: number; from_optymo: boolean; confidence?: number | null; after: string | null };
 /**
  * Place d'un bus sur un tracé : `pos` = rang d'un arrêt, ou rang - 0,5 s'il roule vers cet arrêt. `times` : son heure à
- * chaque arrêt du tracé, constatée aux arrêts passés, prévue aux suivants, null si inconnue.
+ * chaque arrêt du tracé, constatée aux arrêts passés, prévue aux suivants, null si inconnue. `from` : rang du premier arrêt où
+ * on peut encore le signaler.
  */
-export type Place = { shape_id: string; pos: number; times: (string | null)[] };
+export type Place = { shape_id: string; pos: number; from?: number; times: (string | null)[] };
 /** `ahead` : arrêts devant la dernière position GPS du bus, dans l'ordre (`rank` : rang sur le tracé de `place`). */
 export type Next = {
   place: Place | null;

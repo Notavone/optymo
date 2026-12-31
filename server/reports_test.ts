@@ -7,6 +7,7 @@ import {
   addReport,
   alongWith,
   checkReports,
+  isPlausible,
   recentReports,
   verdictOf,
   weightOf,
@@ -78,6 +79,16 @@ Deno.test("signalements : la place du bus est corrigée selon la confiance", () 
   assertAlmostEquals(place(0, 1), 500, 0.1);
   assertAlmostEquals(place(0, 0.3), 650 - 0.3 * 150, 1);
   assertAlmostEquals(place(0, 0.3, true), 500, 0.1); // immobile : il n'a pas bougé
+  // Vu juste après l'arrêt : le GPS date à 15 s près, le bus peut y être encore.
+  const past = (present: number) =>
+    alongWith(emptyModel(), { ...me, along: b + 50 }, T, false, {
+      at: iso(T),
+      stop_code: "B",
+      present,
+      weight: 1,
+    });
+  assertAlmostEquals(past(1)!, b, 0.1);
+  assertEquals(past(0), null);
   // Arrêt déjà dépassé selon le GPS : rien à corriger.
   assertEquals(
     alongWith(emptyModel(), { ...me, along: 1500 }, T, false, {
@@ -88,6 +99,24 @@ Deno.test("signalements : la place du bus est corrigée selon la confiance", () 
     }),
     null,
   );
+});
+
+Deno.test("signalements : un bus suivi se dit autour de l'arrêt attendu, jamais derrière le GPS", () => {
+  const line = {
+    stops: ["A", "B", "C", "D", "E", "F"].map((code, i) => ({
+      code,
+      along: i * 400,
+    })),
+  };
+  const where = (gps: number, here: number) =>
+    line.stops.filter((s) => isPlausible(line, s.code, gps, here))
+      .map((s) => s.code).join("");
+  assertEquals(where(350, 900), "BCDEF"); // C passé d'après nous seulement ; D attendu, à 2 rangs près
+  assertEquals(where(950, 960), "DEF"); // vu 150 m après C : il n'y est plus
+  assertEquals(where(850, 900), "CDEF"); // à 50 m : il peut y être encore
+  assertEquals(where(0, 0), "ABC"); // au départ
+  assertEquals(where(1650, 2100), "EF"); // après le dernier arrêt
+  assertEquals(isPlausible(line, "Z", 0, 0), false);
 });
 
 Deno.test("signalements : le GPS confirme, dément ou ne dit rien", () => {
@@ -128,6 +157,10 @@ Deno.test("signalements : un signaleur de confiance fait foi sur le passage GPS"
   );
   gps.run(iso(T + 20_000));
   assertEquals(arrivals(db), [{ stop_code: "B", arrived_at: iso(T) }]);
+  // Au départ du tracé, il attend : signalé, mais pas appris.
+  assertEquals(addReport(db, { ...report, stop_code: "A" }, 1, T, false), 1);
+  assertEquals(arrivals(db).length, 1);
+  assertEquals(recentReports(db, iso(T - 1)).length, 3);
 });
 
 Deno.test("signalements : un compte fiable ne comble qu'un trou du GPS", () => {

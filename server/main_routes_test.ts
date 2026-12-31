@@ -218,6 +218,24 @@ Deno.test("routes : positions des chauffeurs, comptes et limites", async (t) => 
       },
     );
 
+    await t.step(
+      "signalement : le bus suivi, autour de l'arrêt attendu",
+      async () => {
+        const { place } = (await call("GET", "/api/bus/10/next")).json();
+        const [{ stops }] = (await call("GET", "/api/lines")).json();
+        // Hatry, vrai arrêt d'Optymo sur ce tracé, est devant ; Dubail, 150 m derrière le GPS, est passé.
+        assertEquals(stops[place.from].code, "hatry");
+        const report = async (code: string, pupitre: string) =>
+          (await call("POST", `/api/stops/${code}/reports`, {
+            pupitre,
+            present: true,
+          })).status;
+        assertEquals(await report("dubail", "10"), 409);
+        assertEquals(await report("b", "10"), 200); // le 30 est pourtant devant lui
+        assertEquals(await report("b", "30"), 409); // il y est garé, hors service
+      },
+    );
+
     await t.step("sans compte : 401 ; compte d'un autre : 409", async () => {
       for (const [method, path, body] of writes) {
         const page = { ...body, username: "lea" };

@@ -22,7 +22,7 @@ export type Report = {
 const ANONYMOUS_WEIGHT = 0.3;
 const LEARN_WEIGHT = 0.5; // en deçà, un signalement confirmé n'entre pas dans l'apprentissage
 const REPEAT_MS = 10 * 60_000;
-const NEAR_M = 100; // on voit venir le bus avant qu'il soit à l'arrêt, et le GPS date à 15 s près
+export const NEAR_M = 100; // on voit venir le bus avant qu'il soit à l'arrêt, et le GPS date à 15 s près
 const MAX_CHECK_GAP_MS = 10 * 60_000;
 
 const isoAt = (t: number) => new Date(t).toISOString();
@@ -47,12 +47,16 @@ const addArrival = (db: Db, r: Omit<Report, "present" | "weight">) =>
     "INSERT OR IGNORE INTO arrivals (pupitre, ligne, course, shape_id, stop_code, arrived_at) VALUES (?, ?, ?, ?, ?, ?)",
   ).run(r.pupitre, r.ligne, r.course, r.shape_id, r.stop_code, r.at);
 
-/** Enregistre un signalement ; la même réponse du même compte pour ce bus dans les 10 min ne compte qu'une fois. Rend son poids, null s'il est ignoré. */
+/**
+ * Enregistre un signalement ; la même réponse du même compte pour ce bus dans les 10 min ne compte qu'une fois. Rend son poids,
+ * null s'il est ignoré. `learn` faux : pas un passage, même d'un signaleur de confiance.
+ */
 export function addReport(
   db: Db,
   r: Omit<Report, "at" | "present" | "weight"> & { present: boolean },
   userId: number | null,
   now: number,
+  learn = true,
 ) {
   const present = Number(r.present), at = isoAt(now);
   if (
@@ -74,7 +78,7 @@ export function addReport(
     userId,
     weight,
   );
-  if (r.present && weight === 1) addArrival(db, { ...r, at });
+  if (r.present && weight === 1 && learn) addArrival(db, { ...r, at });
   return weight;
 }
 
@@ -84,9 +88,27 @@ export const recentReports = (db: Db, since: string) =>
     .all(since) as Report[];
 
 /**
+ * Un usager qui suit ce bus peut-il le dire à l'arrêt `code` ? `gps` : sa place (m) au dernier relevé, `here` : sa place estimée
+ * maintenant. Le site propose l'arrêt attendu, celui d'avant et celui d'après. Un rang de plus ici : le bus qu'il dessine a un
+ * peu de retard sur `here`. Jamais un arrêt que le GPS a déjà vu passer : un bus ne recule pas.
+ */
+export function isPlausible(
+  { stops }: Pick<Shape, "stops">,
+  code: string,
+  gps: number,
+  here: number,
+) {
+  const ahead = stops.findIndex((s) => s.along >= here);
+  const next = ahead < 0 ? stops.length : ahead;
+  return stops.some((s, i) =>
+    s.code === code && Math.abs(i - next) <= 2 && s.along >= gps - NEAR_M
+  );
+}
+
+/**
  * Place (m le long du tracé) d'un bus vu par GPS à `t`, à l'heure du signalement `r`, plus récent : sa place estimée, tirée
  * selon la confiance vers l'arrêt s'il y est, ou vers son dernier relevé GPS s'il n'y est pas (au pire, il n'a pas bougé).
- * null si l'arrêt n'est pas devant lui.
+ * null si l'arrêt n'est pas devant lui (à `NEAR_M` près s'il y est : le GPS peut l'avoir mis juste après).
  */
 export function alongWith(
   model: Model,
@@ -96,7 +118,7 @@ export function alongWith(
   r: Pick<Report, "at" | "stop_code" | "present" | "weight">,
 ) {
   const stop = shape.stops.find((s) =>
-    s.code === r.stop_code && s.along >= along
+    s.code === r.stop_code && s.along >= along - (r.present ? NEAR_M : 0)
   );
   if (!stop) return null;
   const guess = still

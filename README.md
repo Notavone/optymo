@@ -93,7 +93,7 @@ Ne pas rallumer l'ancien serveur ensuite : les deux bases divergeraient et Optym
 
 ## Signaleurs de confiance
 
-Sur la page d'un arrêt, chacun peut signaler que le bus attendu est là ou non. Le signalement d'un compte de confiance est tenu pour sûr ; les autres sont pondérés, puis vérifiés au relevé GPS suivant. Pour donner ce statut à un compte (0 le retire), remplacer `PSEUDO` :
+Sur un arrêt ou sur son trajet, chacun peut signaler que le bus attendu est là ou non ; sur un bus suivi, à quel arrêt il est. Le signalement d'un compte de confiance est tenu pour sûr ; les autres sont pondérés, puis vérifiés au relevé GPS suivant. Pour donner ce statut à un compte (0 le retire), remplacer `PSEUDO` :
 
 ```sh
 docker exec optymo deno eval 'import { DatabaseSync } from "node:sqlite"; console.log(new DatabaseSync("/app/data/optymo.db").prepare("UPDATE users SET trusted = 1 WHERE username = ?").run("PSEUDO"))'
