@@ -130,6 +130,7 @@ const CHANGES: Change[] = [
   { type: "ajout", date: "2026-12-31", text: "Vélos : les 7 derniers jours d'une station, les heures où l'on prend un vélo et les stations les plus utilisées" },
   { type: "ajout", date: "2026-12-31", text: "Stations de vélos : signaler qu'aucun vélo ne part ou qu'on ne peut pas en rendre, et voir ce que d'autres ont signalé" },
   { type: "ajout", date: "2026-12-31", text: "Page Données : les sources des données et les logiciels utilisés, avec leurs licences" },
+  { type: "correction", date: "2026-12-31", text: "Carte sur téléphone : deux lignes de boutons au lieu de trois, et des favoris qui défilent jusqu'aux bords de l'écran" },
 ];
 
 /** Toutes les versions, la plus récente d'abord. */

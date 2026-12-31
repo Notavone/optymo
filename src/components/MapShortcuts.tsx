@@ -19,6 +19,8 @@ export default function MapShortcuts({ stops, bikes }: { stops: Stop[]; bikes: B
   const mine = foundSaved(useSavedPlaces());
   const unset = Boolean(useUsername()) && !mine.length;
   const chip = "flex min-h-11 shrink-0 items-center gap-1.5 rounded-md bg-surface px-3 font-semibold shadow-flottant hover:bg-azur-50";
+  // Sur téléphone, sur la même ligne que les boutons de la carte ; écran étroit : « Je suis dans un bus » sur deux lignes dans son bouton, puis sans icône.
+  const action = `${chip} text-balance max-md:gap-1 max-md:px-2 max-md:text-sm max-md:leading-tight`;
   const favStops = fav.stops.flatMap((c) => stops.find((s) => s.code === c) ?? []);
   const favBikes = fav.bikes.flatMap((c) => bikes.find((s) => s.code === c) ?? []);
   const [near, setNear] = useState<{ busy: boolean; error: string | null }>({ busy: false, error: null });
@@ -33,15 +35,16 @@ export default function MapShortcuts({ stops, bikes }: { stops: Stop[]; bikes: B
   };
   return (
     <>
-      <div className="mt-2 mr-[6.75rem] flex w-fit flex-wrap gap-2 md:mr-0">
-        <a className={chip} href={href("carte", "ici")}><Icon name="bus" className="size-5 text-ardoise" />Je suis dans un bus</a>
-        <button type="button" className={chip} disabled={near.busy || !bikes.length} onClick={findBike}>
-          <Icon name="velos" className={`size-5 text-ardoise ${near.busy ? "animate-pulse" : ""}`} />Vélo le plus proche
+      <div className="mt-2 mr-[6.5rem] flex w-fit gap-2 md:mr-0">
+        <a className={`${action} max-md:shrink`} href={href("carte", "ici")}><Icon name="bus" className="size-5 text-ardoise max-[374px]:hidden" />Je suis dans un bus</a>
+        <button type="button" className={action} disabled={near.busy || !bikes.length} onClick={findBike}>
+          <Icon name="velos" className={`size-5 text-ardoise ${near.busy ? "animate-pulse" : ""}`} />Vélo proche
         </button>
       </div>
       {near.error && <p role="alert" className="mt-2 w-fit rounded-md bg-surface px-3 py-2 text-vide shadow-flottant">{near.error}</p>}
       {(favStops.length + favBikes.length + mine.length > 0 || unset) && (
-        <nav aria-label="Raccourcis" className="mt-2 flex gap-2 overflow-x-auto pb-4 [scrollbar-width:none] md:flex-wrap">
+        // Sur téléphone, défile d'un bord à l'autre de l'écran ; marges intérieures : sinon le défilement coupe les ombres.
+        <nav aria-label="Raccourcis" className="-mx-3 flex gap-2 overflow-x-auto px-3 pt-2 pb-4 [scrollbar-width:none] scroll-px-3 md:flex-wrap">
           {mine.map(({ kind, place }) => (
             <a key={kind} className={chip} href={tripNow(place)}>
               <Icon name={kind} className="size-5 text-ardoise" /><span className="sr-only">Itinéraire vers </span>{place.nom}
