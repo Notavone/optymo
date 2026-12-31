@@ -4,6 +4,7 @@ import { HttpError, onReturn, postJson, time } from "./api.ts";
 import { useSavedPlaces } from "./favorites.ts";
 import { follow, isFollowed, unfollow, useFollowed } from "./followed.ts";
 import { locate, locateError } from "./geolocate.ts";
+import { useProof } from "./proof.ts";
 import { foundSaved, type Place, placeKey, placeOf } from "./places.ts";
 import { go, href } from "./route.ts";
 
@@ -47,10 +48,11 @@ export const tripNow = (to: Place) => href("carte", "trajet", "ici", placeKey(to
 
 const MIN = 60_000;
 export const minutes = (s: number) => Math.max(1, Math.round(s / 60));
-export const duration = ({ start, end }: { start: string; end: string }) => {
-  const min = minutes((Date.parse(end) - Date.parse(start)) / 1000);
+export const lasting = (s: number) => {
+  const min = minutes(s);
   return min < 60 ? `${min} min` : `${Math.floor(min / 60)} h ${String(min % 60).padStart(2, "0")}`;
 };
+export const duration = ({ start, end }: { start: string; end: string }) => lasting((Date.parse(end) - Date.parse(start)) / 1000);
 export const isBus = (l: TripLeg) => l.kind === "bus";
 /** Ondes du temps réel : bus suivi, montée dans 45 min au plus, comme à un arrêt. Sa course suivante peut partir des heures après. */
 export const isLive = (l: BusLeg) => l.pupitre !== null && Date.parse(l.start) - Date.now() <= 45 * MIN;
@@ -160,6 +162,7 @@ export function useTrips(parts: string[] | null) {
   useEffect(() => {
     if (following && found && (found.start !== followed!.start || found.end !== followed!.end)) follow({ ...followed!, start: found.start, end: found.end });
   }, [following, found]);
+  const proof = useProof(following ? followed : null, shown);
   /** Les options du trajet ouvert, à heure fixe : son adresse le retrouve plus tard. */
   const fixed = (): TripOptions => options.when === "now" ? { ...options, when: "leave", at: localTime(shown!.at) } : options;
   /** Départs suivants (1) ou précédents (-1) : juste après ceux de la liste, ou une heure de l'autre côté. */
@@ -186,8 +189,10 @@ export function useTrips(parts: string[] | null) {
   const start = () => {
     const { trip, ends } = shown!, i = [from!, to!].findIndex((p) => !p.at);
     const keys = [placeKey(from), placeKey(to), optionsKey(fixed()), trip.id, trip.key];
-    unfollow(); // le précédent, s'il est arrivé, donne ses lignes au Lignodex
-    follow({ parts: keys, start: trip.start, end: trip.end, lignes: trip.legs.filter(isBus).map((l) => l.ligne), here: i < 0 ? null : { lat: ends[i].lat, lng: ends[i].lng } });
+    const proofId = crypto.randomUUID?.(); // absent hors HTTPS, comme la position
+    unfollow(); // le précédent donne ses étapes confirmées au Lignodex
+    follow({ parts: keys, start: trip.start, end: trip.end, id: proofId, here: i < 0 ? null : { lat: ends[i].lat, lng: ends[i].lng } });
+    proof.ask(proofId); // dans le clic : la demande de position s'explique par lui
     location.replace(href("carte", "trajet", ...keys));
   };
   /** Ouvre la page Compte pour répéter le trajet ouvert, avec ses modes, ou la recherche. */
@@ -213,7 +218,7 @@ export function useTrips(parts: string[] | null) {
     trip: shown?.trip ?? null,
     paths: shown?.paths ?? [],
     share: shown && share(),
-    following, follow: start, unfollow,
+    following, follow: start, unfollow, proof,
     /** Ouvert par un lien partagé. */
     shared: keep !== undefined,
     /** Heure du calcul, si le trajet ouvert n'est plus dans les dernières réponses. */

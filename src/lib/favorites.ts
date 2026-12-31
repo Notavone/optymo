@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from "react";
 import type { PlaceKind, Repeat, SavedPlaces, SavedRepeat } from "../../shared/trips.ts";
 import { createListeners, getJson, HttpError, postJson } from "./api.ts";
-import { forget } from "./followed.ts";
+import { forget, unprove } from "./followed.ts";
 import { deviceEndpoint, syncDevice } from "./notifications.ts";
 
 export type FavoriteKind = "stops" | "bikes" | "lines";
@@ -97,6 +97,7 @@ addEventListener("focus", refresh);
 /** Session finie : l'appareil et les autres onglets quittent aussi le compte. */
 function expired() {
   setAccount(null);
+  unprove();
   notify();
   syncDevice();
   tabs?.postMessage("compte");

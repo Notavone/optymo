@@ -55,7 +55,7 @@ export default function App() {
         {tab === "arrets" && <StopView code={parts[0] ?? null} lines={lines} colors={colors} />}
         {tab === "velos" && <BikeView parts={parts} />}
         {tab === "donnees" && <DataView />}
-        {tab === "compte" && <AccountView page={parts[0]} lines={lines} colors={colors} />}
+        {tab === "compte" && <AccountView page={parts[0]} sub={parts[1]} lines={lines} colors={colors} />}
       </main>
       {followed && !onTrip && <FollowBar key={followed.parts[3]} followed={followed} />}
       <News />

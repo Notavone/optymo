@@ -1,3 +1,5 @@
+import type { RideTotal } from "./rides.ts";
+
 // Règles du jeu et réponses de ses routes, communes au serveur (server/game.ts) et au site. Il faut un compte pour jouer.
 
 /** « Il est là » confirmé par le GPS. Au-delà de la limite du jour, il compte encore pour la fiabilité, plus pour les points. */
@@ -79,4 +81,5 @@ export type Game = {
   duels: Duel[];
   duelsLeft: number;
   caught: { ligne: string; n: number }[]; // lignes du Lignodex et signalements confirmés ; 0 : prise pendant un trajet suivi
+  rides: RideTotal[]; // voyages confirmés, par ligne et par station de vélos
 };

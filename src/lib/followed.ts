@@ -1,13 +1,14 @@
 import { useEffect, useSyncExternalStore } from "react";
+import type { Rode, Seen } from "../../shared/rides.ts";
 import type { TripPoint } from "../../shared/trips.ts";
 import { createListeners, store, stored, useNow } from "./api.ts";
 
 /**
  * Le trajet que l'usager suit, sur cet appareil. `parts` : son adresse, après « trajet » (route.ts), avec de quoi le refaire.
- * `here` : où était « Ma position » au moment du choix. `lignes` : celles de ses bus, pour le Lignodex. Ni tracé ni étapes : ils
- * diraient où sont Maison et Travail.
+ * `here` : où était « Ma position » au moment du choix. `seen` : ce que la position a confirmé (proof.ts), pour le Lignodex ; `id`,
+ * tiré au hasard, absent hors HTTPS. Ni tracé ni étapes : ils diraient où sont Maison et Travail.
  */
-export type Followed = { parts: string[]; start: string; end: string; here: TripPoint | null; lignes?: string[] };
+export type Followed = { parts: string[]; start: string; end: string; here: TripPoint | null; id?: string; seen?: Seen };
 const KEY = "optymo-suivi";
 const GRACE_MS = 30 * 60_000; // après l'arrivée prévue
 
@@ -26,31 +27,43 @@ export function follow(f: Followed | null) {
   notify();
 }
 
-// Lignes d'un trajet suivi jusqu'à son arrivée, leur numéro seul, le temps de les ajouter au compte (`useGameAccount`, game.ts).
-const CAUGHT = "optymo-lignes";
-const readCaught = () => {
-  const l = stored<string[]>(CAUGHT);
+/** Avance la confirmation du trajet `id`, sauf si le suivi s'est arrêté pendant que l'appareil cherchait sa position. */
+export function mark(id: string, next: (seen: Seen) => Seen) {
+  if (current?.id === id) follow({ ...current, seen: next(current.seen ?? {}) });
+}
+
+// Voyages confirmés d'un trajet fini, sans date ni lieu, le temps de les ajouter au compte (`useGameAccount`, game.ts).
+const RODE = "optymo-voyages";
+const readRode = () => {
+  const l = stored<Rode[]>(RODE);
   return Array.isArray(l) ? l : [];
 };
-let caught = readCaught();
-addEventListener("storage", (e) => { if (e.key === CAUGHT || e.key === null) { caught = readCaught(); notify(); } });
-function setCaught(l: string[]) {
-  caught = l;
-  store(CAUGHT, l);
+let rode = readRode();
+store("optymo-lignes", null); // lignes en attente du site précédent, non confirmées
+addEventListener("storage", (e) => { if (e.key === RODE || e.key === null) { rode = readRode(); notify(); } });
+function setRode(l: Rode[]) {
+  rode = l;
+  store(RODE, l);
   notify();
 }
-export const dropCaught = () => setCaught([]);
-export const useCaught = () => useSyncExternalStore(subscribe, () => caught);
+/** `sent` : ceux que le compte a reçus ; un autre a pu s'ajouter pendant l'envoi. */
+export const dropRode = (sent: Rode[]) => setRode(rode.filter((r) => !sent.some((s) => s.id === r.id)));
+export const useRode = () => useSyncExternalStore(subscribe, () => rode);
 
-/** Fin du suivi. Arrêté avant l'arrivée, le trajet ne laisse rien. */
+/** Fin du suivi : seules les étapes confirmées par la position comptent, même arrêté avant l'arrivée. */
 export function unfollow() {
-  if (current?.lignes?.length && Date.now() >= Date.parse(current.end)) setCaught([...new Set([...caught, ...current.lignes])]);
+  const id = current?.id, rides = Object.values(current?.seen ?? {}).flatMap((s) => s.rides ?? []);
+  if (id && rides.length && !rode.some((r) => r.id === id)) setRode([...rode, { id, rides }]);
   follow(null);
+}
+/** Session finie : le trajet reste suivi, mais ses étapes confirmées n'iront pas au compte suivant. */
+export function unprove() {
+  if (current) follow({ ...current, id: undefined, seen: undefined });
 }
 /** Déconnexion : rien ne doit rejoindre le compte suivant. */
 export function forget() {
   follow(null);
-  dropCaught();
+  setRode([]);
 }
 
 export function useFollowed(): Followed | null {

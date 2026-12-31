@@ -177,6 +177,7 @@ Deno.test("routes : positions des chauffeurs, comptes et limites", async (t) => 
       ["POST", "/api/bets", {}],
       ["POST", "/api/duels", {}],
       ["POST", "/api/caught-lines", { lignes: ["1"] }],
+      ["POST", "/api/rides", { trips: [] }],
     ];
     const account = async (username: string) => {
       const r = await call("POST", "/api/auth/register", {

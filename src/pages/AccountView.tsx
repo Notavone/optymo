@@ -5,7 +5,7 @@ import { href } from "../lib/route.ts";
 import Championships from "../components/Championships.tsx";
 import FavoriteLines from "../components/FavoriteLines.tsx";
 import GameCard from "../components/GameCard.tsx";
-import Lignodex from "../components/Lignodex.tsx";
+import Lignodex, { LignodexBikes } from "../components/Lignodex.tsx";
 import PlaceSettings from "../components/PlaceSettings.tsx";
 import Reminders from "../components/Reminders.tsx";
 import RepeatSettings from "../components/RepeatSettings.tsx";
@@ -24,11 +24,11 @@ const ERRORS: Record<number, string> = {
 const message = (e: unknown) =>
   (e instanceof HttpError && ERRORS[e.status]) || "Le serveur ne répond pas. Vérifiez votre connexion, puis réessayez.";
 
-export default function AccountView({ page, lines, colors }: { page?: string; lines: Line[]; colors: Colors }) {
+export default function AccountView({ page, sub, lines, colors }: { page?: string; sub?: string; lines: Line[]; colors: Colors }) {
   const signup = page === "inscription";
   const username = useUsername();
   if (page === "championnats") return <Championships colors={colors} />;
-  if (page === "lignodex") return <Lignodex lines={lines} colors={colors} />;
+  if (page === "lignodex") return sub === "velos" ? <LignodexBikes /> : <Lignodex lines={lines} colors={colors} />;
   return (
     <div className="mx-auto max-w-md p-4 lg:py-6">
       {username === undefined

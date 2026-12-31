@@ -1,10 +1,15 @@
+import type { ReactNode } from "react";
 import type { Championships } from "../../shared/game.ts";
+import type { Ride, RideTotal } from "../../shared/rides.ts";
 import { type Line, usePoll } from "../lib/api.ts";
+import { useBikes } from "../lib/bikes.ts";
 import { share, useGame } from "../lib/game.ts";
+import { distance } from "../lib/places.ts";
 import { href } from "../lib/route.ts";
+import { lasting } from "../lib/trips.ts";
 import { isUrban } from "./LineStops.tsx";
 import SubPage from "./SubPage.tsx";
-import { type Colors, isDark, lineColor, LineBadge, textLink } from "./ui.tsx";
+import { type Colors, Icon, isDark, lineColor, LineBadge, textLink } from "./ui.tsx";
 
 const W = 120, H = 80, PAD = 6;
 /** Le dessin d'un tracé, ramené au cadre, un point sur n : la silhouette de la ligne. */
@@ -17,28 +22,57 @@ function outline(path: Line["path"]) {
   return pts.map((p) => `${((p.x - x0 - w / 2) * k + W / 2).toFixed(1)},${((p.y - y0 - h / 2) * k + H / 2).toFixed(1)}`).join(" ");
 }
 
-/** `#/compte/lignodex` : une fiche par ligne, à trouver par un signalement confirmé ou un trajet suivi. */
+const plural = (n: number, one: string) => `${n} ${one}${n > 1 ? "s" : ""}`;
+const sum = (rides: RideTotal[]) => rides.reduce((t, r) => ({ n: t.n + r.n, seconds: t.seconds + r.seconds, meters: t.meters + r.meters }), { n: 0, seconds: 0, meters: 0 });
+const length = (t: { seconds: number; meters: number }) => `${lasting(t.seconds)}, ${distance(t.meters)}`;
+const of = (rides: RideTotal[] | undefined, kind: Ride["kind"]) => rides?.filter((r) => r.kind === kind) ?? [];
+/** Codes des stations où un vélo a été pris ou rendu. */
+export const stationsOf = (rides: RideTotal[]) => new Set(rides.filter((r) => r.kind !== "ligne").map((r) => r.code));
+
+const grid = "mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4";
+const cardClass = (found: boolean) => `rounded-md border p-3 ${found ? "border-trait" : "border-dashed border-trait bg-brume"}`;
+const NoAccount = () =>
+  <p className="mt-3">Il faut un compte pour commencer. <a className={`${textLink} inline-flex min-h-11 items-center`} href={href("compte", "inscription")}>Créer un compte</a></p>;
+const Count = ({ children }: { children: ReactNode }) => <p className="mt-3 font-display text-2xl font-bold tabular-nums">{children}</p>;
+
+/** `#/compte/lignodex` : une fiche par ligne, à trouver par un signalement confirmé ou un trajet suivi, et celle des vélos. */
 export default function Lignodex({ lines, colors }: { lines: Line[]; colors: Colors }) {
   const { username, data: game } = useGame();
   const { data } = usePoll<Championships>("/api/championships");
+  const stations = useBikes().data;
   const caught = new Map(game?.caught.map((c) => [c.ligne, c.n]));
+  const byLine = new Map(of(game?.rides, "ligne").map((r) => [r.code, r]));
+  // Un trajet à vélo compte à ses deux stations : les prises seules, pour ne pas le compter deux fois.
+  const bus = sum([...byLine.values()]), bike = sum(of(game?.rides, "prise"));
+  const used = stationsOf(game?.rides ?? []);
   // Avec celles déjà trouvées : une ligne qui ne roule plus garde sa fiche.
-  const all = [...new Set([...lines.map((l) => l.ligne), ...caught.keys()])].sort((a, b) => Number(a) - Number(b));
+  const all = [...new Set([...lines.map((l) => l.ligne), ...caught.keys()])].sort((a, b) => a.localeCompare(b, "fr", { numeric: true }));
   return (
     <SubPage title="Lignodex" wide>
       <p className="mt-1 max-w-prose text-ardoise">
-        Une ligne se trouve avec un « Il est là » confirmé par le GPS, ou en suivant un trajet qui la prend jusqu'à l'arrivée. Le trajet n'est pas gardé, seulement le numéro de la ligne.
+        Une ligne se trouve avec un « Il est là » confirmé par le GPS, ou en suivant un trajet que la position de votre téléphone confirme. Le compte ne garde que des totaux : ni date, ni trajet.
       </p>
-      {username === null
-        ? <p className="mt-3">Il faut un compte pour commencer. <a className={`${textLink} inline-flex min-h-11 items-center`} href={href("compte", "inscription")}>Créer un compte</a></p>
-        : <p className="mt-3 font-display text-2xl font-bold tabular-nums">{caught.size} / {all.length} lignes</p>}
-      <ul className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
+      {username === null ? <NoAccount /> : <Count>{caught.size} / {all.length} lignes</Count>}
+      {bus.n > 0 && <p className="text-ardoise">En bus : {plural(bus.n, "trajet")}, {length(bus)}</p>}
+      <ul className={grid}>
+        <li>
+          <a href={href("compte", "lignodex", "velos")} className={`${cardClass(used.size > 0)} block h-full hover:border-azur-600 hover:bg-azur-50`}>
+            <span className="flex items-center justify-between gap-2">
+              <b className="font-display text-lg text-azur-700">Vélos</b><Icon name="back" className="size-5 rotate-180 text-ardoise" />
+            </span>
+            <Icon name="velos" className={`mx-auto my-4 size-14 ${used.size ? "text-bien" : "text-axe"}`} />
+            <span className="block text-sm text-ardoise">
+              <b className="font-semibold text-encre">{stations ? `${stations.filter((s) => used.has(s.code)).length} / ${stations.length} stations` : "Toutes les stations"}</b>
+              {bike.n > 0 && <><br />{plural(bike.n, "trajet")}<br />{length(bike)}</>}
+            </span>
+          </a>
+        </li>
         {all.map((l) => {
-          const shapes = lines.filter((x) => x.ligne === l), n = caught.get(l), found = n !== undefined;
+          const shapes = lines.filter((x) => x.ligne === l), n = caught.get(l), found = n !== undefined, ridden = byLine.get(l);
           const main = shapes.length ? shapes.reduce((a, b) => b.stops.length > a.stops.length ? b : a) : null;
           const ends = [...new Set(shapes.map((s) => s.vers).filter(Boolean))].slice(0, 2), color = lineColor(colors, l);
           return (
-            <li key={l} className={`rounded-md border p-3 ${found ? "border-trait" : "border-dashed border-trait bg-brume"}`}>
+            <li key={l} className={cardClass(found)}>
               <div className="flex items-center justify-between gap-2">
                 {found ? <LineBadge ligne={l} colors={colors} />
                   : <span className="grid size-9 place-items-center rounded-full bg-trait font-display text-lg leading-none font-bold text-ardoise"><span className="sr-only">Ligne </span>{l}</span>}
@@ -51,13 +85,46 @@ export default function Lignodex({ lines, colors }: { lines: Line[]; colors: Col
               {found ? (
                 <div className="text-sm">
                   {ends.length > 0 && <p className="leading-tight font-semibold break-words">{ends.join(" / ")}</p>}
+                  {ridden && <p className="mt-1">{plural(ridden.n, "trajet")}<br />{length(ridden)}</p>}
                   <p className="mt-1 text-ardoise">
-                    {main ? `${main.stops.length} arrêts` : "Ne roule pas en ce moment"}
+                    {main ? `${main.stops.length} arrêts` : "Tracé inconnu en ce moment"}
                     {data?.usual[l] !== undefined && <><br />{share(data.usual[l])} de bus à l'heure</>}
-                    <br />{n ? `${n} signalement${n > 1 ? "s" : ""} confirmé${n > 1 ? "s" : ""}` : "Trouvée en trajet"}
+                    {n ? <><br />{plural(n, "signalement")} confirmé{n > 1 ? "s" : ""}</> : !ridden && <><br />Trouvée en trajet</>}
                   </p>
                 </div>
               ) : <p className="text-sm text-ardoise">À trouver</p>}
+            </li>
+          );
+        })}
+      </ul>
+    </SubPage>
+  );
+}
+
+/** `#/compte/lignodex/velos` : toutes les stations de vélos, trouvées en y prenant ou en y rendant un vélo. */
+export function LignodexBikes() {
+  const { username, data: game } = useGame();
+  const { data: stations, down } = useBikes();
+  const rides = game?.rides ?? [], used = stationsOf(rides), total = sum(of(rides, "prise"));
+  return (
+    <SubPage title="Lignodex : vélos" wide back={{ to: href("compte", "lignodex"), text: "Lignodex" }}>
+      <p className="mt-1 max-w-prose text-ardoise">
+        Une station se trouve en y prenant ou en y rendant un vélo, pendant un trajet suivi que la position de votre téléphone confirme. Le compte ne garde que des totaux : ni date, ni trajet.
+      </p>
+      {username === null ? <NoAccount /> : stations && <Count>{stations.filter((s) => used.has(s.code)).length} / {stations.length} stations</Count>}
+      {total.n > 0 && <p className="text-ardoise">À vélo : {plural(total.n, "trajet")}, {length(total)}</p>}
+      {!stations && <p className="mt-3 text-ardoise" role="status">{down ? "Impossible de charger les stations. Nouvel essai dans une minute." : "Chargement des stations…"}</p>}
+      <ul className={grid}>
+        {stations?.map(({ code, nom }) => {
+          const here = rides.filter((r) => r.code === code && r.kind !== "ligne"), found = here.length > 0;
+          const taken = sum(of(here, "prise")).n, back = sum(of(here, "retour")).n;
+          return (
+            <li key={code} className={cardClass(found)}>
+              <Icon name="velos" className={`size-7 ${found ? "text-bien" : "text-axe"}`} />
+              <p className={`mt-2 leading-tight font-semibold break-words ${found ? "" : "text-ardoise"}`}>{nom}</p>
+              <p className="mt-1 text-sm text-ardoise">
+                {found ? <>{plural(taken, "vélo")} pris, {back} rendu{back > 1 ? "s" : ""}<br />{length(sum(here))}</> : "À trouver"}
+              </p>
             </li>
           );
         })}

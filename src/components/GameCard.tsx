@@ -1,7 +1,8 @@
-import { type Bet, DUEL, LEVELS, levelOf, REPORT_POINTS, REPORTS_PER_DAY } from "../../shared/game.ts";
+import { type Bet, DUEL, type Game, LEVELS, levelOf, REPORT_POINTS, REPORTS_PER_DAY } from "../../shared/game.ts";
 import { duelText, share, useGame } from "../lib/game.ts";
 import { href } from "../lib/route.ts";
 import { periodName } from "./Championships.tsx";
+import { stationsOf } from "./Lignodex.tsx";
 import { card, type Colors, Icon, LineBadge } from "./ui.tsx";
 
 /** Issue d'un pari de championnat. */
@@ -14,6 +15,11 @@ const Go = ({ to, title, text }: { to: string; title: string; text: string }) =>
     <Icon name="back" className="size-5 rotate-180 text-ardoise" />
   </a>
 );
+
+function found({ caught, rides }: Game) {
+  const lines = caught.length, stations = stationsOf(rides).size;
+  return `${lines} ligne${lines > 1 ? "s" : ""} et ${stations} station${stations > 1 ? "s" : ""} trouvée${lines + stations > 1 ? "s" : ""}`;
+}
 
 /** Section « Jeu » de la page Compte : points, fiabilité, paris en cours, et l'entrée des championnats et du Lignodex. */
 export default function GameCard({ colors }: { colors: Colors }) {
@@ -49,7 +55,7 @@ export default function GameCard({ colors }: { colors: Colors }) {
       )}
       <div className="mt-4 space-y-2">
         <Go to={href("compte", "championnats")} title="Championnats des lignes" text="Quelle ligne progressera le plus ? Jour, semaine et mois" />
-        <Go to={href("compte", "lignodex")} title="Lignodex" text={game ? `${game.caught.length} ligne${game.caught.length > 1 ? "s" : ""} trouvée${game.caught.length > 1 ? "s" : ""}` : "La collection des lignes du réseau"} />
+        <Go to={href("compte", "lignodex")} title="Lignodex" text={game ? found(game) : "La collection des lignes et des stations de vélos"} />
       </div>
       {game && game.bets.length + game.duels.length > 0 && (
         <>

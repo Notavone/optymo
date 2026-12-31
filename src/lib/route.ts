@@ -11,7 +11,7 @@ export type Tab = keyof typeof TABS;
  *     trajet partagé : voir trips.ts)
  *   #/arrets[/<code>]   #/velos[/station/<code>]   #/velos/signaler[/<numéro>]   #/donnees
  *   #/compte[/inscription]   #/compte/lignes (section des lignes favorites, ouverte par leurs alertes)
- *   #/compte/trajets (section des trajets réguliers)   #/compte/championnats   #/compte/lignodex
+ *   #/compte/trajets (section des trajets réguliers)   #/compte/championnats   #/compte/lignodex[/velos]
  */
 export const href = (tab: Tab, ...parts: string[]) => `#/${[tab, ...parts].map(encodeURIComponent).join("/")}`;
 export const go = (tab: Tab, ...parts: string[]) => { location.hash = href(tab, ...parts); };

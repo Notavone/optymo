@@ -137,6 +137,8 @@ const CHANGES: Change[] = [
   { type: "ajout", date: "2026-12-31", text: "Championnats des lignes, du jour, de la semaine et du mois : misez vos points sur celle qui progressera le plus" },
   { type: "ajout", date: "2026-12-31", text: "Duel à un arrêt : devinez l'heure de passage d'un bus mieux que nous et qu'Optymo" },
   { type: "ajout", date: "2026-12-31", text: "Lignodex : une fiche par ligne, à trouver par un signalement confirmé ou un trajet suivi jusqu'au bout" },
+  { type: "ajout", date: "2026-12-31", text: "Lignodex : une carte Vélos avec toutes les stations, et vos trajets, leur durée et leur distance par ligne et par station" },
+  { type: "correction", date: "2026-12-31", text: "Lignodex : un trajet suivi compte seulement si la position de votre téléphone le confirme ; elle ne quitte pas l'appareil" },
 ];
 
 /** Toutes les versions, la plus récente d'abord. */

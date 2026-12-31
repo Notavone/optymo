@@ -10,6 +10,7 @@ import {
   REPORT_POINTS,
   REPORTS_PER_DAY,
 } from "../shared/game.ts";
+import { type Ride, RIDE_KINDS, type RideTotal } from "../shared/rides.ts";
 import { type Db, transaction } from "./db.ts";
 import {
   busyLines,
@@ -104,11 +105,54 @@ export function gameOf(db: Db, userId: number, now: number): Game {
       SELECT ligne, SUM(n) AS n FROM (
         SELECT ligne, COUNT(*) AS n FROM reports WHERE user_id = :id AND verdict = 1 AND present = 1 GROUP BY ligne
         UNION ALL SELECT ligne, 0 FROM caught_lines WHERE user_id = :id
+        UNION ALL SELECT code, 0 FROM rides WHERE user_id = :id AND kind = 'ligne'
       ) GROUP BY ligne`).all({ id: userId }) as Game["caught"],
+    rides: db.prepare(
+      "SELECT kind, code, n, seconds, meters FROM rides WHERE user_id = ?",
+    ).all(userId) as RideTotal[],
   };
 }
 
-/** Lignes prises pendant un trajet suivi jusqu'au bout (non vérifié). Leur numéro seul, sans date ni trajet. */
+const UUID_RE = /^[0-9a-f-]{36}$/, LINE_RE = /^\w{1,4}$/;
+const MAX_SECONDS = 4 * 3600, MAX_METERS = 100_000;
+/**
+ * Ajoute aux totaux du compte les voyages de trajets suivis (`Rode[]`, non vérifié), que l'appareil a confirmés avec sa position : le
+ * serveur le croit, ces totaux privés ne rapportent aucun point. Un trajet déjà reçu (réseau coupé avant la réponse, deux onglets)
+ * ne compte pas deux fois.
+ */
+export function addRides(db: Db, userId: number, trips: unknown) {
+  if (!Array.isArray(trips)) return;
+  const once = db.prepare(
+    "INSERT OR IGNORE INTO ride_ids (user_id, id) VALUES (?, ?)",
+  );
+  const add = db.prepare(`
+    INSERT INTO rides (user_id, kind, code, n, seconds, meters) VALUES (?, ?, ?, 1, ?, ?)
+    ON CONFLICT DO UPDATE SET n = n + 1, seconds = seconds + excluded.seconds, meters = meters + excluded.meters`);
+  const station = db.prepare("SELECT 1 FROM bike_stations WHERE code = ?");
+  // Pas la table `lines` : l'horaire propose aussi des lignes dont Optymo ne publie aucun tracé.
+  const known = (kind: Ride["kind"], code: string) =>
+    kind === "ligne" ? LINE_RE.test(code) : !!station.get(code);
+  const upTo = (x: unknown, max: number) =>
+    Number.isInteger(x) && Number(x) > 0 && Number(x) <= max;
+  transaction(db, () => {
+    for (const t of trips.slice(0, 20)) {
+      const { id, rides } = (t ?? {}) as { id?: unknown; rides?: unknown };
+      if (typeof id !== "string" || !UUID_RE.test(id)) continue;
+      if (!Array.isArray(rides) || !once.run(userId, id).changes) continue;
+      for (const r of rides.slice(0, 10)) {
+        const { kind, code, seconds, meters } = (r ?? {}) as Ride;
+        if (
+          !RIDE_KINDS.includes(kind) || typeof code !== "string" ||
+          !known(kind, code) ||
+          !upTo(seconds, MAX_SECONDS) || !upTo(meters, MAX_METERS)
+        ) continue;
+        add.run(userId, kind, code, seconds, meters);
+      }
+    }
+  });
+}
+
+/** Lignes d'un trajet suivi, envoyées par le site d'avant `addRides` (non vérifié). Leur numéro seul, sans date ni trajet. */
 export function catchLines(db: Db, userId: number, lignes: unknown) {
   if (!Array.isArray(lignes)) return;
   const add = db.prepare(

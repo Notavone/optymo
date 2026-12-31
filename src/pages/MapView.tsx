@@ -24,6 +24,7 @@ import ShareTrip from "../components/ShareTrip.tsx";
 import StationDetail, { OfflineStation } from "../components/StationDetail.tsx";
 import StopDetail from "../components/StopDetail.tsx";
 import TripDetail from "../components/TripDetail.tsx";
+import TripProof from "../components/TripProof.tsx";
 import TripLayer from "../components/TripLayer.tsx";
 import { useTrips } from "../lib/trips.ts";
 import TripSearch from "../components/TripSearch.tsx";
@@ -362,6 +363,7 @@ export default function MapView({ lines, colors, parts }: { lines: Line[]; color
               {Date.parse(trip.end) < Date.now() ? "Ce trajet est terminé." : `Ce trajet a commencé à ${time(trip.start)}.`}
             </p>
           )}
+          {trips.following && <TripProof proof={trips.proof} />}
           <TripDetail trip={trip} lines={lines} colors={colors} bikes={bikes ?? []} onRepeat={trips.repeat} />
         </Panel>
       )}

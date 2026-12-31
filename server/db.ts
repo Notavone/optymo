@@ -133,6 +133,13 @@ export function openDb(path = "data/optymo.db") {
     CREATE INDEX IF NOT EXISTS duels_user ON duels (user_id);
     -- Lignes prises pendant un trajet suivi : le numéro seul, ni date ni trajet.
     CREATE TABLE IF NOT EXISTS caught_lines (user_id INTEGER NOT NULL, ligne TEXT NOT NULL, UNIQUE (user_id, ligne));
+    -- Voyages confirmés par la position de l'appareil (shared/rides.ts) : des totaux par ligne et par station de vélos, ni date ni
+    -- trajet. ride_ids : trajets déjà comptés, un identifiant au hasard qui ne dit rien d'eux.
+    CREATE TABLE IF NOT EXISTS rides (
+      user_id INTEGER NOT NULL, kind TEXT NOT NULL, code TEXT NOT NULL,
+      n INTEGER NOT NULL, seconds INTEGER NOT NULL, meters INTEGER NOT NULL, PRIMARY KEY (user_id, kind, code)
+    );
+    CREATE TABLE IF NOT EXISTS ride_ids (user_id INTEGER NOT NULL, id TEXT NOT NULL, PRIMARY KEY (user_id, id));
     -- Notifications (notifications.ts). AUTOINCREMENT : l'id d'un appareil supprimé ne doit jamais désigner le suivant.
     -- vapid_key : clé publique du serveur auquel l'appareil est abonné ; user_id null sans compte.
     CREATE TABLE IF NOT EXISTS push_devices (

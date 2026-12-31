@@ -76,6 +76,7 @@ import {
 } from "./repeats.ts";
 import { detectDisruptions, loadExternal, serviceState } from "./external.ts";
 import {
+  addRides,
   catchLines,
   championships,
   duelOf,
@@ -1837,7 +1838,14 @@ app.get("/api/duels/:id", (req, res) => {
   if (duel) return void res.set("Cache-Control", "no-store").json(duel);
   res.status(404).json({ error: "duel inconnu" });
 });
-// Fin d'un trajet suivi : le site n'envoie que les numéros des lignes prises.
+// Fin d'un trajet suivi : ses voyages confirmés par l'appareil, sans date, ni lieu, ni trajet.
+app.post("/api/rides", (req, res) => {
+  const user = ownerOf(req, res);
+  if (!user) return;
+  addRides(db, user.id, req.body.trips);
+  res.json({ ok: true });
+});
+// Version précédente du site : les numéros des lignes prises.
 app.post("/api/caught-lines", (req, res) => {
   const user = ownerOf(req, res);
   if (!user) return;

@@ -2,7 +2,7 @@ import { useEffect, useSyncExternalStore } from "react";
 import type { Duel, Game } from "../../shared/game.ts";
 import { createListeners, getJson, time, usePoll } from "./api.ts";
 import { refresh, useUsername, write } from "./favorites.ts";
-import { dropCaught, useCaught } from "./followed.ts";
+import { dropRode, useRode } from "./followed.ts";
 
 // Le jeu (server/game.ts) : l'état du compte, et l'annonce des résultats attendus.
 
@@ -68,16 +68,16 @@ export const duelText = (d: Pick<Duel, "won" | "stake" | "passed_at">) =>
 export const awaitDuel = (id: number, ligne: string) =>
   wait<Duel>(`/api/duels/${id}`, 120, (d) => d.won === null ? null : { text: `Duel, ligne ${ligne}. ${duelText(d)}`, good: d.won > d.stake });
 
-/** Ajoute au compte les lignes d'un trajet suivi jusqu'au bout, puis les efface de l'appareil. Compte quitté : plus aucune annonce. */
+/** Ajoute au compte les voyages confirmés des trajets suivis, puis les efface de l'appareil. Compte quitté : plus aucune annonce. */
 export function useGameAccount() {
-  const username = useUsername(), lignes = useCaught();
+  const username = useUsername(), trips = useRode();
   useEffect(() => () => { if (username) { waits = []; news = []; board.notify(); } }, [username]);
   useEffect(() => {
-    if (!lignes.length || username === undefined) return;
-    if (username === null) return dropCaught(); // sans compte, rien n'est gardé
-    write(username, "/api/caught-lines", { lignes }, "POST", dropCaught).then(gameChanged)
+    if (!trips.length || username === undefined) return;
+    if (username === null) return dropRode(trips); // sans compte, rien n'est gardé
+    write(username, "/api/rides", { trips }, "POST", () => dropRode(trips)).then(gameChanged)
       .catch(() => {}); // réseau coupé : réessayé à la prochaine ouverture
-  }, [lignes, username]);
+  }, [trips, username]);
 }
 
 const percents = new Intl.NumberFormat("fr-FR", { style: "percent" });

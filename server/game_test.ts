@@ -1,6 +1,7 @@
 import { assert, assertEquals } from "@std/assert";
 import { type Db, openDb } from "./db.ts";
 import {
+  addRides,
   catchLines,
   championships,
   duelOf,
@@ -552,5 +553,64 @@ Deno.test("jeu : les paris du jour ne cachent pas celui du mois, ni un pari en a
     ["jour", "2027-01-29"],
     ["jour", "2027-01-28"],
     ["mois", "2027-01-01"],
+  ]);
+});
+
+Deno.test("jeu : les voyages confirmés s'ajoutent aux totaux, chaque trajet une fois", () => {
+  const db = openDb(":memory:");
+  user(db, 1);
+  user(db, 2);
+  // Aucun tracé pour la ligne 1 : son voyage compte quand même.
+  for (const [shape, ligne] of [["UN3", "2"]]) {
+    db.prepare(
+      "INSERT INTO lines (shape_id, ligne, path, updated_at) VALUES (?, ?, '[]', '')",
+    ).run(shape, ligne);
+  }
+  db.exec("INSERT INTO bike_stations VALUES ('st_a', 'A', 0, 0, 10)");
+  const id = (n: number) => `00000000-0000-4000-8000-00000000000${n}`;
+  const bus = { kind: "ligne", code: "1", seconds: 600, meters: 3000 };
+  const bike = { kind: "prise", code: "st_a", seconds: 300, meters: 1200 };
+  addRides(db, 1, [
+    { id: id(1), rides: [bus, bike] },
+    { id: id(1), rides: [bus] },
+    { id: id(2), rides: [bus] },
+  ]);
+  addRides(db, 1, [{ id: id(2), rides: [bus] }]); // renvoyé après une coupure
+  addRides(db, 2, [{ id: id(1), rides: [bus] }]);
+  for (
+    const bad of [
+      { code: "autre" },
+      { code: 1 },
+      { kind: "autre" },
+      { kind: "prise" }, // une ligne n'est pas une station
+      { seconds: 0 },
+      { seconds: 1.5 },
+      { seconds: 90_000 },
+      { meters: -1 },
+      { meters: 1e9 },
+      { meters: "3000" },
+    ]
+  ) {
+    addRides(db, 1, [{
+      id: crypto.randomUUID(),
+      rides: [{ ...bus, ...bad }, null],
+    }]);
+  }
+  for (const bad of [undefined, null, "x", [null], [{ rides: [bus] }]]) {
+    addRides(db, 1, bad);
+  }
+  addRides(db, 1, [{ id: "court", rides: [bus] }, { id: id(3), rides: "x" }]);
+  assertEquals(gameOf(db, 1, NOW).rides.map((r) => ({ ...r })), [
+    { ...bus, n: 2, seconds: 1200, meters: 6000 },
+    { ...bike, n: 1 },
+  ]);
+  assertEquals(gameOf(db, 2, NOW).rides.map((r) => ({ ...r })), [
+    { ...bus, n: 1 },
+  ]);
+  // Une ligne prise est trouvée ; une station n'est pas une ligne.
+  catchLines(db, 1, ["2"]);
+  assertEquals(gameOf(db, 1, NOW).caught.map((c) => [c.ligne, c.n]), [
+    ["1", 0],
+    ["2", 0],
   ]);
 });
