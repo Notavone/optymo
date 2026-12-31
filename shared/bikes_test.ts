@@ -1,5 +1,5 @@
 import { assertEquals } from "@std/assert";
-import { daySummary, freeDocks, lasting, nearest } from "./bikes.ts";
+import { daySummary, freeDocks, isUnsafe, lasting, nearest } from "./bikes.ts";
 
 Deno.test("daySummary : extrêmes et temps vide, sans compter un trou de collecte", () => {
   const at = (min: number, available: number) => ({
@@ -52,4 +52,18 @@ Deno.test("nearest : les stations retenues, de la plus proche à la plus lointai
     0,
     null,
   ]);
+});
+
+Deno.test("isUnsafe : la pièce compte, pas la zone", () => {
+  assertEquals(
+    [
+      "Frein avant ne fonctionne pas",
+      "Avant › Frein : cassé",
+      "Guidon et commandes › Guidon : desserré ou a du jeu",
+      "Guidon et commandes › Sonnette : cassé",
+      "Avant › Panier : autre — touche le Frein : cassé",
+      "Pneu crevé ou dégonflé",
+    ].map(isUnsafe),
+    [true, true, true, false, false, false],
+  );
 });

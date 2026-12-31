@@ -36,7 +36,7 @@ export type BikeForecast = {
   profile: { at: string; available: number | null }[]; // habitude de l'heure qui commence à `at`, null avant 3 jours observés
 };
 export type BikeDefect = {
-  id: number; label: string; created_at: string; present: number; fixed: number; last_vote_at: string; isFixed: boolean;
+  id: number; label: string; created_at: string; present: number; fixed: number; last_vote_at: string; isFixed: boolean; notes: string[];
 };
 export type Passage = { rank: number; ligne: string; destination: string; raw: string; eta_at: string | null };
 /** `confidence` : % de nos prévisions justes à 2 min près pour cette attente, null si ce n'est pas mesuré (`LiveMark`). */

@@ -1483,10 +1483,23 @@ app.get("/api/bike-defects/:bike", (req, res) => {
   }
   res.json(listDefects(db, req.params.bike));
 });
+/** Champs facultatifs d'un vote ; null s'ils sont mal formés. */
+const voteExtra = (body: { voter?: unknown; note?: unknown } | undefined) => {
+  const { voter, note } = body ?? {};
+  if (
+    voter !== undefined &&
+    !(typeof voter === "string" && /^[0-9a-f-]{36}$/.test(voter))
+  ) return null;
+  if (note !== undefined && !(typeof note === "string" && note.length <= 200)) {
+    return null;
+  }
+  return { voter, note: note?.trim() };
+};
 app.post("/api/bike-defects/vote/:id", (req, res) => {
   const id = Number(req.params.id);
-  if (typeof req.body?.present !== "boolean") {
-    return void res.status(400).json({ error: "present attendu" });
+  const extra = voteExtra(req.body);
+  if (typeof req.body?.present !== "boolean" || !extra) {
+    return void res.status(400).json({ error: "vote invalide" });
   }
   if (!db.prepare("SELECT 1 FROM bike_defects WHERE id = ?").get(id)) {
     return void res.status(404).json({ error: "défaut inconnu" });
@@ -1494,7 +1507,7 @@ app.post("/api/bike-defects/vote/:id", (req, res) => {
   if (tooManyTries(`defaut|${req.ip}`)) {
     return void res.status(429).json({ error: "trop de signalements" });
   }
-  voteDefect(db, id, req.body.present);
+  voteDefect(db, id, req.body.present, extra);
   res.json({ ok: true });
 });
 app.post("/api/bike-defects/:bike", (req, res) => {
@@ -1504,13 +1517,14 @@ app.post("/api/bike-defects/:bike", (req, res) => {
   if (!BIKE_RE.test(req.params.bike)) {
     return void res.status(400).json({ error: "numéro de vélo invalide" });
   }
-  if (!label || label.length > 300) {
-    return void res.status(400).json({ error: "libellé invalide" });
+  const extra = voteExtra(req.body);
+  if (!label || label.length > 300 || !extra) {
+    return void res.status(400).json({ error: "signalement invalide" });
   }
   if (tooManyTries(`defaut|${req.ip}`)) {
     return void res.status(429).json({ error: "trop de signalements" });
   }
-  res.json({ id: reportDefect(db, req.params.bike, label) });
+  res.json({ id: reportDefect(db, req.params.bike, label, extra) });
 });
 
 // Comptes : session dans un cookie illisible par le JS de la page. SameSite=Lax et corps JSON écartent les requêtes forgées

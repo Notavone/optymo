@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { isUnsafe } from "../../shared/bikes.ts";
 import { type BikeDefect, dateTime, HttpError, postJson, usePoll } from "../lib/api.ts";
 import { go, href } from "../lib/route.ts";
 import BikeScanner from "./BikeScanner.tsx";
@@ -43,9 +44,10 @@ const ALIASES: Record<string, string> = {
   "Guidon et commandes › Écran : Ne fonctionne pas": "Écran ou batterie ne fonctionne pas",
 };
 
-// shortcut: un seul vote par défaut et par appareil (localStorage), contournable ; passer à un identifiant côté serveur en cas d'abus.
-const VOTES_KEY = "optymo-bike-votes";
-type Votes = Record<number, boolean>;
+// shortcut: un vote par défaut et par appareil, contournable en vidant le navigateur ; demander un compte en cas d'abus.
+const VOTES_KEY = "optymo-bike-votes", VOTER_KEY = "optymo-bike-voter";
+/** 1 ou 0 : vote envoyé avec l'identifiant de l'appareil, donc modifiable. Booléen : vote d'avant, ou sans identifiant. */
+type Votes = Record<number, boolean | 0 | 1>;
 const loadVotes = (): Votes => {
   try {
     return JSON.parse(localStorage.getItem(VOTES_KEY) ?? "{}");
@@ -53,6 +55,33 @@ const loadVotes = (): Votes => {
     return {};
   }
 };
+
+let voter: string | undefined;
+/** Identifiant de cet appareil, tiré au premier envoi. undefined hors HTTPS, où le navigateur n'en donne pas. */
+function voterId() {
+  try {
+    voter ??= localStorage.getItem(VOTER_KEY) ?? undefined;
+    if (!voter && (voter = crypto.randomUUID?.())) localStorage.setItem(VOTER_KEY, voter);
+  } catch {
+    // Stockage refusé : l'identifiant ne vaut que le temps de la visite.
+  }
+  return voter;
+}
+const CHECK_MS = 30 * 86_400_000; // sans vote depuis : à vérifier (délai supposé)
+
+/** Consigne d'Optymo, lue sur www.optymo.fr/velo le 31/12/2026. */
+function Maintenance() {
+  return (
+    <div className="flex gap-3 rounded-md bg-or/20 p-3">
+      <Icon name="attention" className="mt-0.5 size-5 text-or-900" />
+      <p>
+        <b className="font-semibold">Un vélo abîmé se remet sur la borne de maintenance de la station.</b> Un signalement ici prévient les autres usagers, pas Optymo.
+        Pour prévenir Optymo : <a className={textLink} href="tel:+33974990266">09 74 99 02 66</a>, de 8 h à 20 h en semaine, de 10 h à 18 h 30
+        le week-end et les jours fériés (pause possible de 13 h à 13 h 30).
+      </p>
+    </div>
+  );
+}
 
 const sendMessage = (e: unknown) =>
   e instanceof HttpError && e.status === 429
@@ -108,6 +137,8 @@ function Defects({ bike }: { bike: string }) {
   const { data, error, reload } = usePoll<BikeDefect[]>(`/api/bike-defects/${encodeURIComponent(bike)}`);
   const open = (data ?? []).filter((d) => !d.isFixed);
   const empty = data?.length === 0;
+  const unsafe = open.filter((d) => isUnsafe(d.label));
+  const [changing, setChanging] = useState<number | null>(null);
 
   // Après un envoi, amène la carte concernée à l'écran (utile en mobile, le formulaire vient de se fermer).
   useEffect(() => {
@@ -115,7 +146,7 @@ function Defects({ bike }: { bike: string }) {
   }, [notice, data]);
 
   const remember = (id: number, present: boolean) => {
-    const next = { ...votes, ...loadVotes(), [id]: present };
+    const next = { ...votes, ...loadVotes(), [id]: voter ? (present ? 1 : 0) as 0 | 1 : present };
     try {
       localStorage.setItem(VOTES_KEY, JSON.stringify(next));
     } catch {
@@ -123,17 +154,17 @@ function Defects({ bike }: { bike: string }) {
     }
     setVotes(next);
   };
-  const send = (at: "add" | number, path: string, body: unknown, done: (res: { id?: number }) => void) => {
+  const send = (at: "add" | number, path: string, body: object, done: (res: { id?: number }) => void) => {
     setBusy(true);
     setSendError(null);
     setNotice(null);
-    postJson<{ id?: number }>(path, body)
+    postJson<{ id?: number }>(path, { ...body, voter: voterId() })
       .then((res) => { done(res); reload(); })
       .catch((e) => setSendError({ at, msg: sendMessage(e) }))
       .finally(() => setBusy(false));
   };
-  const report = (label: string) =>
-    send("add", `/api/bike-defects/${encodeURIComponent(bike)}`, { label }, ({ id }) => {
+  const report = (label: string, note?: string, at: "add" | number = "add") =>
+    send(at, `/api/bike-defects/${encodeURIComponent(bike)}`, { label, note }, ({ id }) => {
       setAdding(false);
       if (id === undefined) return;
       remember(id, true);
@@ -142,6 +173,7 @@ function Defects({ bike }: { bike: string }) {
   const vote = (id: number, present: boolean) =>
     send(id, `/api/bike-defects/vote/${id}`, { present }, () => {
       remember(id, present);
+      setChanging(null);
       setNotice({ id, text: "Merci, votre vote a été pris en compte." });
     });
 
@@ -153,6 +185,13 @@ function Defects({ bike }: { bike: string }) {
       </header>
       {error && <p className="text-vide" role="alert">Impossible de charger les défauts de ce vélo. Vérifiez votre connexion, puis rechargez la page.</p>}
 
+      {unsafe.length > 0 && (
+        <div className={`${card} border-2 border-vide`}>
+          <b className="text-lg font-semibold text-vide">Ne prenez pas ce vélo</b>
+          <ul>{unsafe.map((d) => <li key={d.id}>{d.label} : {d.present} signalement{d.present > 1 && "s"}</li>)}</ul>
+        </div>
+      )}
+      <Maintenance />
       <p className="font-semibold text-bien empty:hidden" role="status">{notice?.text}</p>
       {empty && <p className="text-ardoise">Aucun défaut signalé pour ce vélo : cela ne veut pas dire qu'il est en bon état.</p>}
       {!empty && data && <h3 className="text-xl">Défauts déjà signalés</h3>}
@@ -162,22 +201,32 @@ function Defects({ bike }: { bike: string }) {
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
               <b className="text-lg font-semibold">{d.label}</b>
               <span className={`rounded px-2 py-0.5 text-sm font-semibold ${d.isFixed ? "bg-bien/15 text-bien-900" : "bg-or/30 text-or-900"}`}>{d.isFixed ? "Réparé" : "À réparer"}</span>
+              {!d.isFixed && Date.now() - Date.parse(d.last_vote_at) > CHECK_MS &&
+                <span className="rounded bg-brume px-2 py-0.5 text-sm font-semibold text-ardoise">À vérifier : aucune réponse depuis 30 jours</span>}
             </div>
+            {d.notes.map((n, i) => <p key={i} className="mt-1 break-words">« {n} »</p>)}
             <p className="mt-0.5 text-sm text-ardoise">
               Signalé le {dateTime(d.created_at)}. Toujours là : {d.present}, réparé : {d.fixed}.
             </p>
-            {d.id in votes
+            {d.id in votes && changing !== d.id && (
+              <p className="mt-3 flex flex-wrap items-center gap-1.5 text-sm font-semibold text-bien">
+                <Icon name="check" className="size-4" />Votre réponse : {votes[d.id] ? "toujours là" : "réparé"}
+                {typeof votes[d.id] === "number" && (
+                  <button className={`${textLink} ml-2 min-h-11`} onClick={() => setChanging(d.id)}>Modifier ma réponse</button>
+                )}
+              </p>
+            )}
+            {changing === d.id || (!d.isFixed && !(d.id in votes))
               ? (
-                <p className="mt-3 flex items-center gap-1.5 text-sm font-semibold text-bien">
-                  <Icon name="check" className="size-4" />Votre réponse : {votes[d.id] ? "toujours là" : "réparé"}
-                </p>
-              )
-              : (
                 <div className="mt-3 grid grid-cols-2 gap-2">
-                  <span className="col-span-2 text-sm">{d.isFixed ? "Le défaut est revenu ?" : "Ce défaut est-il toujours là ?"}</span>
+                  <span className="col-span-2 text-sm">Ce défaut est-il toujours là ?</span>
                   <button className={secondary} disabled={busy} onClick={() => vote(d.id, true)}>Toujours là</button>
                   <button className={secondary} disabled={busy} onClick={() => vote(d.id, false)}>Réparé</button>
                 </div>
+              )
+              // Revenu après réparation : un nouveau signalement, les votes de l'ancien ne disent rien du nouveau.
+              : d.isFixed && !open.some((o) => o.label === d.label) && (
+                <button className={`${secondary} mt-3`} disabled={busy} onClick={() => report(d.label, undefined, d.id)}>Le défaut est revenu</button>
               )}
             {sendError?.at === d.id && <p className="mt-2 text-sm text-vide" role="alert">{sendError.msg}</p>}
           </li>
@@ -205,7 +254,7 @@ type AddProps = {
   open: BikeDefect[];
   votes: Votes;
   error: string | null;
-  onReport: (label: string) => void;
+  onReport: (label: string, note?: string) => void;
   onCancel?: () => void;
 };
 
@@ -222,7 +271,8 @@ function AddDefect({ busy, open, votes, error, onReport, onCancel }: AddProps) {
   const path = symptom ? `${zone} › ${part} : ${symptom}` : null;
   const known = common ?? (path && ALIASES[path]) ?? null;
   const label = known ??
-    (path ? `${zone} › ${part} : ${symptom!.toLowerCase()}${text.trim() ? ` — ${text.trim()}` : ""}` : null);
+    (path ? `${zone} › ${part} : ${symptom!.toLowerCase()}${symptom === "Autre" && text.trim() ? ` — ${text.trim()}` : ""}` : null);
+  // « Autre » : le texte dit quel est le défaut, il reste dans le libellé. Sinon c'est une précision, à part, pour que les votes s'ajoutent.
   const needsText = !known && symptom === "Autre";
   const existing = label ? open.find((d) => d.label === label) : undefined;
   const step = label ? "recap" : !other ? "pick" : !zone ? "zone" : !part ? "part" : "symptom";
@@ -283,13 +333,12 @@ function AddDefect({ busy, open, votes, error, onReport, onCancel }: AddProps) {
               </p>
             )}
           </div>
-          {!known && (
             <div className="mt-4">
               <label htmlFor="defect-text" className="mb-1.5 block font-semibold">Précisions {needsText ? "(obligatoire)" : "(facultatif)"}</label>
               <textarea id="defect-text" className="w-full rounded-md border border-trait px-3 py-2 placeholder:text-ardoise" value={text} maxLength={200} rows={3} required={needsText}
                 onChange={(e) => setText(e.target.value)} placeholder="Le garde-boue frotte sur le pneu dans les virages" />
+              <p className="mt-1 text-sm text-ardoise">Visible par tous : n'écrivez rien de personnel.</p>
             </div>
-          )}
         </>
       )}
 
@@ -299,7 +348,7 @@ function AddDefect({ busy, open, votes, error, onReport, onCancel }: AddProps) {
           ? onCancel && <button className={`${textLink} min-h-11`} onClick={onCancel}>Annuler</button>
           : <button className="flex min-h-11 items-center gap-1 font-semibold text-azur-700" onClick={back}><Icon name="back" />Retour</button>}
         {step === "recap" && (
-          <button className={primary} disabled={busy || (needsText && !text.trim())} onClick={() => onReport(label!)}>
+          <button className={primary} disabled={busy || (needsText && !text.trim())} onClick={() => onReport(label!, needsText ? undefined : text.trim() || undefined)}>
             {busy ? "Envoi…" : existing ? "Confirmer ce défaut" : "Envoyer le signalement"}
           </button>
         )}

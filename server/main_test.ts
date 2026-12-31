@@ -383,6 +383,26 @@ Deno.test("défauts vélo : vote majoritaire et re-signalement", () => {
   assertEquals(listDefects(db, "456"), []);
 });
 
+Deno.test("défauts vélo : un appareil change d'avis, sa précision reste", () => {
+  const db = openDb(":memory:");
+  const id = reportDefect(db, "123", "Pneu crevé", {
+    voter: "a",
+    note: "À l'avant",
+  });
+  reportDefect(db, "123", "Pneu crevé", { voter: "a" }); // même appareil : une seule voix
+  voteDefect(db, id, true, { voter: "b" });
+  const read = () => {
+    const [{ present, fixed, notes }] = listDefects(db, "123");
+    return { present, fixed, notes };
+  };
+  assertEquals(read(), { present: 2, fixed: 0, notes: ["À l'avant"] });
+  voteDefect(db, id, false, { voter: "a" });
+  assertEquals(read(), { present: 1, fixed: 1, notes: ["À l'avant"] });
+  voteDefect(db, id, true); // ancien site, sans identifiant : chaque vote compte
+  voteDefect(db, id, true);
+  assertEquals(read().present, 3);
+});
+
 Deno.test("alignInOrder associe dans l'ordre, sans croisement, chaque élément au plus une fois", () => {
   assertEquals(alignInOrder([1, 5, 9], [2, 8], () => 3), [0, 2]); // 5 reste seul : 8 est plus près de 9
   assertEquals(alignInOrder([1, 5], [6, 2], () => 3), [-1, 0]); // pas de croisement : listes supposées triées

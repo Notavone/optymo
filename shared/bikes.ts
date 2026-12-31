@@ -49,3 +49,16 @@ export function lasting(ms: number) {
   }
   return `${Math.floor(min / 1440)} jours`;
 }
+
+const UNSAFE = [
+  "Frein avant ne fonctionne pas",
+  "Frein arrière ne fonctionne pas",
+  "Frein qui frotte sur la roue",
+  "Le vélo ne se verrouille pas",
+];
+const UNSAFE_PARTS = ["Frein", "Levier de frein", "Fourche", "Guidon"];
+
+/** Défaut qui doit faire renoncer au vélo. Parcours guidé : la pièce, entre « › » et « : », pas la zone (« Guidon et commandes »). */
+export const isUnsafe = (label: string) =>
+  UNSAFE.includes(label) ||
+  UNSAFE_PARTS.includes(label.match(/^[^›]+ › ([^:]+) :/)?.[1] ?? "");

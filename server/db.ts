@@ -178,6 +178,16 @@ export function openDb(path = "data/optymo.db") {
       WHERE user_id = OLD.user_id;
     END;
   `);
+  // Bases créées avant le vote unique par appareil. Les anciens votes n'ont pas d'appareil : null ne gêne pas l'index unique.
+  const votes = columns("bike_defect_votes");
+  for (const c of ["voter", "note"]) {
+    if (!votes.has(c)) {
+      db.exec(`ALTER TABLE bike_defect_votes ADD COLUMN ${c} TEXT`);
+    }
+  }
+  db.exec(
+    "CREATE UNIQUE INDEX IF NOT EXISTS bike_defect_votes_voter ON bike_defect_votes (defect_id, voter)",
+  );
   // Bases créées avant le recalage des tracés, ou avant les arrêts suburbains.
   const cols = columns("lines");
   for (
