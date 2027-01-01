@@ -56,6 +56,7 @@ src/                site React
 shared/             code commun au site et au serveur, ou testé avec Deno
 server/             API Express, collecte, prévisions, tests (*_test.ts)
 scripts/            certificat HTTPS pour l'iPhone
+mobile/             applications Android et iPhone (Capacitor), avec leur propre package.json
 data/               base, modèles, horaires et certificats (créé au lancement, hors de git)
 ```
 
@@ -110,6 +111,46 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\certificat.ps1 192.1
 ```
 
 Redémarrer le serveur, ouvrir `http://<ip>:8000/certificat.crt` sur l'iPhone pour installer le certificat et l'approuver, puis ouvrir `https://<ip>:8443` et l'ajouter à l'écran d'accueil. Les notifications ne marchent sur iPhone que depuis l'application ainsi installée.
+
+## Applications Android et iPhone
+
+En plus du site, qui continue de fonctionner seul, `mobile/` contient une application pour chaque téléphone. Elle ouvre le site en ligne : un déploiement y arrive sans la réinstaller. Pendant un trajet suivi, elle lit la position même écran éteint, prévient avant de descendre du bus, et montre l'étape suivante dans la bulle de l'iPhone ou une notification permanente d'Android. Les autres alertes (départ, vélos, lignes) restent sur le site. Aucune des deux n'est sur un store.
+
+### Android
+
+Il faut Node 24, un JDK 21 (`JAVA_HOME`) et le SDK Android (`ANDROID_HOME`). Dans PowerShell, avec l'adresse du site sans `https://` :
+
+```powershell
+cd mobile
+npm ci
+$env:OPTYMO_HOST = "<adresse du site>"
+npm run sync:android
+cd android
+.\gradlew assembleDebug
+```
+
+Le fichier à copier sur le téléphone est `app/build/outputs/apk/debug/app-debug.apk`. Il est signé avec la clé d'essai du PC qui le construit : construit sur un autre, il faut désinstaller l'application avant de la réinstaller.
+
+### iPhone
+
+Sans Mac, le fichier est construit par GitHub (`.github/workflows/iphone.yml`), qui a besoin du secret `OPTYMO_HOST`. Envoyer une étiquette jamais utilisée, puis télécharger `Optymouais-iPhone` dans la page de l'exécution, où il reste 7 jours :
+
+```sh
+git tag iphone-2
+git push origin iphone-2
+```
+
+Pour l'installer depuis Windows avec [Sideloadly](https://sideloadly.io) et un compte Apple gratuit :
+
+1. Installer iTunes et iCloud depuis le site d'Apple (pas ceux du Microsoft Store), puis Sideloadly.
+2. Brancher l'iPhone, glisser `Optymouais.ipa` dans Sideloadly et se connecter au compte Apple. Sideloadly est un logiciel tiers, qui reçoit ce mot de passe : un compte Apple créé exprès est plus prudent.
+3. Sur l'iPhone, activer le mode développeur (Réglages, Confidentialité et sécurité), puis approuver le compte (Réglages, Général, VPN et gestion de l'appareil).
+
+Avec un compte gratuit, l'application s'arrête au bout de 7 jours. Sideloadly peut la renouveler seul si l'iPhone et le PC sont sur le même Wi-Fi. Apple limite aussi à 3 applications de ce type par iPhone. Il faut iOS 16.2 ou plus récent.
+
+### Essayer sans bus
+
+`node mobile/essai.js` sert le site construit et un faux trajet de 9 min, sur `http://localhost:8010`. Construire l'application avec `OPTYMO_URL=http://localhost:8010` au lieu de `OPTYMO_HOST`, et sur Android lancer `adb reverse tcp:8010 tcp:8010`.
 
 ## Sources des données
 

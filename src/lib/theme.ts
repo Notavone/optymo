@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { createListeners } from "./api.ts";
+import { native } from "./native.ts";
 
 export type Theme = "auto" | "clair" | "sombre";
 
@@ -23,8 +24,12 @@ const { notify, subscribe } = createListeners();
 function apply() {
   if (current === "sombre" || (current === "auto" && system.matches)) document.documentElement.dataset.theme = "sombre";
   else delete document.documentElement.dataset.theme;
+  paintBar();
   notify();
 }
+/** Application : l'heure et la batterie restent lisibles sur la page, qui passe dessous. */
+const paintBar = () => native?.bars?.setStyle({ style: document.documentElement.dataset.theme ? "DARK" : "LIGHT" });
+paintBar(); // index.html a déjà appliqué le thème
 
 system.addEventListener("change", apply);
 // Un autre onglet a changé le réglage.

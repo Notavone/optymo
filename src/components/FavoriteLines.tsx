@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { type Line, type LineAlert, usePoll } from "../lib/api.ts";
 import { toggleFavorite, useFavorites, useUsername } from "../lib/favorites.ts";
+import { native } from "../lib/native.ts";
 import { ensureDevice, useNotifications } from "../lib/notifications.ts";
 import { href } from "../lib/route.ts";
 import { isUrban } from "./LineStops.tsx";
@@ -31,7 +32,10 @@ export function MissingForAlerts({ goal = "Pour recevoir les alertes de vos lign
         ? <><p>{goal} il vous faut un compte.</p>{link("username", "Se connecter ou créer un compte")}</>
         : state === "off"
         ? <><p>{goal} activez les notifications.</p><button type="button" className={`${secondary} my-1`} disabled={busy} onClick={enable}>Activer sur cet appareil</button></>
-        : <><p>{goal} il faut des notifications, indisponibles pour l'instant sur cet appareil.</p>{link("notifications", "Voir pourquoi")}</>}
+        : <>
+          <p>{goal} {native ? "activez les notifications du site dans votre navigateur : l'application ne les reçoit pas." : "il faut des notifications, indisponibles pour l'instant sur cet appareil."}</p>
+          {link("notifications", "Voir pourquoi")}
+        </>}
       {error && <p className="text-vide" role="alert">{error}</p>}
     </div>
   );

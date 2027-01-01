@@ -668,6 +668,9 @@ const SOFTWARE: Credit[] = [
   { name: "Deno", url: "https://deno.com/", owner: "© the Deno authors", licence: "mit", use: "Serveur" },
   { name: "Express", url: "https://expressjs.com/", owner: "© TJ Holowaychuk, Roman Shtylman, Douglas Christopher Wilson", licence: "mit", use: "Serveur" },
   { name: "web-push", url: "https://github.com/web-push-libs/web-push", owner: "© Marco Castelluccio", licence: "mpl", use: "Notifications" },
+  { name: "Capacitor", url: "https://capacitorjs.com/", owner: "© 2017-present Drifty Co.", licence: "mit", use: "Applications Android et iPhone" },
+  { name: "Background Geolocation", url: "https://github.com/capacitor-community/background-geolocation", owner: "© 2021 James Diacono", licence: "mit", use: "Position écran éteint, dans les applications" },
+  { name: "AndroidX", url: "https://developer.android.com/jetpack/androidx", owner: "© The Android Open Source Project", licence: "apache", use: "Application Android" },
 ];
 
 function Credits({ list }: { list: Credit[] }) {

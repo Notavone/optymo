@@ -157,7 +157,7 @@ export default function TripSearch({ trips, stops, bikes, colors }: { trips: Tri
     );
   }
   return (
-    <section aria-label="Itinéraire" className="flex max-h-[calc(100dvh-6rem-env(safe-area-inset-bottom))] flex-col rounded-lg bg-surface shadow-flottant">
+    <section aria-label="Itinéraire" className="flex max-h-[calc(100dvh-6rem-env(safe-area-inset-top)-env(safe-area-inset-bottom))] flex-col rounded-lg bg-surface shadow-flottant">
       <div className="space-y-2 p-3">
         <div className="flex gap-2">
           <div className="min-w-0 flex-1 space-y-2">

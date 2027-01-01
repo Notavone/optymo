@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { BusLeg } from "../../shared/trips.ts";
 import { HttpError, postJson, useNow } from "../lib/api.ts";
+import { native } from "../lib/native.ts";
 import { deviceEndpoint, ensureDevice, useNotifications } from "../lib/notifications.ts";
 import { href } from "../lib/route.ts";
 import { secondary, textLink } from "./ui.tsx";
@@ -73,10 +74,11 @@ function Message({ of }: { of: { text: string; error: boolean } | null }) {
   return of && <p className={`mt-2 text-sm ${of.error ? "text-vide" : "text-ardoise"}`} role={of.error ? "alert" : "status"}>{of.text}</p>;
 }
 
-/** Notifications impossibles ici : la page Compte dit pourquoi et quoi faire. */
+/** Notifications impossibles ici : la page Compte dit pourquoi et quoi faire. L'application prévient elle-même (tracking.ts). */
 const Blocked = () => (
   <p className="text-sm text-ardoise">
-    Pour être averti avant de descendre, <a className={textLink} href={href("compte")}>activez les notifications</a>.
+    {native ? "L'application vous prévient avant de descendre quand vous suivez un trajet."
+      : <>Pour être averti avant de descendre, <a className={textLink} href={href("compte")}>activez les notifications</a>.</>}
   </p>
 );
 const blocked = (state: ReturnType<typeof useNotifications>) => state === "unsupported" || state === "install" || state === "denied";

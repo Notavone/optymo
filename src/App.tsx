@@ -36,7 +36,7 @@ export default function App() {
   useGameAccount();
 
   return (
-    <div className="flex h-dvh flex-col">
+    <div className="flex h-dvh flex-col pt-[env(safe-area-inset-top)]">
       <header className="order-last flex items-stretch gap-8 bg-azur-900 text-white md:order-first md:px-4">
         <h1 className="hidden items-center gap-2 text-2xl md:flex">
           <img src="/favicon.svg" alt="" className="size-10" />Optymouais

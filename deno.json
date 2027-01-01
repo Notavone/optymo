@@ -12,5 +12,5 @@
   },
   "unstable": ["temporal"],
   "nodeModulesDir": "none",
-  "exclude": ["src/", "public/", "dist/", "index.html", "package.json", "package-lock.json", "tsconfig.json", "vite.config.ts", ".claude/"]
+  "exclude": ["src/", "public/", "dist/", "index.html", "package.json", "package-lock.json", "tsconfig.json", "vite.config.ts", ".claude/", "mobile/"]
 }

@@ -1,0 +1,3 @@
+www/
+# Lien vers node_modules, refait par « cap sync ios »
+ios/App/CapApp-SPM/symlinks/

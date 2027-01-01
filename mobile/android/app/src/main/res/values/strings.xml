@@ -1,0 +1,11 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Optymouais</string>
+    <string name="title_activity_main">Optymouais</string>
+    <string name="package_name">app.optymouais</string>
+    <string name="custom_url_scheme">app.optymouais</string>
+    <!-- Notification permanente du trajet suivi (@capacitor-community/background-geolocation) -->
+    <string name="capacitor_background_geolocation_notification_channel_name">Trajet suivi</string>
+    <string name="capacitor_background_geolocation_notification_icon">drawable/ic_bus</string>
+    <string name="capacitor_background_geolocation_notification_color">#1c62c4</string>
+</resources>

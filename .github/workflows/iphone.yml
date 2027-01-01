@@ -1,0 +1,83 @@
+# Sur une étiquette iphone-<n> : essaie l'application dans le simulateur (captures d'écran), puis prépare l'IPA non signé, à installer
+# avec Sideloadly (README). L'adresse du site vient du secret OPTYMO_HOST, que GitHub masque dans les journaux.
+name: iPhone
+on:
+  push:
+    tags: ["iphone-*"]
+permissions:
+  contents: read
+jobs:
+  ipa:
+    runs-on: xcode-27
+    timeout-minutes: 30
+    env:
+      APPAREIL: iPhone 18 Pro
+    steps:
+      - uses: actions/checkout@v7
+      - name: Paquets et site construit
+        run: |
+          xcrun simctl boot "$APPAREIL"
+          npm ci --prefix mobile
+          npm ci
+          npm run build
+      - name: Application pour le simulateur
+        working-directory: mobile
+        env:
+          OPTYMO_URL: http://localhost:8010
+        run: |
+          npm run sync:ios
+          xcodebuild -quiet -project ios/App/App.xcodeproj -scheme App -configuration Debug -derivedDataPath "$RUNNER_TEMP/simulateur" \
+            -destination "platform=iOS Simulator,name=$APPAREIL" CODE_SIGN_IDENTITY=- OPTYMO_HOST=localhost build
+      - name: Trajet d'essai
+        working-directory: mobile
+        run: |
+          mkdir "$RUNNER_TEMP/essai"
+          photo() { xcrun simctl io booted screenshot "$RUNNER_TEMP/essai/$1.png"; }
+          node essai.js suivi > "$RUNNER_TEMP/essai/serveur.txt" & serveur=$!
+          xcrun simctl bootstatus "$APPAREIL" -b
+          xcrun simctl install booted "$RUNNER_TEMP/simulateur/Build/Products/Debug-iphonesimulator/App.app"
+          xcrun simctl privacy booted grant location app.optymouais
+          xcrun simctl location booted start --speed=8 --interval=1 47.638,6.846 47.638,6.90359
+          xcrun simctl launch booted app.optymouais
+          sleep 25; photo 1-application
+          xcrun simctl launch booted com.apple.Preferences
+          sleep 5; photo 2-bulle
+          sleep 100; photo 3-bulle-etape-suivante
+          open -a Simulator; sleep 8
+          osascript -e 'tell application "System Events" to keystroke "l" using command down' && sleep 4 && photo 4-ecran-verrouille || true
+          curl -s -X POST localhost:8010/fini
+          xcrun simctl terminate booted app.optymouais
+          xcrun simctl launch booted app.optymouais
+          sleep 12
+          xcrun simctl launch booted com.apple.Preferences
+          sleep 4; photo 5-bulle-retiree
+          kill $serveur
+          xcrun simctl terminate booted app.optymouais
+          xcrun simctl launch booted app.optymouais
+          sleep 12; photo 6-sans-reseau
+          grep -c "POST /api/trips" "$RUNNER_TEMP/essai/serveur.txt"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: essai
+          path: ${{ runner.temp }}/essai
+          retention-days: 7
+      - name: IPA non signé
+        working-directory: mobile
+        env:
+          OPTYMO_HOST: ${{ secrets.OPTYMO_HOST }}
+        run: |
+          npm run sync:ios
+          xcodebuild -quiet -project ios/App/App.xcodeproj -scheme App -configuration Release -derivedDataPath "$RUNNER_TEMP/iphone" \
+            -destination "generic/platform=iOS" CODE_SIGNING_ALLOWED=NO OPTYMO_HOST="$OPTYMO_HOST" build
+          cd "$RUNNER_TEMP"
+          mkdir Payload
+          cp -R iphone/Build/Products/Release-iphoneos/App.app Payload/
+          test "$(plutil -extract WKAppBoundDomains.0 raw Payload/App.app/Info.plist)" = "$OPTYMO_HOST"
+          test -d Payload/App.app/PlugIns/Trajet.appex
+          zip -qry Optymouais.ipa Payload
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Optymouais-iPhone
+          path: ${{ runner.temp }}/Optymouais.ipa
+          retention-days: 7

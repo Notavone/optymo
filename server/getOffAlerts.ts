@@ -1,4 +1,5 @@
 import { passesOnPath } from "../shared/geoUtils.ts";
+import { getOffBody, getOffTitle, LEAD_MS } from "../shared/rides.ts";
 import type { Shape } from "./collector.ts";
 import type { Db } from "./db.ts";
 import { TERMINUS_M } from "./journeys.ts";
@@ -27,9 +28,6 @@ export type Live = {
 };
 export const runKey = (id: string, midnight: number) => `${id}|${midnight}`;
 
-// Rejeu du 22 décembre 2026, alertes parties après l'arrêt / à moins de 20 s : 0,3 / 0,9 % avec 75 s, 0,5 / 2,1 % avec 60 s,
-// 2,1 / 4,2 % sans cette avance.
-const LEAD_MS = 75_000;
 const BOARD_MS = 30_000; // trajet d'un arrêt : pas plus tôt avant la montée prévue
 export const LOST_MS = 3 * 60_000; // sans situer le bus : au-delà, ses prévisions ne valent plus rien
 const KEPT_MS = 20 * 60_000; // après l'heure prévue de descente : assez pour un retard, trop peu pour que le bus revienne
@@ -161,8 +159,6 @@ const insert = (db: Db, a: Omit<Row, "id">) => {
   drop(db, "id = ?", Number(lastInsertRowid));
   return false;
 };
-const bodyOf = (nom: string, prev: string | undefined, ligne: string) =>
-  `${nom}${prev ? `, juste après ${prev}` : ""}. Ligne ${ligne}.`;
 
 export type Refusal = "stop" | "limit";
 
@@ -197,7 +193,7 @@ export function followBus(
       board_code: null,
       stop_code: stop,
       prev_code: stops[prev.rank]?.code ?? null,
-      body: bodyOf(nameOf(stop), prev.nom, ligne),
+      body: getOffBody(nameOf(stop), prev.nom, ligne),
       pupitre: ride.pupitre,
       course: ride.course,
       due_at: null,
@@ -237,7 +233,7 @@ export function followRun(
       board_code: shape.stops[from.rank].code,
       stop_code: shape.stops[to.rank].code,
       prev_code: shape.stops[served[off - 1].rank]?.code ?? null,
-      body: bodyOf(to.nom, served[off - 1].nom, trip.ligne),
+      body: getOffBody(to.nom, served[off - 1].nom, trip.ligne),
       pupitre: null,
       course: null,
       due_at: null,
@@ -394,14 +390,9 @@ export function checkAlerts(
     }
     const seen = Date.parse(a.seen_at);
     if (a.due_at && a.due_at <= iso(now) && now - seen <= LOST_MS) {
-      // Avant l'arrêt précédent, « au prochain arrêt » ferait descendre trop tôt.
       const prev = rankOf(a.prev_code);
-      const next = ride && prev >= 0 && (ride.eta(prev) ?? 0) <= now;
-      finish(
-        "descendre",
-        next ? "Descendez au prochain arrêt" : "Préparez-vous à descendre",
-        a.body,
-      );
+      const passed = !!ride && prev >= 0 && (ride.eta(prev) ?? 0) <= now;
+      finish("descendre", getOffTitle(passed), a.body);
     } else if (
       now - Math.max(seen, since) > LOST_MS &&
       a.stop_at > iso(now) // sinon l'arrêt est sans doute passé

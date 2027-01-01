@@ -11,6 +11,7 @@ import FindBus from "../components/FindBus.tsx";
 import Finder from "../components/Finder.tsx";
 import { useFavorites } from "../lib/favorites.ts";
 import { useHere } from "../lib/geolocate.ts";
+import type { Coords } from "../lib/native.ts";
 import { useShowParked } from "../lib/parked.ts";
 import { BusAlert } from "../components/GetOffAlert.tsx";
 import LineLayer from "../components/LineLayer.tsx";
@@ -57,7 +58,7 @@ function margins(map: L.Map) {
  * Chaque demande `asked` amène la position de l'appareil (`here`) à l'écran, dès qu'elle est connue, et arrête le suivi.
  */
 function Camera({ target, points, follow, here, asked, recenter, onZoom }: {
-  here: GeolocationCoordinates | null; asked: number; target: string; points: [number, number][]; follow: string | undefined; recenter: RefObject<() => void>; onZoom: (z: number) => void;
+  here: Coords | null; asked: number; target: string; points: [number, number][]; follow: string | undefined; recenter: RefObject<() => void>; onZoom: (z: number) => void;
 }) {
   const map = useMap();
   const following = useRef(false);

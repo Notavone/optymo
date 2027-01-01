@@ -5,6 +5,7 @@ import { type Line, usePoll } from "../lib/api.ts";
 import { useBikes } from "../lib/bikes.ts";
 import { share, useGame, useShop } from "../lib/game.ts";
 import { locate, locateError } from "../lib/geolocate.ts";
+import type { Coords } from "../lib/native.ts";
 import { distance } from "../lib/places.ts";
 import { href } from "../lib/route.ts";
 import { lasting } from "../lib/trips.ts";
@@ -44,7 +45,7 @@ function OnSite() {
   const [result, setResult] = useState<{ text: string; bad?: boolean } | null>(null);
   if (!username || !game || !stations) return null;
   const search = async (): Promise<{ text: string; bad?: boolean }> => {
-    let coords: GeolocationCoordinates;
+    let coords: Coords;
     try { ({ coords } = await locate()); } catch (e) { return { text: locateError(e), bad: true }; }
     try {
       const found = await visit(username, game, stations, coords);

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { busesAround } from "../../shared/busTrack.ts";
 import { type Bus, getJson } from "../lib/api.ts";
 import { locate, locateError } from "../lib/geolocate.ts";
+import type { Coords } from "../lib/native.ts";
 import { href } from "../lib/route.ts";
 import { type Colors, LineBadge, secondary } from "./ui.tsx";
 
@@ -17,7 +18,7 @@ export default function FindBus({ colors }: { colors: Colors }) {
   useEffect(() => {
     let closed = false;
     const search = async () => {
-      let coords: GeolocationCoordinates;
+      let coords: Coords;
       try {
         ({ coords } = await locate());
       } catch (e) {

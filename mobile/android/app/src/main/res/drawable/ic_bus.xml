@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Le bus du logo (public/favicon.svg), d'une seule couleur : Android ne lit que la transparence d'une icône de notification. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp" android:viewportWidth="340" android:viewportHeight="340">
+    <group android:translateX="-86" android:translateY="-95">
+        <path android:fillColor="#fff" android:fillType="evenOdd"
+            android:pathData="M200 112h112q58 0 58 58v18h6q20 0 20 20v38q0 20-20 20h-6v68q0 32-32 50v20q0 14-14 14h-14q-14 0-14-14v-12h-80v12q0 14-14 14h-14q-14 0-14-14v-20q-32-18-32-50v-68h-6q-20 0-20-20v-38q0-20 20-20h6v-18q0-58 58-58ZM196 156q-34 0-34 34v54q0 34 34 34h120q34 0 34-34v-54q0-34-34-34Z" />
+    </group>
+</vector>

@@ -1,20 +1,22 @@
 import { useSyncExternalStore } from "react";
 import { createListeners, getJson, postJson } from "./api.ts";
+import { native } from "./native.ts";
 
 /**
- * Notifications sur cet appareil. `unsupported` : navigateur incapable (ou `npm run dev`, sans service worker) ;
+ * Notifications du serveur sur cet appareil. `unsupported` : navigateur incapable (ou `npm run dev`, sans service worker), ou
+ * application, qui ne prévient que de la descente, elle-même (tracking.ts) ;
  * `install` : iPhone, seulement depuis l'écran d'accueil ; `denied` : refusées dans les réglages du navigateur.
  */
 export type PushState = "unsupported" | "install" | "denied" | "off" | "on";
 
 export const isIos = /iPhone|iPad|iPod/.test(navigator.userAgent) ||
   (navigator.userAgent.includes("Macintosh") && navigator.maxTouchPoints > 1); // iPad, qui se dit Mac
-const supported = import.meta.env.PROD && "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+const supported = !native && import.meta.env.PROD && "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
 
 // undefined : pas encore su.
 let state: PushState | undefined = supported
   ? undefined
-  : isIos && !matchMedia("(display-mode: standalone)").matches ? "install" : "unsupported";
+  : isIos && !native && !matchMedia("(display-mode: standalone)").matches ? "install" : "unsupported";
 const { notify, subscribe } = createListeners();
 export const useNotifications = () => useSyncExternalStore(subscribe, () => state);
 

@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { HttpError } from "../lib/api.ts";
+import { native } from "../lib/native.ts";
 import { disableDevice, ensureDevice, isIos, testDevice, useNotifications } from "../lib/notifications.ts";
 import { card, primary, secondary } from "./ui.tsx";
 
@@ -32,13 +33,18 @@ export default function NotificationSettings() {
   return (
     <section className={`${card} mt-4`} aria-labelledby="notifications">
       <h2 id="notifications" className="text-2xl">Notifications</h2>
-      <p className="mt-1 text-ardoise">Recevez les alertes d'Optymouais sur cet appareil, même quand l'application est fermée. Un compte n'est pas nécessaire.</p>
+      <p className="mt-1 text-ardoise">
+        {native ? "L'application vous prévient avant de descendre du bus quand vous suivez un trajet."
+          : "Recevez les alertes d'Optymouais sur cet appareil, même quand l'application est fermée. Un compte n'est pas nécessaire."}
+      </p>
 
       <div className="mt-4">
         {state === undefined && <p className="text-ardoise" role="status">Vérification…</p>}
         {state === "unsupported" && (
           <p>
-            {import.meta.env.DEV
+            {native
+              ? `Les autres alertes (départ, station de vélos, lignes perturbées) viennent du site : ouvrez Optymouais dans votre navigateur${isIos ? ", ajoutez-le à l'écran d'accueil" : ""} et activez-y les notifications.`
+              : import.meta.env.DEV
               ? "Indisponibles avec « npm run dev », sans service worker : utilisez le site construit."
               : isIos
               ? "Elles demandent iOS 16.4 ou plus récent. Mettez à jour votre appareil dans Réglages, Général, Mise à jour logicielle."

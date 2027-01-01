@@ -1,14 +1,15 @@
 import { useEffect, useSyncExternalStore } from "react";
-import type { Rode, Seen } from "../../shared/rides.ts";
+import type { Ring, Rode, Seen } from "../../shared/rides.ts";
 import type { TripPoint } from "../../shared/trips.ts";
 import { createListeners, store, stored, useNow } from "./api.ts";
 
 /**
  * Le trajet que l'usager suit, sur cet appareil. `parts` : son adresse, après « trajet » (route.ts), avec de quoi le refaire.
  * `here` : où était « Ma position » au moment du choix. `seen` : ce que la position a confirmé (proof.ts), pour le Lignodex ; `id`,
- * tiré au hasard, absent hors HTTPS. Ni tracé ni étapes : ils diraient où sont Maison et Travail.
+ * tiré au hasard, absent hors HTTPS. `ring` : l'alerte de descente de l'application (tracking.ts). Ni tracé ni étapes : ils diraient
+ * où sont Maison et Travail.
  */
-export type Followed = { parts: string[]; start: string; end: string; here: TripPoint | null; id?: string; seen?: Seen };
+export type Followed = { parts: string[]; start: string; end: string; here: TripPoint | null; id?: string; seen?: Seen; ring?: Ring };
 const KEY = "optymo-suivi";
 const GRACE_MS = 30 * 60_000; // après l'arrivée prévue
 
@@ -26,10 +27,14 @@ export function follow(f: Followed | null) {
   store(KEY, f);
   notify();
 }
+/** Change le trajet suivi, s'il y en a un, d'après son dernier état : un rendu de React peut avoir un temps de retard. */
+export const updateFollowed = (change: Partial<Followed>) => { if (current) follow({ ...current, ...change }); };
+export const followedNow = () => current;
+export const onFollowed = subscribe;
 
 /** Avance la confirmation du trajet `id`, sauf si le suivi s'est arrêté pendant que l'appareil cherchait sa position. */
 export function mark(id: string, next: (seen: Seen) => Seen) {
-  if (current?.id === id) follow({ ...current, seen: next(current.seen ?? {}) });
+  if (current?.id === id) updateFollowed({ seen: next(current.seen ?? {}) });
 }
 
 // Voyages confirmés d'un trajet fini, sans date ni lieu, le temps de les ajouter au compte (`useGameAccount`, game.ts).
@@ -57,9 +62,7 @@ export function unfollow() {
   follow(null);
 }
 /** Session finie : le trajet reste suivi, mais ses étapes confirmées n'iront pas au compte suivant. */
-export function unprove() {
-  if (current) follow({ ...current, id: undefined, seen: undefined });
-}
+export const unprove = () => updateFollowed({ id: undefined, seen: undefined });
 /** Déconnexion : rien ne doit rejoindre le compte suivant. */
 export function forget() {
   follow(null);

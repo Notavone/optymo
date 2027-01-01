@@ -1,0 +1,21 @@
+{
+  "name": "optymouais-mobile",
+  "private": true,
+  "version": "1.0.0",
+  "scripts": {
+    "page": "node page/construire.js",
+    "sync:android": "npm run page && cap sync android",
+    "sync:ios": "npm run page && cap sync ios"
+  },
+  "dependencies": {
+    "@capacitor-community/background-geolocation": "2.0.1",
+    "@capacitor/android": "9.2.1",
+    "@capacitor/app": "9.0.3",
+    "@capacitor/core": "9.2.1",
+    "@capacitor/ios": "9.2.1",
+    "@capacitor/local-notifications": "9.0.1"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "9.2.1"
+  }
+}

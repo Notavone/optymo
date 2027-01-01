@@ -2,11 +2,13 @@ import { useEffect, useRef, useState } from "react";
 import { type BusLeg, MAX_TRANSFERS, modesFor, type Repeat, type Trip, TRIP_MODES, type TripAnswer, type TripLeg, type TripMode, type TripPoint } from "../../shared/trips.ts";
 import { HttpError, onReturn, postJson, time } from "./api.ts";
 import { useSavedPlaces } from "./favorites.ts";
-import { follow, isFollowed, unfollow, useFollowed } from "./followed.ts";
+import { follow, isFollowed, unfollow, updateFollowed, useFollowed } from "./followed.ts";
 import { locate, locateError } from "./geolocate.ts";
+import { native, postHidden } from "./native.ts";
 import { useProof } from "./proof.ts";
 import { foundSaved, type Place, placeKey, placeOf } from "./places.ts";
 import { go, href } from "./route.ts";
+import { guide, useTracked } from "./tracking.ts";
 
 /** `at` : heure choisie, au format d'un champ datetime-local. */
 export type TripOptions = { when: "now" | "leave" | "arrive"; at: string; modes: TripMode[]; maxTransfers: number; wheelchair: boolean };
@@ -124,7 +126,7 @@ export function useTrips(parts: string[] | null) {
       const here = following ? followed!.here : null;
       const ends = [await pointOf(from!, here), await pointOf(to!, here)];
       const { when, at, modes, maxTransfers, wheelchair } = options;
-      const answer = await postJson<TripAnswer>("/api/trips", {
+      const answer = await (document.hidden && native?.http ? postHidden : postJson)<TripAnswer>("/api/trips", {
         from: ends[0], to: ends[1], keep, modes, maxTransfers, wheelchair, arriveBy: when === "arrive", at: (when === "now" ? new Date() : new Date(at)).toISOString(),
       });
       return { answer, ends };
@@ -160,9 +162,16 @@ export function useTrips(parts: string[] | null) {
   if (found) opened.set(openKey, { trip: found, paths: answer!.paths, at: state.at!, ends: state.ends });
   const shown = opened.get(openKey) ?? null;
   useEffect(() => {
-    if (following && found && (found.start !== followed!.start || found.end !== followed!.end)) follow({ ...followed!, start: found.start, end: found.end });
+    if (following && found && (found.start !== followed!.start || found.end !== followed!.end)) updateFollowed({ start: found.start, end: found.end });
   }, [following, found]);
   const proof = useProof(following ? followed : null, shown);
+  // Dans l'application, chaque position du trajet suivi remplace les minuteries, que le téléphone freine écran éteint.
+  useTracked((coords) => {
+    if (!following) return;
+    if (key && Date.now() - asked.current >= REFRESH_MS) setRev((r) => r + 1);
+    if (shown) guide(shown.trip, shown.paths, coords);
+  });
+  useEffect(() => { if (following && shown) guide(shown.trip, shown.paths, null); }, [following, !shown]);
   /** Les options du trajet ouvert, à heure fixe : son adresse le retrouve plus tard. */
   const fixed = (): TripOptions => options.when === "now" ? { ...options, when: "leave", at: localTime(shown!.at) } : options;
   /** Départs suivants (1) ou précédents (-1) : juste après ceux de la liste, ou une heure de l'autre côté. */
@@ -190,9 +199,9 @@ export function useTrips(parts: string[] | null) {
     const { trip, ends } = shown!, i = [from!, to!].findIndex((p) => !p.at);
     const keys = [placeKey(from), placeKey(to), optionsKey(fixed()), trip.id, trip.key];
     const proofId = crypto.randomUUID?.(); // absent hors HTTPS, comme la position
+    proof.ask(proofId); // dans le clic : la demande de position s'explique par lui
     unfollow(); // le précédent donne ses étapes confirmées au Lignodex
     follow({ parts: keys, start: trip.start, end: trip.end, id: proofId, here: i < 0 ? null : { lat: ends[i].lat, lng: ends[i].lng } });
-    proof.ask(proofId); // dans le clic : la demande de position s'explique par lui
     location.replace(href("carte", "trajet", ...keys));
   };
   /** Ouvre la page Compte pour répéter le trajet ouvert, avec ses modes, ou la recherche. */

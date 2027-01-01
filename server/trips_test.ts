@@ -39,6 +39,7 @@ Deno.test("nextStep : l'étape suivante d'un trajet suivi", () => {
     { kind: "walk", start: at(30), end: at(33), to: null, ...street },
   ];
   const text = (min: number) => nextStep({ legs }, min * 60_000)?.text;
+  assertEquals(nextStep({ legs }, 16 * 60_000)?.leg, legs[1]);
   assertEquals(text(5), "marcher jusqu'à Gare");
   assertEquals(text(11), "ligne 1 vers Valdoie, à Gare");
   assertEquals(text(13), "ligne 1 vers Valdoie, à Gare"); // à l'arrêt

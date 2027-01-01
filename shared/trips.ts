@@ -120,12 +120,12 @@ export type TripAnswer = {
 const stock = ({ count, usual }: Expected, one: string, many: string) =>
   count === null || usual ? "" : ` (${count} ${count > 1 ? many : one})`;
 
-/** Ce qu'il y a à faire ensuite, et quand. null : plus rien avant l'arrivée. */
+/** Ce qu'il y a à faire ensuite, quand, et pour quelle étape. null : plus rien avant l'arrivée. */
 export function nextStep(
   { legs }: Pick<Trip, "legs">,
   now: number,
-): { at: string; text: string } | null {
-  const steps = legs.flatMap((l) => {
+): { at: string; text: string; leg: TripLeg } | null {
+  const stepsOf = (l: TripLeg) => {
     if (l.kind === "bus") {
       return [
         {
@@ -153,6 +153,7 @@ export function nextStep(
     }
     const verb = l.kind === "walk" ? "marcher" : "rouler";
     return [{ at: l.start, text: `${verb} jusqu'à ${l.to ?? "l'arrivée"}` }];
-  });
-  return steps.find((s) => Date.parse(s.at) > now) ?? null;
+  };
+  return legs.flatMap((leg) => stepsOf(leg).map((s) => ({ ...s, leg })))
+    .find((s) => Date.parse(s.at) > now) ?? null;
 }
