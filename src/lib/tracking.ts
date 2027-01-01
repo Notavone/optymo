@@ -120,12 +120,13 @@ export function guide(trip: Trip, paths: TripAnswer["paths"], coords: Coords | n
   // L'iPhone peut endormir l'application : l'alerte y est programmée, et sonne à la dernière heure connue. Android la garde éveillée,
   // mais peut retarder une notification programmée : elle part au moment voulu.
   if (ring.state === (ios ? "planned" : "rung")) {
-    notifications?.schedule({
+    // Sans accord, programmer le demanderait, hors de tout clic : c'est le rôle de `askTracking`.
+    notifications?.checkPermissions().then(({ display }) => display === "granted" && notifications.schedule({
       notifications: [{
         id, ...ringText(trip.legs[ring.leg] as BusLeg, ring),
         ...(ios ? { schedule: { at: new Date(ring.due) }, sound: "default", foreground: true } : { channelId: CHANNEL, isExactNotification: false }), // sinon Android ouvre d'abord le réglage « Alarmes »
       }],
-    }).catch(() => {}); // refusées : `useTracking` le dit
+    })).catch(() => {}); // refusées : `useTracking` le dit
   } else if (ios && ring.state === "over") notifications?.cancel({ notifications: [{ id }] });
 }
 
