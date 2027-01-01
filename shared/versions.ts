@@ -146,6 +146,7 @@ const CHANGES: Change[] = [
   { type: "ajout", date: "2027-01-01", text: "Lignodex : trouvez une station de vélos ou la ligne d'un bus en allant à côté, avec le bouton « Je suis sur place »" },
   { type: "ajout", date: "2027-01-01", text: "Lignodex : une option pour trouver les stations et les lignes tout seul en marchant, tant que le site est à l'écran" },
   { type: "ajout", date: "2027-01-01", text: "Applications Android et iPhone, en plus du site : elles suivent votre trajet même écran éteint et vous préviennent avant de descendre du bus" },
+  { type: "correction", date: "2027-01-01", text: "iPhone : la barre des onglets, en bas de l'écran, est moins haute" },
 ];
 
 /** Toutes les versions, la plus récente d'abord. */

@@ -41,7 +41,8 @@ export default function App() {
         <h1 className="hidden items-center gap-2 text-2xl md:flex">
           <img src="/favicon.svg" alt="" className="size-10" />Optymouais
         </h1>
-        <nav aria-label="Pages" className="flex flex-1 pb-[env(safe-area-inset-bottom)] md:flex-none md:pb-0">
+        {/* iPhone (seul à connaître `-webkit-touch-callout`) : le trait du bas n'occupe que la moitié de la marge annoncée. */}
+        <nav aria-label="Pages" className="flex flex-1 pb-[env(safe-area-inset-bottom)] max-md:supports-[-webkit-touch-callout:none]:pb-[max(0px,calc(env(safe-area-inset-bottom)-1rem))] md:flex-none md:pb-0">
           {(Object.keys(TABS) as Tab[]).map((t) => (
             <a key={t} href={href(t)} aria-current={t === tab ? "page" : undefined}
               className="flex min-h-14 flex-1 flex-col items-center justify-center gap-0.5 border-t-4 border-transparent px-1 text-sm font-semibold text-azur-200 -outline-offset-4 hover:text-white focus-visible:outline-or aria-[current=page]:border-or aria-[current=page]:text-white md:flex-row md:gap-2 md:px-4 md:border-t-0 md:border-b-4 md:pt-1 md:text-base">
