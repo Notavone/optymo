@@ -42,9 +42,10 @@ jobs:
           sleep 25; photo 1-application
           xcrun simctl launch booted com.apple.Preferences
           sleep 5; photo 2-bulle
-          sleep 100; photo 3-bulle-etape-suivante
-          open -a Simulator; sleep 8
-          osascript -e 'tell application "System Events" to keystroke "l" using command down' && sleep 4 && photo 4-ecran-verrouille || true
+          for i in 01 02 03 04 05 06 07 08 09 10; do sleep 10; photo "3-bulle-$i"; done
+          # Verrouiller l'écran demande la fenêtre du simulateur : utile à voir, pas indispensable.
+          { open "$(xcode-select -p)/Applications/Simulator.app" && sleep 8 &&
+            osascript -e 'tell application "System Events" to keystroke "l" using command down' && sleep 4 && photo 4-ecran-verrouille; } || ls "$(xcode-select -p)/Applications"
           curl -s -X POST localhost:8010/fini
           xcrun simctl terminate booted app.optymouais
           xcrun simctl launch booted app.optymouais
@@ -56,6 +57,12 @@ jobs:
           xcrun simctl launch booted app.optymouais
           sleep 12; photo 6-sans-reseau
           grep -c "POST /api/trips" "$RUNNER_TEMP/essai/serveur.txt"
+      - name: Journal de la bulle
+        if: always()
+        run: |
+          xcrun simctl spawn booted log show --last 6m --style compact \
+            --predicate 'process == "Trajet" OR process == "App" OR eventMessage CONTAINS "app.optymouais"' | head -c 8000000 > "$RUNNER_TEMP/essai/journal.txt"
+          cp ~/Library/Logs/DiagnosticReports/*.ips "$RUNNER_TEMP/essai/" || echo "aucun plantage"
       - uses: actions/upload-artifact@v7
         if: always()
         with:
