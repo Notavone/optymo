@@ -10,18 +10,30 @@ android {
     defaultConfig {
         applicationId "app.optymouais"
         minSdkVersion rootProject.ext.minSdkVersion
-        versionCode 1
-        versionName "1.0"
+        // Numéro de l'étiquette app-<n>, donné par .github/workflows/applications.yml : Android refuse de revenir en arrière.
+        versionCode((System.getenv("NUMERO") ?: "1").toInteger())
+        versionName "1.$versionCode"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
              // Default: https://android.googlesource.com/platform/frameworks/base/+/282e181b58cf72b6ca770dc7ca5f91f135444502/tools/aapt/AaptAssets.cpp#61
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    signingConfigs {
+        release {
+            // Sans la clé (secrets de GitHub), assembleRelease rend un APK non signé.
+            if (System.getenv("ANDROID_FICHIER")) {
+                storeFile file(System.getenv("ANDROID_FICHIER"))
+                storePassword System.getenv("ANDROID_MOT_DE_PASSE")
+                keyAlias "optymouais"
+                keyPassword System.getenv("ANDROID_MOT_DE_PASSE")
+            }
+        }
+    }
     buildTypes {
         release {
-            minifyEnabled true
-            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            minifyEnabled false // les fonctions du téléphone sont appelées par leur nom depuis le site
+            if (System.getenv("ANDROID_FICHIER")) signingConfig = signingConfigs.release
         }
     }
 }

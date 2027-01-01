@@ -1,13 +1,49 @@
-# Sur une étiquette iphone-<n> : essaie l'application dans le simulateur (captures d'écran), puis prépare l'IPA non signé, à installer
-# avec Sideloadly (README). L'adresse du site vient du secret OPTYMO_HOST, que GitHub masque dans les journaux.
-name: iPhone
+# Sur une étiquette app-<n> : construit l'APK signé et l'IPA non signé (à installer avec Sideloadly, README), essaie l'application
+# iPhone dans le simulateur, puis publie les deux fichiers dans une release. L'adresse du site vient du secret OPTYMO_HOST, masqué dans
+# les journaux, mais lisible dans les deux fichiers.
+name: Applications
 on:
   push:
-    tags: ["iphone-*"]
+    tags: ["app-*"]
 permissions:
   contents: read
 jobs:
-  ipa:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: APK signé
+        working-directory: mobile
+        env:
+          OPTYMO_HOST: ${{ secrets.OPTYMO_HOST }}
+          ANDROID_CLE: ${{ secrets.ANDROID_CLE }}
+          ANDROID_MOT_DE_PASSE: ${{ secrets.ANDROID_MOT_DE_PASSE }}
+          ANDROID_FICHIER: ${{ runner.temp }}/cle.p12
+        run: |
+          export NUMERO="${GITHUB_REF_NAME#app-}"
+          printf %s "$ANDROID_CLE" | base64 -d > "$ANDROID_FICHIER"
+          npm ci
+          npm run sync:android
+          cd android
+          ./gradlew --no-daemon -q assembleRelease
+          cp app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/Optymouais.apk"
+          "$(ls -d "$ANDROID_HOME"/build-tools/*/ | tail -1)apksigner" verify "$RUNNER_TEMP/Optymouais.apk"
+          rm "$ANDROID_FICHIER"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Optymouais-Android
+          path: ${{ runner.temp }}/Optymouais.apk
+          retention-days: 7
+
+  iphone:
     runs-on: xcode-27
     timeout-minutes: 30
     env:
@@ -68,7 +104,8 @@ jobs:
         run: |
           npm run sync:ios
           xcodebuild -quiet -project ios/App/App.xcodeproj -scheme App -configuration Release -derivedDataPath "$RUNNER_TEMP/iphone" \
-            -destination "generic/platform=iOS" CODE_SIGNING_ALLOWED=NO OPTYMO_HOST="$OPTYMO_HOST" build
+            -destination "generic/platform=iOS" CODE_SIGNING_ALLOWED=NO OPTYMO_HOST="$OPTYMO_HOST" \
+            CURRENT_PROJECT_VERSION="${GITHUB_REF_NAME#app-}" MARKETING_VERSION="1.${GITHUB_REF_NAME#app-}" build
           cd "$RUNNER_TEMP"
           mkdir Payload
           cp -R iphone/Build/Products/Release-iphoneos/App.app Payload/
@@ -80,3 +117,27 @@ jobs:
           name: Optymouais-iPhone
           path: ${{ runner.temp }}/Optymouais.ipa
           retention-days: 7
+
+  release:
+    needs: [android, iphone]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: Optymouais-*
+          merge-multiple: true
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cat > notes.md <<'FIN'
+          **Android** : `Optymouais.apk`, à ouvrir sur le téléphone.
+
+          **iPhone** : `Optymouais.ipa`, à installer depuis un ordinateur avec Sideloadly et un compte Apple, et à renouveler tous les 7 jours avec un compte gratuit. Il faut iOS 16.2 ou plus récent.
+
+          Les étapes sont dans le README. Le contenu de l'application se met à jour tout seul : une nouvelle version n'est à installer que pour ce qui touche au téléphone.
+          FIN
+          gh release create "$GITHUB_REF_NAME" Optymouais.apk Optymouais.ipa --repo "$GITHUB_REPOSITORY" --title "Applications Android et iPhone, version 1.${GITHUB_REF_NAME#app-}" --notes-file notes.md

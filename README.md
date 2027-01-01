@@ -116,9 +116,22 @@ Redémarrer le serveur, ouvrir `http://<ip>:8000/certificat.crt` sur l'iPhone po
 
 En plus du site, qui continue de fonctionner seul, `mobile/` contient une application pour chaque téléphone. Elle ouvre le site en ligne : un déploiement y arrive sans la réinstaller. Pendant un trajet suivi, elle lit la position même écran éteint, prévient du départ, du retard du bus et de la descente, et montre l'étape suivante avec l'heure du bus en direct dans la bulle de l'iPhone ou une notification permanente d'Android. Les autres alertes (trajets réguliers, vélos, lignes) restent sur le site. Aucune des deux n'est sur un store.
 
+Les fichiers sont dans les [releases](https://github.com/Notavone/optymo/releases/latest). Une nouvelle version n'est utile que si `mobile/` change.
+
+### Publier une version
+
+Envoyer une étiquette jamais utilisée, au numéro plus grand que la précédente : GitHub (`.github/workflows/applications.yml`) construit les deux fichiers et crée la release.
+
+```sh
+git tag app-2
+git push origin app-2
+```
+
+Il lui faut trois secrets : `OPTYMO_HOST` (l'adresse du site, sans `https://`, lisible par qui ouvre les fichiers), `ANDROID_CLE` (la clé de signature PKCS12, alias `optymouais`, en base64) et `ANDROID_MOT_DE_PASSE`. Garder une copie de la clé et de son mot de passe : GitHub ne les rend pas, et un APK signé avec une autre oblige à désinstaller l'application.
+
 ### Android
 
-Il faut Node 24, un JDK 21 (`JAVA_HOME`) et le SDK Android (`ANDROID_HOME`). Dans PowerShell, avec l'adresse du site sans `https://` :
+Ouvrir `Optymouais.apk` sur le téléphone et accepter l'installation. Pour le construire sur un PC, il faut Node 24, un JDK 21 (`JAVA_HOME`) et le SDK Android (`ANDROID_HOME`) :
 
 ```powershell
 cd mobile
@@ -129,16 +142,9 @@ cd android
 .\gradlew assembleDebug
 ```
 
-Le fichier à copier sur le téléphone est `app/build/outputs/apk/debug/app-debug.apk`. Il est signé avec la clé d'essai du PC qui le construit : construit sur un autre, il faut désinstaller l'application avant de la réinstaller.
+Le fichier, `app/build/outputs/apk/debug/app-debug.apk`, est signé avec la clé d'essai du PC : il ne remplace pas celui des releases, à désinstaller d'abord.
 
 ### iPhone
-
-Sans Mac, le fichier est construit par GitHub (`.github/workflows/iphone.yml`), qui a besoin du secret `OPTYMO_HOST`. Envoyer une étiquette jamais utilisée, puis télécharger `Optymouais-iPhone` dans la page de l'exécution, où il reste 7 jours :
-
-```sh
-git tag iphone-2
-git push origin iphone-2
-```
 
 Pour l'installer depuis Windows avec [Sideloadly](https://sideloadly.io) et un compte Apple gratuit :
 

@@ -1,5 +1,5 @@
 // Faux serveur pour essayer l'application sans attendre un vrai bus, sur ce PC (émulateur Android) ou sur le Mac de GitHub
-// (.github/workflows/iphone.yml) : le site construit (`npm run build` à la racine), et un trajet de 9 min, deux bus vers l'est à 8 m/s,
+// (.github/workflows/applications.yml) : le site construit (`npm run build` à la racine), et un trajet de 9 min, deux bus vers l'est à 8 m/s,
 // qui commence à la première ouverture. L'application se construit avec OPTYMO_URL=http://localhost:8010.
 // `node mobile/essai.js [suivi]` ; « suivi » : le trajet est déjà suivi à l'ouverture. POST /fini : plus aucun trajet suivi.
 const { createServer } = require("node:http");
