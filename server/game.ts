@@ -187,6 +187,12 @@ export function gameOf(db: Db, userId: number, now: number): Game {
 }
 
 const UUID_RE = /^[0-9a-f-]{36}$/, LINE_RE = /^\w{1,4}$/;
+/** Ligne ou station possible. Pas la table `lines` : l'horaire propose aussi des lignes dont Optymo ne publie aucun tracé. */
+const known = (db: Db, kind: unknown, code: unknown) =>
+  RIDE_KINDS.includes(kind as Ride["kind"]) && typeof code === "string" &&
+  (kind === "ligne"
+    ? LINE_RE.test(code)
+    : !!db.prepare("SELECT 1 FROM bike_stations WHERE code = ?").get(code));
 const MAX_SECONDS = 4 * 3600, MAX_METERS = 100_000;
 /**
  * Ajoute aux totaux du compte les voyages de trajets suivis (`Rode[]`, non vérifié), que l'appareil a confirmés avec sa position : le
@@ -201,10 +207,6 @@ export function addRides(db: Db, userId: number, trips: unknown) {
   const add = db.prepare(`
     INSERT INTO rides (user_id, kind, code, n, seconds, meters) VALUES (?, ?, ?, 1, ?, ?)
     ON CONFLICT DO UPDATE SET n = n + 1, seconds = seconds + excluded.seconds, meters = meters + excluded.meters`);
-  const station = db.prepare("SELECT 1 FROM bike_stations WHERE code = ?");
-  // Pas la table `lines` : l'horaire propose aussi des lignes dont Optymo ne publie aucun tracé.
-  const known = (kind: Ride["kind"], code: string) =>
-    kind === "ligne" ? LINE_RE.test(code) : !!station.get(code);
   const upTo = (x: unknown, max: number) =>
     Number.isInteger(x) && Number(x) > 0 && Number(x) <= max;
   transaction(db, () => {
@@ -215,14 +217,28 @@ export function addRides(db: Db, userId: number, trips: unknown) {
       for (const r of rides.slice(0, 10)) {
         const { kind, code, seconds, meters } = (r ?? {}) as Ride;
         if (
-          !RIDE_KINDS.includes(kind) || typeof code !== "string" ||
-          !known(kind, code) ||
+          !known(db, kind, code) ||
           !upTo(seconds, MAX_SECONDS) || !upTo(meters, MAX_METERS)
         ) continue;
         add.run(userId, kind, code, seconds, meters);
       }
     }
   });
+}
+
+/**
+ * Lignes et stations trouvées sur place (`{ kind, code }[]`, non vérifié) : 0 voyage dans les totaux, sans date. L'appareil a
+ * comparé sa position lui-même, le serveur le croit comme pour `addRides`.
+ */
+export function addVisits(db: Db, userId: number, places: unknown) {
+  if (!Array.isArray(places)) return;
+  const add = db.prepare(
+    "INSERT OR IGNORE INTO rides (user_id, kind, code, n, seconds, meters) VALUES (?, ?, ?, 0, 0, 0)",
+  );
+  for (const p of places.slice(0, 20)) {
+    const { kind, code } = (p ?? {}) as Ride;
+    if (known(db, kind, code)) add.run(userId, kind, code);
+  }
 }
 
 /** Lignes d'un trajet suivi, envoyées par le site d'avant `addRides` (non vérifié). Leur numéro seul, sans date ni trajet. */

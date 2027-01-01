@@ -1,12 +1,9 @@
 import { useEffect, useState } from "react";
 import { toProve, track } from "../../shared/rides.ts";
 import type { Trip, TripAnswer } from "../../shared/trips.ts";
-import { onReturn } from "./api.ts";
 import { useUsername } from "./favorites.ts";
 import { type Followed, mark } from "./followed.ts";
-import { locate, locateError } from "./geolocate.ts";
-
-const EVERY_MS = 20_000;
+import { locate, locateError, whileOpen } from "./geolocate.ts";
 
 /**
  * Confirme les étapes en bus et à vélo du trajet suivi avec la position de l'appareil (shared/rides.ts), pour le Lignodex. Elle est
@@ -29,15 +26,7 @@ export function useProof(followed: Followed | null, shown: { trip: Trip; paths: 
   };
   const waiting = due.length > 0;
   useEffect(() => {
-    if (!waiting) return;
-    const tick = async () => {
-      // Pas encore autorisée, elle n'est demandée qu'au clic.
-      const p = await navigator.permissions?.query({ name: "geolocation" }).catch(() => null);
-      if (!document.hidden && p?.state === "granted") read(id!).catch(() => {}); // introuvable : relue au tour suivant
-    };
-    tick();
-    const timer = setInterval(tick, EVERY_MS), off = onReturn(tick);
-    return () => { clearInterval(timer); off(); };
+    if (waiting) return whileOpen(() => read(id!));
   }, [waiting, id, shown?.trip]);
 
   const legs = shown?.trip.legs.flatMap((l, i) => l.kind === "bus" || l.kind === "bike" ? [i] : []) ?? [];

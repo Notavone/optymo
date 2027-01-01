@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { onReturn } from "./api.ts";
 
 export const locate = () =>
   new Promise<GeolocationPosition>((ok, fail) =>
@@ -8,6 +9,26 @@ export const locateError = (e: unknown) =>
   (e as GeolocationPositionError).code === 1
     ? "Localisation refusée. Autorisez-la pour ce site dans les réglages du navigateur."
     : "Votre position est introuvable.";
+
+const EVERY_MS = 20_000;
+/**
+ * Appelle `read` aussitôt, toutes les 20 s et au retour sur le site, tant qu'il est à l'écran et que la position est déjà autorisée :
+ * elle n'est demandée qu'au clic. Une seule lecture à la fois ; ratée, elle est refaite au tour suivant. Rend de quoi arrêter.
+ */
+export function whileOpen(read: () => Promise<unknown>) {
+  let busy = false;
+  const tick = async () => {
+    if (busy) return;
+    busy = true;
+    try {
+      const p = await navigator.permissions?.query({ name: "geolocation" });
+      if (!document.hidden && p?.state === "granted") await read();
+    } catch { /* refaite au tour suivant */ } finally { busy = false; }
+  };
+  tick();
+  const timer = setInterval(tick, EVERY_MS), off = onReturn(tick);
+  return () => { clearInterval(timer); off(); };
+}
 
 /**
  * Position de l'appareil, suivie tant que la page est ouverte ; elle ne quitte pas le navigateur.

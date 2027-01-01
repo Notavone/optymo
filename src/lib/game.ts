@@ -53,6 +53,9 @@ const board = createListeners();
 export const useNews = () => useSyncExternalStore(board.subscribe, () => news);
 export function dismiss(key: string) { news = news.filter((n) => n.key !== key); board.notify(); }
 
+/** Annonce à montrer aussitôt ; elle remplace la précédente de même `key`. */
+export function announce(key: string, text: string) { news = [...news.filter((n) => n.key !== key), { key, text, good: true }]; board.notify(); }
+
 /** Redemande `url` toutes les 10 s jusqu'à ce que `read` en tire une annonce. */
 function wait<T>(url: string, minutes: number, read: (r: T) => Omit<News, "key"> | null) {
   waits.push({ url, until: Date.now() + minutes * 60_000, read: read as Wait["read"] });

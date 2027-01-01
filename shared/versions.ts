@@ -143,6 +143,8 @@ const CHANGES: Change[] = [
   { type: "ajout", date: "2027-01-01", text: "Saisons du jeu : les points repartent de zéro chaque trimestre à partir d'avril, les achats restent ; les prix suivent les points des joueurs" },
   { type: "ajout", date: "2027-01-01", text: "Championnats : changer de ligne contre des points ; 10 % des mises ne vont plus dans la cagnotte" },
   { type: "ajout", date: "2027-01-01", text: "Duels : jusqu'à 5 de plus par jour, avec 5 points de frais chacun" },
+  { type: "ajout", date: "2027-01-01", text: "Lignodex : trouvez une station de vélos ou la ligne d'un bus en allant à côté, avec le bouton « Je suis sur place »" },
+  { type: "ajout", date: "2027-01-01", text: "Lignodex : une option pour trouver les stations et les lignes tout seul en marchant, tant que le site est à l'écran" },
 ];
 
 /** Toutes les versions, la plus récente d'abord. */

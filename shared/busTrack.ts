@@ -81,7 +81,7 @@ export function stopPosition(
 }
 
 const AROUND_M = 500; // erreur p90 de la place d'un bus : 207 m en ville, 513 m pour un suburbain hors tracé
-const SURE_M = 200;
+export const SURE_M = 200;
 const SURE_ACCURACY_M = 100;
 type LatLng = { lat: number; lng: number };
 /**

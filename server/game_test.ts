@@ -2,6 +2,7 @@ import { assert, assertEquals } from "@std/assert";
 import { type Db, openDb } from "./db.ts";
 import {
   addRides,
+  addVisits,
   buy,
   catchLines,
   championships,
@@ -23,6 +24,7 @@ import {
   settleDuels,
   wear,
 } from "./game.ts";
+import { onSite } from "../shared/rides.ts";
 import type { LineDay } from "./punctuality.ts";
 
 const MIN = 60_000;
@@ -641,6 +643,57 @@ Deno.test("jeu : les voyages confirmés s'ajoutent aux totaux, chaque trajet une
     ["1", 0],
     ["2", 0],
   ]);
+});
+
+Deno.test("jeu : une visite trouve une ligne ou une station, sans compter de voyage", () => {
+  const db = openDb(":memory:");
+  user(db, 1);
+  db.exec("INSERT INTO bike_stations VALUES ('st_a', 'A', 0, 0, 10)");
+  const bus = { kind: "ligne", code: "1" },
+    bike = { kind: "prise", code: "st_a" };
+  const none = { n: 0, seconds: 0, meters: 0 };
+  addVisits(db, 1, [bus, bike, bus, null, { kind: "autre", code: "1" }, {
+    kind: "prise",
+    code: "st_z",
+  }, { kind: "ligne", code: 1 }]);
+  for (const bad of [undefined, null, "x", {}]) addVisits(db, 1, bad);
+  const rides = () => gameOf(db, 1, NOW).rides.map((r) => ({ ...r }));
+  assertEquals(rides(), [{ ...bus, ...none }, { ...bike, ...none }]);
+  assertEquals(gameOf(db, 1, NOW).caught.map((c) => [c.ligne, c.n]), [[
+    "1",
+    0,
+  ]]);
+  // Un vrai voyage s'ajoute ensuite, et une nouvelle visite ne l'efface pas.
+  const ride = { ...bus, seconds: 600, meters: 3000 };
+  addRides(db, 1, [{ id: crypto.randomUUID(), rides: [ride] }]);
+  addVisits(db, 1, [bus]);
+  assertEquals(rides()[0], { ...ride, n: 1 });
+});
+
+Deno.test("visite : station à 100 m, bus à 200 m, position précise", () => {
+  const at = { lat: 47.64, lng: 6.86, accuracy: 20 };
+  const north = (m: number) => ({ lat: 47.64 + m / 111_195, lng: 6.86 });
+  const bus = (ligne: string, m: number, estimated: number | null = null) => ({
+    ...north(m),
+    ligne,
+    parked: false,
+    estimated: estimated === null ? null : north(estimated),
+  });
+  const a = { code: "st_a", ...north(90) }, b = { code: "st_b", ...north(40) };
+  const buses = [
+    bus("1", 150),
+    bus("1", 50),
+    bus("2", 400, 100), // c'est la place estimée qui compte
+    bus("3", 50, 300),
+    { ...bus("4", 10), parked: true },
+  ];
+  const found = onSite(at, [a, b], buses)!;
+  assertEquals([found.station, found.lignes.sort()], [b, ["1", "2"]]);
+  assertEquals(onSite(at, [{ code: "st_c", ...north(120) }], []), {
+    station: null,
+    lignes: [],
+  });
+  assertEquals(onSite({ ...at, accuracy: 150 }, [a], buses), null);
 });
 
 /** Donne `n` points à l'instant `at`. */

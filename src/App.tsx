@@ -11,6 +11,7 @@ import { href, type Tab, TABS, useRoute } from "./lib/route.ts";
 import StopView from "./pages/StopView.tsx";
 import { restart, useUpdateReady } from "./lib/update.ts";
 import FollowBar from "./components/FollowBar.tsx";
+import AutoVisit from "./components/AutoVisit.tsx";
 import News from "./components/News.tsx";
 import { useGameAccount } from "./lib/game.ts";
 import { type Colors, Icon, primary } from "./components/ui.tsx";
@@ -58,6 +59,7 @@ export default function App() {
         {tab === "compte" && <AccountView page={parts[0]} sub={parts[1]} lines={lines} colors={colors} />}
       </main>
       {followed && !onTrip && <FollowBar key={followed.parts[3]} followed={followed} />}
+      <AutoVisit />
       <News />
       <div role="status">
         {updateReady && !later && (

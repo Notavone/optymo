@@ -1,3 +1,5 @@
+import { nearest } from "./bikes.ts";
+import { busesAround, SURE_M } from "./busTrack.ts";
 import {
   haversineDistance,
   measure,
@@ -17,8 +19,11 @@ export type Ride = {
   seconds: number;
   meters: number;
 };
-/** Totaux d'un compte : `n` voyages. */
+/** Totaux d'un compte : `n` voyages, 0 pour une ligne ou une station (`prise`) seulement trouvée sur place. */
 export type RideTotal = Ride & { n: number };
+/** Codes des stations trouvées : vélo pris ou rendu, ou visite. */
+export const stationsOf = (rides: RideTotal[]) =>
+  new Set(rides.filter((r) => r.kind !== "ligne").map((r) => r.code));
 /** Voyages confirmés d'un trajet suivi. `id` : tiré au hasard, pour ne jamais le compter deux fois. */
 export type Rode = { id: string; rides: Ride[] };
 
@@ -35,6 +40,33 @@ export type Seen = Record<
 const NEAR_M = 100, ACCURACY_M = 100, AWAY_M = 200;
 const BEFORE_MS = 5 * 60_000, AFTER_MS = 10 * 60_000;
 const PART = 0.5; // part de l'étape à parcourir : attendre à l'arrêt ne suffit pas, la montée et la descente si
+
+type LatLng = { lat: number; lng: number };
+/**
+ * Ce qu'une visite permet de trouver : la station de vélos la plus proche, à 100 m au plus, et les lignes des bus à 200 m au plus
+ * (leur place est estimée, avec 207 m d'erreur au p90). null si la position est trop imprécise.
+ */
+export function onSite<
+  S extends LatLng & { code: string },
+  B extends LatLng & {
+    ligne: string;
+    estimated: LatLng | null;
+    parked: boolean;
+  },
+>(at: TripPoint & { accuracy: number }, stations: S[], buses: B[]) {
+  if (at.accuracy > ACCURACY_M) return null;
+  const { found } = busesAround(
+    at,
+    at.accuracy,
+    buses.filter((b) => !b.parked),
+  );
+  return {
+    station: nearest(stations, at).find((x) => x.m <= NEAR_M)?.s ?? null,
+    lignes: [
+      ...new Set(found.filter((x) => x.m <= SURE_M).map((x) => x.bus.ligne)),
+    ],
+  };
+}
 
 type Shown = { trip: Pick<Trip, "legs">; paths: TripAnswer["paths"] };
 

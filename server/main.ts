@@ -77,6 +77,7 @@ import {
 import { detectDisruptions, loadExternal, serviceState } from "./external.ts";
 import {
   addRides,
+  addVisits,
   buy,
   catchLines,
   championships,
@@ -1883,6 +1884,13 @@ app.post("/api/rides", (req, res) => {
   const user = ownerOf(req, res);
   if (!user) return;
   addRides(db, user.id, req.body.trips);
+  res.json({ ok: true });
+});
+// Lignes et stations trouvées sur place : l'appareil envoie leur nom, jamais sa position.
+app.post("/api/visits", (req, res) => {
+  const user = ownerOf(req, res);
+  if (!user) return;
+  addVisits(db, user.id, req.body.places);
   res.json({ ok: true });
 });
 // Version précédente du site : les numéros des lignes prises.

@@ -141,7 +141,7 @@ export function openDb(path = "data/optymo.db") {
     -- Lignes prises pendant un trajet suivi : le numéro seul, ni date ni trajet.
     CREATE TABLE IF NOT EXISTS caught_lines (user_id INTEGER NOT NULL, ligne TEXT NOT NULL, UNIQUE (user_id, ligne));
     -- Voyages confirmés par la position de l'appareil (shared/rides.ts) : des totaux par ligne et par station de vélos, ni date ni
-    -- trajet. ride_ids : trajets déjà comptés, un identifiant au hasard qui ne dit rien d'eux.
+    -- trajet ; n = 0 : trouvée sur place, sans voyage. ride_ids : trajets déjà comptés, un identifiant au hasard qui ne dit rien d'eux.
     CREATE TABLE IF NOT EXISTS rides (
       user_id INTEGER NOT NULL, kind TEXT NOT NULL, code TEXT NOT NULL,
       n INTEGER NOT NULL, seconds INTEGER NOT NULL, meters INTEGER NOT NULL, PRIMARY KEY (user_id, kind, code)

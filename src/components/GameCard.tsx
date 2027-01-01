@@ -1,8 +1,8 @@
 import { type Bet, DUEL, type Game, LEVELS, levelOf, REPORT_POINTS, REPORTS_PER_DAY, SHOP } from "../../shared/game.ts";
+import { stationsOf } from "../../shared/rides.ts";
 import { duelText, share, useGame } from "../lib/game.ts";
 import { href } from "../lib/route.ts";
 import { date, periodName } from "./Championships.tsx";
-import { stationsOf } from "./Lignodex.tsx";
 import { card, type Colors, Icon, LineBadge } from "./ui.tsx";
 
 /** Issue d'un pari de championnat. */

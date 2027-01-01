@@ -1,12 +1,14 @@
-import type { ReactNode } from "react";
+import { type ReactNode, useState } from "react";
 import { type Championships, FRAMES, frameId, indexed } from "../../shared/game.ts";
-import type { Ride, RideTotal } from "../../shared/rides.ts";
+import { type Ride, type RideTotal, stationsOf } from "../../shared/rides.ts";
 import { type Line, usePoll } from "../lib/api.ts";
 import { useBikes } from "../lib/bikes.ts";
 import { share, useGame, useShop } from "../lib/game.ts";
+import { locate, locateError } from "../lib/geolocate.ts";
 import { distance } from "../lib/places.ts";
 import { href } from "../lib/route.ts";
 import { lasting } from "../lib/trips.ts";
+import { setAutoVisit, useAutoVisit, visit } from "../lib/visits.ts";
 import { isUrban } from "./LineStops.tsx";
 import SubPage from "./SubPage.tsx";
 import { type Colors, Icon, isDark, lineColor, LineBadge, secondary, textLink } from "./ui.tsx";
@@ -26,8 +28,6 @@ const plural = (n: number, one: string) => `${n} ${one}${n > 1 ? "s" : ""}`;
 const sum = (rides: RideTotal[]) => rides.reduce((t, r) => ({ n: t.n + r.n, seconds: t.seconds + r.seconds, meters: t.meters + r.meters }), { n: 0, seconds: 0, meters: 0 });
 const length = (t: { seconds: number; meters: number }) => `${lasting(t.seconds)}, ${distance(t.meters)}`;
 const of = (rides: RideTotal[] | undefined, kind: Ride["kind"]) => rides?.filter((r) => r.kind === kind) ?? [];
-/** Codes des stations où un vélo a été pris ou rendu. */
-export const stationsOf = (rides: RideTotal[]) => new Set(rides.filter((r) => r.kind !== "ligne").map((r) => r.code));
 
 const grid = "mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4";
 const cardClass = (found: boolean) => `rounded-md border p-3 ${found ? "border-trait" : "border-dashed border-trait bg-brume"}`;
@@ -35,9 +35,48 @@ const NoAccount = () =>
   <p className="mt-3">Il faut un compte pour commencer. <a className={`${textLink} inline-flex min-h-11 items-center`} href={href("compte", "inscription")}>Créer un compte</a></p>;
 const Count = ({ children }: { children: ReactNode }) => <p className="mt-3 font-display text-2xl font-bold tabular-nums">{children}</p>;
 
+/** Trouve la station et les bus autour de l'usager, au clic ou tout seul (`AutoVisit`). */
+function OnSite() {
+  const { username, data: game } = useGame();
+  const { data: stations } = useBikes();
+  const auto = useAutoVisit();
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState<{ text: string; bad?: boolean } | null>(null);
+  if (!username || !game || !stations) return null;
+  const search = async (): Promise<{ text: string; bad?: boolean }> => {
+    let coords: GeolocationCoordinates;
+    try { ({ coords } = await locate()); } catch (e) { return { text: locateError(e), bad: true }; }
+    try {
+      const found = await visit(username, game, stations, coords);
+      if (!found) return { text: "Votre position est trop imprécise. Réessayez à l'extérieur.", bad: true };
+      if (!found.around) return { text: "Aucune station à moins de 100 m ni aucun bus à moins de 200 m de vous.", bad: true };
+      return { text: found.names.length ? `Trouvé : ${found.names.join(", ")}.` : "Tout ce qui est autour de vous est déjà dans votre Lignodex." };
+    } catch {
+      return { text: "Rien n'a été enregistré. Vérifiez votre connexion, puis réessayez.", bad: true };
+    }
+  };
+  /** Au clic : le navigateur ne demande la position qu'ici. Refusée, l'option reste éteinte. */
+  const enable = async () => {
+    try { await locate(); setAutoVisit(true); return null; } catch (e) { return { text: locateError(e), bad: true }; }
+  };
+  const run = (f: () => Promise<typeof result>) => { setBusy(true); setResult(null); f().then(setResult).finally(() => setBusy(false)); };
+  return (
+    <div className="mt-3">
+      <button type="button" className={secondary} disabled={busy} onClick={() => run(search)}>
+        <Icon name="position" className="size-5" />{busy ? "Recherche…" : "Je suis sur place"}
+      </button>
+      <label className="mt-2 flex min-h-11 max-w-prose cursor-pointer items-center gap-3">
+        <input type="checkbox" checked={auto} disabled={busy} onChange={(e) => e.target.checked ? run(enable) : setAutoVisit(false)} className="size-4 shrink-0 accent-azur-600" />
+        <span>Trouver tout seul quand je marche<span className="text-ardoise">, tant que le site est à l'écran, sur cet appareil. Utilise un peu de batterie.</span></span>
+      </label>
+      {result && <p role={result.bad ? "alert" : "status"} className={`mt-2 ${result.bad ? "text-vide" : "font-semibold text-bien"}`}>{result.text}</p>}
+    </div>
+  );
+}
+
 const FRAME_CLASS = { argent: "ring-3 ring-axe", or: "ring-3 ring-or" };
 
-/** `#/compte/lignodex` : une fiche par ligne, à trouver par un signalement confirmé ou un trajet suivi, et celle des vélos. */
+/** `#/compte/lignodex` : une fiche par ligne, à trouver par un signalement confirmé, un trajet suivi ou en allant près d'un bus, et celle des vélos. */
 export default function Lignodex({ lines, colors }: { lines: Line[]; colors: Colors }) {
   const { username, data: game } = useGame();
   const { busy, refused, buy } = useShop();
@@ -53,8 +92,9 @@ export default function Lignodex({ lines, colors }: { lines: Line[]; colors: Col
   return (
     <SubPage title="Lignodex" wide>
       <p className="mt-1 max-w-prose text-ardoise">
-        Une ligne se trouve avec un « Il est là » confirmé par le GPS, ou en suivant un trajet que la position de votre téléphone confirme. Le compte ne garde que des totaux : ni date, ni trajet.
+        Une ligne se trouve avec un « Il est là » confirmé par le GPS, en suivant un trajet que la position de votre téléphone confirme, ou en allant à pied près d'un de ses bus. Votre position ne quitte pas l'appareil. Le compte ne garde que des totaux : ni date, ni trajet.
       </p>
+      <OnSite />
       {username === null ? <NoAccount /> : <Count>{caught.size} / {all.length} lignes</Count>}
       {game && caught.size > 0 && <p className="text-ardoise">Vous avez {plural(game.points, "point")} : de quoi encadrer vos lignes en argent, puis en or.</p>}
       {refused && <p className="mt-2 text-vide" role="alert">{refused}</p>}
@@ -73,7 +113,7 @@ export default function Lignodex({ lines, colors }: { lines: Line[]; colors: Col
           </a>
         </li>
         {all.map((l) => {
-          const shapes = lines.filter((x) => x.ligne === l), n = caught.get(l), found = n !== undefined, ridden = byLine.get(l);
+          const shapes = lines.filter((x) => x.ligne === l), n = caught.get(l), found = n !== undefined, total = byLine.get(l), ridden = total?.n ? total : null;
           const main = shapes.length ? shapes.reduce((a, b) => b.stops.length > a.stops.length ? b : a) : null;
           const ends = [...new Set(shapes.map((s) => s.vers).filter(Boolean))].slice(0, 2), color = lineColor(colors, l);
           const framed = FRAMES.filter((f) => game?.owned.includes(frameId(l, f.id))).at(-1);
@@ -96,7 +136,7 @@ export default function Lignodex({ lines, colors }: { lines: Line[]; colors: Col
                   <p className="mt-1 text-ardoise">
                     {main ? `${main.stops.length} arrêts` : "Tracé inconnu en ce moment"}
                     {data?.usual[l] !== undefined && <><br />{share(data.usual[l])} de bus à l'heure</>}
-                    {n ? <><br />{plural(n, "signalement")} confirmé{n > 1 ? "s" : ""}</> : !ridden && <><br />Trouvée en trajet</>}
+                    {n ? <><br />{plural(n, "signalement")} confirmé{n > 1 ? "s" : ""}</> : !ridden && <><br />Trouvée {total ? "sur place" : "en trajet"}</>}
                     {framed && <span className="sr-only">. Cadre {framed.name}</span>}
                   </p>
                   {game && next && (
@@ -114,7 +154,7 @@ export default function Lignodex({ lines, colors }: { lines: Line[]; colors: Col
   );
 }
 
-/** `#/compte/lignodex/velos` : toutes les stations de vélos, trouvées en y prenant ou en y rendant un vélo. */
+/** `#/compte/lignodex/velos` : toutes les stations de vélos, trouvées en y allant, ou en y prenant ou en y rendant un vélo. */
 export function LignodexBikes() {
   const { username, data: game } = useGame();
   const { data: stations, down } = useBikes();
@@ -122,8 +162,9 @@ export function LignodexBikes() {
   return (
     <SubPage title="Lignodex : vélos" wide back={{ to: href("compte", "lignodex"), text: "Lignodex" }}>
       <p className="mt-1 max-w-prose text-ardoise">
-        Une station se trouve en y prenant ou en y rendant un vélo, pendant un trajet suivi que la position de votre téléphone confirme. Le compte ne garde que des totaux : ni date, ni trajet.
+        Une station se trouve en y allant à pied, ou en y prenant ou en y rendant un vélo pendant un trajet suivi que la position de votre téléphone confirme. Votre position ne quitte pas l'appareil. Le compte ne garde que des totaux : ni date, ni trajet.
       </p>
+      <OnSite />
       {username === null ? <NoAccount /> : stations && <Count>{stations.filter((s) => used.has(s.code)).length} / {stations.length} stations</Count>}
       {total.n > 0 && <p className="text-ardoise">À vélo : {plural(total.n, "trajet")}, {length(total)}</p>}
       {!stations && <p className="mt-3 text-ardoise" role="status">{down ? "Impossible de charger les stations. Nouvel essai dans une minute." : "Chargement des stations…"}</p>}
@@ -136,7 +177,7 @@ export function LignodexBikes() {
               <Icon name="velos" className={`size-7 ${found ? "text-bien" : "text-axe"}`} />
               <p className={`mt-2 leading-tight font-semibold break-words ${found ? "" : "text-ardoise"}`}>{nom}</p>
               <p className="mt-1 text-sm text-ardoise">
-                {found ? <>{plural(taken, "vélo")} pris, {back} rendu{back > 1 ? "s" : ""}<br />{length(sum(here))}</> : "À trouver"}
+                {found ? taken + back === 0 ? "Trouvée sur place" : <>{plural(taken, "vélo")} pris, {back} rendu{back > 1 ? "s" : ""}<br />{length(sum(here))}</> : "À trouver"}
               </p>
             </li>
           );

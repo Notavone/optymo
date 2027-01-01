@@ -128,6 +128,6 @@ export type Game = {
   seasonEnd: string; // dernier jour de la saison : les points repartent ensuite de zéro
   owned: string[]; // articles achetés
   worn: Partial<Record<WornKind, string>>;
-  caught: { ligne: string; n: number }[]; // lignes du Lignodex et signalements confirmés ; 0 : prise pendant un trajet suivi
+  caught: { ligne: string; n: number }[]; // lignes du Lignodex et signalements confirmés ; 0 : trouvée en trajet ou sur place
   rides: RideTotal[]; // voyages confirmés, par ligne et par station de vélos
 };
