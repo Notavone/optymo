@@ -9,7 +9,7 @@ const { extname, join, normalize } = require("node:path");
 const PORT = 8010, DIST = join(__dirname, "..", "dist");
 const TYPES = { ".js": "text/javascript", ".css": "text/css", ".html": "text/html", ".svg": "image/svg+xml", ".png": "image/png", ".webmanifest": "application/manifest+json" };
 const FROM = { lat: 47.638, lng: 6.846 }, V = 8 / 75_010; // degrés de longitude par seconde, à cette latitude
-let start = null, followed = process.argv[2] === "suivi";
+let mode = "", start = null, followed = process.argv[2] === "suivi";
 
 const at = (s) => ({ lat: FROM.lat, lng: FROM.lng + s * V });
 const iso = (s) => new Date(start + s * 1000).toISOString();
@@ -35,6 +35,14 @@ const place = (s, nom) => `${at(s).lat.toFixed(5)},${at(s).lng.toFixed(5)},${nom
 const PARTS = [place(0, "Départ"), place(540, "Arrivée"), "now__bus-pied_2", "essai", "essai"];
 /** Dans la page : ouvre le trajet, suivi ou non. Toujours le même texte, car le service worker garde la page. */
 const open = `<script>{
+  let vu = "";
+  setInterval(async () => {
+    const t = (document.querySelector("main")?.innerText ?? "").split("\\n").filter((l) => /osition|otification|utoris|églages|prévenu/.test(l)).join(" / ");
+    if (t !== vu) { vu = t; fetch("/journal", { method: "POST", body: t }); }
+    const m = await (await fetch("/mode")).json();
+    if (m === "sans-notif") Capacitor.Plugins.LocalNotifications.requestPermissions = async () => ({ display: "granted" });
+    if (m) [...document.querySelectorAll("button")].find((b) => /^Autoriser/.test(b.textContent))?.click();
+  }, 700);
   const essai = new XMLHttpRequest();
   try { essai.open("GET", "/api/essai", false); essai.send(); } catch {}
   const { hash, suivi } = JSON.parse(essai.responseText || "{}");
@@ -61,7 +69,10 @@ createServer(async (req, res) => {
   for await (const chunk of req) body += chunk;
   const send = (status, type, content) => res.writeHead(status, { "Content-Type": type }).end(content);
   if (url === "/fini") followed = null;
-  if (req.method !== "GET" || url === "/sw.js") console.log(new Date().toLocaleTimeString("fr-FR"), req.method, url, body.slice(0, 200), `[${(req.headers["user-agent"] ?? "").slice(0, 24)}]`);
+  if (req.method !== "GET" || url === "/sw.js") console.log(new Date().toLocaleTimeString("fr-FR"), req.method, url, body.slice(0, 900), `[${(req.headers["user-agent"] ?? "").slice(0, 24)}]`);
+  if (url.startsWith("/mode/")) { mode = url.slice(6); return send(200, "text/plain", ""); }
+  if (url === "/mode") { const m = mode; mode = ""; return send(200, "application/json", JSON.stringify(m)); }
+  if (url === "/journal") return send(200, "text/plain", "");
   if (url === "/api/live") return send(404, "text/plain", ""); // le site interroge alors chaque route
   if (url.startsWith("/api/") || url === "/fini") return send(200, "application/json", JSON.stringify(api(url)));
   const file = normalize(join(DIST, url === "/" ? "index.html" : url));

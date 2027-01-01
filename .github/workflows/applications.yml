@@ -1,48 +1,10 @@
-# Sur une étiquette app-<n> : construit l'APK signé et l'IPA non signé (à installer avec Sideloadly, README), essaie l'application
-# iPhone dans le simulateur, puis publie les deux fichiers dans une release. L'adresse du site vient du secret OPTYMO_HOST, masqué dans
-# les journaux, mais lisible dans les deux fichiers.
-name: Applications
+name: Essai iPhone
 on:
   push:
-    tags: ["app-*"]
+    tags: ["iphone-*"]
 permissions:
   contents: read
 jobs:
-  android:
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-      - uses: actions/setup-java@v6
-        with:
-          distribution: temurin
-          java-version: 21
-      - name: APK signé
-        working-directory: mobile
-        env:
-          OPTYMO_HOST: ${{ secrets.OPTYMO_HOST }}
-          ANDROID_CLE: ${{ secrets.ANDROID_CLE }}
-          ANDROID_MOT_DE_PASSE: ${{ secrets.ANDROID_MOT_DE_PASSE }}
-          ANDROID_FICHIER: ${{ runner.temp }}/cle.p12
-        run: |
-          export NUMERO="${GITHUB_REF_NAME#app-}"
-          printf %s "$ANDROID_CLE" | base64 -d > "$ANDROID_FICHIER"
-          npm ci
-          npm run sync:android
-          cd android
-          ./gradlew --no-daemon -q assembleRelease
-          cp app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/Optymouais.apk"
-          "$(ls -d "$ANDROID_HOME"/build-tools/*/ | tail -1)apksigner" verify "$RUNNER_TEMP/Optymouais.apk"
-          rm "$ANDROID_FICHIER"
-      - uses: actions/upload-artifact@v7
-        with:
-          name: Optymouais-Android
-          path: ${{ runner.temp }}/Optymouais.apk
-          retention-days: 7
-
   iphone:
     runs-on: xcode-27
     timeout-minutes: 30
@@ -70,74 +32,24 @@ jobs:
           mkdir "$RUNNER_TEMP/essai"
           photo() { xcrun simctl io booted screenshot "$RUNNER_TEMP/essai/$1.png"; }
           node essai.js suivi > "$RUNNER_TEMP/essai/serveur.txt" & serveur=$!
+          dit() { echo "== $1" >> "$RUNNER_TEMP/essai/serveur.txt"; }
+          ouvre() { xcrun simctl terminate booted app.optymouais || true; xcrun simctl launch booted app.optymouais; }
           xcrun simctl bootstatus "$APPAREIL" -b
           xcrun simctl install booted "$RUNNER_TEMP/simulateur/Build/Products/Debug-iphonesimulator/App.app"
-          xcrun simctl privacy booted grant location app.optymouais
           xcrun simctl location booted start --speed=8 --interval=1 47.638,6.846 47.638,6.90359
-          xcrun simctl launch booted app.optymouais
-          sleep 25; photo 1-application
-          xcrun simctl launch booted com.apple.Preferences
-          sleep 5; photo 2-bulle
-          # Autour du changement d'étape. Le simulateur oublie souvent la bulle sur ses captures : il en faut beaucoup.
-          for i in $(seq -w 60); do sleep 0.5; photo "3-bulle-$i"; done
-          curl -s -X POST localhost:8010/fini
-          xcrun simctl terminate booted app.optymouais
-          xcrun simctl launch booted app.optymouais
-          sleep 12
-          xcrun simctl launch booted com.apple.Preferences
-          sleep 4; photo 4-bulle-retiree
+          dit "1 jamais demande"; ouvre; sleep 25; photo 1-jamais
+          dit "2 bouton, rien de repondu"; curl -s localhost:8010/mode/clic; sleep 6; photo 2-demande-notif
+          dit "3 position refusee dans les reglages, jamais demandee ici"; xcrun simctl privacy booted revoke location app.optymouais; ouvre; sleep 12; photo 3-retiree
+          dit "4 bouton"; curl -s localhost:8010/mode/sans-notif; sleep 6; photo 4-refusee
+          dit "5 rouvert"; ouvre; sleep 12; photo 5-refusee-rouvert
+          dit "6 accordee dans les reglages"; xcrun simctl privacy booted grant location app.optymouais; ouvre; sleep 12; photo 6-accordee
+          dit "7 redevenue a demander (autoriser une fois)"; xcrun simctl privacy booted reset location app.optymouais; ouvre; sleep 20; photo 7-une-fois
+          dit "8 bouton"; curl -s localhost:8010/mode/sans-notif; sleep 6; photo 8-demande-position
           kill $serveur
-          xcrun simctl terminate booted app.optymouais
-          xcrun simctl launch booted app.optymouais
-          sleep 12; photo 5-sans-reseau
-          grep -c "POST /api/trips" "$RUNNER_TEMP/essai/serveur.txt"
+          grep -E "^==|journal" "$RUNNER_TEMP/essai/serveur.txt"
       - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: essai
           path: ${{ runner.temp }}/essai
           retention-days: 7
-      - name: IPA non signé
-        working-directory: mobile
-        env:
-          OPTYMO_HOST: ${{ secrets.OPTYMO_HOST }}
-        run: |
-          npm run sync:ios
-          xcodebuild -quiet -project ios/App/App.xcodeproj -scheme App -configuration Release -derivedDataPath "$RUNNER_TEMP/iphone" \
-            -destination "generic/platform=iOS" CODE_SIGNING_ALLOWED=NO OPTYMO_HOST="$OPTYMO_HOST" \
-            CURRENT_PROJECT_VERSION="${GITHUB_REF_NAME#app-}" MARKETING_VERSION="1.${GITHUB_REF_NAME#app-}" build
-          cd "$RUNNER_TEMP"
-          mkdir Payload
-          cp -R iphone/Build/Products/Release-iphoneos/App.app Payload/
-          test "$(plutil -extract WKAppBoundDomains.0 raw Payload/App.app/Info.plist)" = "$OPTYMO_HOST"
-          test -d Payload/App.app/PlugIns/Trajet.appex
-          zip -qry Optymouais.ipa Payload
-      - uses: actions/upload-artifact@v7
-        with:
-          name: Optymouais-iPhone
-          path: ${{ runner.temp }}/Optymouais.ipa
-          retention-days: 7
-
-  release:
-    needs: [android, iphone]
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@v8
-        with:
-          pattern: Optymouais-*
-          merge-multiple: true
-      - name: Release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          cat > notes.md <<'FIN'
-          **Android** : `Optymouais.apk`, à ouvrir sur le téléphone.
-
-          **iPhone** : `Optymouais.ipa`, à installer depuis un ordinateur avec Sideloadly et un compte Apple, et à renouveler tous les 7 jours avec un compte gratuit. Il faut iOS 16.2 ou plus récent.
-
-          Les étapes sont dans le README. Le contenu de l'application se met à jour tout seul : une nouvelle version n'est à installer que pour ce qui touche au téléphone.
-          FIN
-          gh release create "$GITHUB_REF_NAME" Optymouais.apk Optymouais.ipa --repo "$GITHUB_REPOSITORY" --title "Applications Android et iPhone, version 1.${GITHUB_REF_NAME#app-}" --notes-file notes.md
