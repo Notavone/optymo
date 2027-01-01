@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { type BusLeg, MAX_TRANSFERS, modesFor, type Repeat, type Trip, TRIP_MODES, type TripAnswer, type TripLeg, type TripMode, type TripPoint } from "../../shared/trips.ts";
 import { HttpError, onReturn, postJson, time } from "./api.ts";
 import { useSavedPlaces } from "./favorites.ts";
@@ -86,6 +87,11 @@ function shareText({ start, end, legs }: Trip, to: string | null) {
 
 class Refused extends Error {}
 const REFRESH_MS = 60_000; // trajet suivi
+/**
+ * Écran éteint depuis quelques minutes, Android gèle la page : seuls les appels du téléphone y tournent encore (positions, réponses de
+ * `postHidden`), pas les rendus que React remet à plus tard.
+ */
+const render = (change: () => void) => document.hidden && native ? flushSync(change) : change();
 /** `here` : « Ma position » du trajet suivi. L'usager a bougé depuis, son trajet part toujours de là. */
 const pointOf = async (p: Place, here: TripPoint | null): Promise<End> => {
   if (p.at ?? here) return (p.at ?? here)!;
@@ -131,7 +137,7 @@ export function useTrips(parts: string[] | null) {
       });
       return { answer, ends };
     })().then(
-      (found) => { if (!closed) setState({ key, ...found, at: Date.now(), error: null }); },
+      (found) => { if (!closed) render(() => setState({ key, ...found, at: Date.now(), error: null })); },
       // La même recherche garde ses trajets : mieux vaut les relire que rien.
       (e) => { if (!closed) setState((s) => ({ ...(s.key === key ? s : { answer: null, ends: [], at: null }), key, error: reason(e) })); },
     ).finally(() => { if (!closed) setBusy(false); });
@@ -168,7 +174,7 @@ export function useTrips(parts: string[] | null) {
   // Dans l'application, chaque position du trajet suivi remplace les minuteries, que le téléphone freine écran éteint.
   useTracked((coords) => {
     if (!following) return;
-    if (key && Date.now() - asked.current >= REFRESH_MS) setRev((r) => r + 1);
+    if (key && Date.now() - asked.current >= REFRESH_MS) render(() => setRev((r) => r + 1));
     if (shown) guide(shown.trip, shown.paths, coords);
   });
   useEffect(() => { if (following && shown) guide(shown.trip, shown.paths, null); }, [following, !shown]);

@@ -77,8 +77,10 @@ export function watchPosition(read: (c: Coords) => void, fail: (e: Failure) => v
   let id: string | null = null, closed = false;
   const stop = () => {
     closed = true;
+    const end = () => { if (id) remove(id); id = null; };
     // Application à peine ouverte : Android planterait si son service n'est pas prêt. Il le dit d'abord (« Service not running. »).
-    setTimeout(() => { if (id) remove(id); id = null; }, 1000);
+    // Ensuite sans minuterie : elle ne partirait qu'au retour à l'écran, et la position serait lue jusque-là.
+    if (allowed) end(); else setTimeout(end, 1000);
   };
   const start = () => {
     if (closed) return;
