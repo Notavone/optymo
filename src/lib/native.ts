@@ -14,7 +14,6 @@ type Plugins = {
     requestPermissions(): Promise<{ display: string }>;
     createChannel(o: { id: string; name: string; importance: number }): Promise<void>;
     schedule(o: { notifications: { id: number; title: string; body: string; [option: string]: unknown }[] }): Promise<unknown>;
-    getPending(): Promise<{ notifications: { id: number }[] }>;
     cancel(o: { notifications: { id: number }[] }): Promise<void>;
   };
   App: {

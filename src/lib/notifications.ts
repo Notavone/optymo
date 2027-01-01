@@ -4,7 +4,7 @@ import { native } from "./native.ts";
 
 /**
  * Notifications du serveur sur cet appareil. `unsupported` : navigateur incapable (ou `npm run dev`, sans service worker), ou
- * application, qui ne prévient que de la descente, elle-même (tracking.ts) ;
+ * application, qui prévient elle-même, mais seulement d'un trajet suivi (tracking.ts) ;
  * `install` : iPhone, seulement depuis l'écran d'accueil ; `denied` : refusées dans les réglages du navigateur.
  */
 export type PushState = "unsupported" | "install" | "denied" | "off" | "on";

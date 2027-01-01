@@ -34,7 +34,7 @@ export default function NotificationSettings() {
     <section className={`${card} mt-4`} aria-labelledby="notifications">
       <h2 id="notifications" className="text-2xl">Notifications</h2>
       <p className="mt-1 text-ardoise">
-        {native ? "L'application vous prévient avant de descendre du bus quand vous suivez un trajet."
+        {native ? "Quand vous suivez un trajet, l'application vous prévient du départ, du retard du bus, puis avant d'en descendre."
           : "Recevez les alertes d'Optymouais sur cet appareil, même quand l'application est fermée. Un compte n'est pas nécessaire."}
       </p>
 
@@ -43,7 +43,7 @@ export default function NotificationSettings() {
         {state === "unsupported" && (
           <p>
             {native
-              ? `Les autres alertes (départ, station de vélos, lignes perturbées) viennent du site : ouvrez Optymouais dans votre navigateur${isIos ? ", ajoutez-le à l'écran d'accueil" : ""} et activez-y les notifications.`
+              ? `Les autres alertes (trajets réguliers, station de vélos, lignes perturbées) viennent du site : ouvrez Optymouais dans votre navigateur${isIos ? ", ajoutez-le à l'écran d'accueil" : ""} et activez-y les notifications.`
               : import.meta.env.DEV
               ? "Indisponibles avec « npm run dev », sans service worker : utilisez le site construit."
               : isIos

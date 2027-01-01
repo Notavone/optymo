@@ -13,10 +13,10 @@ import {
   type TripAnswer,
   type TripQuery,
 } from "../shared/trips.ts";
+import { hour } from "../shared/depart.ts";
 import { type Db, transaction } from "./db.ts";
 import {
   addDepart,
-  hour,
   type Plan,
   planOf,
   type State as AlertState,

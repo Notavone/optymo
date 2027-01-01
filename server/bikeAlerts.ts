@@ -1,6 +1,6 @@
 import type { ActiveBikeAlert, BikeAlertKind } from "../shared/bikes.ts";
 import type { Db } from "./db.ts";
-import { hour } from "./departAlerts.ts";
+import { hour } from "../shared/depart.ts";
 import { notify } from "./notifications.ts";
 
 // Alertes d'une station de vélos, par appareil et sans compte : « un vélo est revenu », « il n'en reste qu'un ». Une seule

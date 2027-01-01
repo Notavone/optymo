@@ -11,7 +11,7 @@ import FindBus from "../components/FindBus.tsx";
 import Finder from "../components/Finder.tsx";
 import { useFavorites } from "../lib/favorites.ts";
 import { useHere } from "../lib/geolocate.ts";
-import type { Coords } from "../lib/native.ts";
+import { type Coords, native } from "../lib/native.ts";
 import { useShowParked } from "../lib/parked.ts";
 import { BusAlert } from "../components/GetOffAlert.tsx";
 import LineLayer from "../components/LineLayer.tsx";
@@ -347,7 +347,7 @@ export default function MapView({ lines, colors, parts }: { lines: Line[]; color
           footer={(
             <div className="flex flex-wrap gap-2">
               {trips.following ? <button type="button" className={`${secondary} flex-1`} onClick={trips.unfollow}>Arrêter le suivi</button>
-                : Date.parse(trip.end) > Date.now() && <button type="button" className={`${primary} flex-1`} onClick={trips.follow}>Suivre ce trajet</button>}
+                : Date.parse(trip.end) > Date.now() && <button type="button" className={`${primary} flex-1`} onClick={trips.follow}>{native ? "Me prévenir et suivre" : "Suivre ce trajet"}</button>}
               <button type="button" className={`${secondary} flex-1`} disabled={trips.loading} onClick={trips.reload}>
                 <Icon name="actualiser" />{trips.loading ? "Actualisation…" : "Actualiser"}
               </button>

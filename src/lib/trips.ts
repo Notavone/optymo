@@ -9,7 +9,7 @@ import { native, postHidden } from "./native.ts";
 import { useProof } from "./proof.ts";
 import { foundSaved, type Place, placeKey, placeOf } from "./places.ts";
 import { go, href } from "./route.ts";
-import { guide, useTracked } from "./tracking.ts";
+import { guide, remind, useTracked } from "./tracking.ts";
 
 /** `at` : heure choisie, au format d'un champ datetime-local. */
 export type TripOptions = { when: "now" | "leave" | "arrive"; at: string; modes: TripMode[]; maxTransfers: number; wheelchair: boolean };
@@ -86,7 +86,7 @@ function shareText({ start, end, legs }: Trip, to: string | null) {
 }
 
 class Refused extends Error {}
-const REFRESH_MS = 60_000; // trajet suivi
+const REFRESH_MS = native ? 30_000 : 60_000; // trajet suivi ; l'application montre chaque relevé des bus, toutes les 30 s
 /**
  * Écran éteint depuis quelques minutes, Android gèle la page : seuls les appels du téléphone y tournent encore (positions, réponses de
  * `postHidden`), pas les rendus que React remet à plus tard.
@@ -175,9 +175,12 @@ export function useTrips(parts: string[] | null) {
   useTracked((coords) => {
     if (!following) return;
     if (key && Date.now() - asked.current >= REFRESH_MS) render(() => setRev((r) => r + 1));
-    if (shown) guide(shown.trip, shown.paths, coords);
+    if (!shown) return;
+    guide(shown.trip, shown.paths, shown.at, coords);
+    remind(shown.trip);
   });
-  useEffect(() => { if (following && shown) guide(shown.trip, shown.paths, null); }, [following, !shown]);
+  useEffect(() => { if (following && shown) guide(shown.trip, shown.paths, shown.at, null); }, [following, !shown]);
+  useEffect(() => { if (following && shown) remind(shown.trip); }, [following, shown?.trip]);
   /** Les options du trajet ouvert, à heure fixe : son adresse le retrouve plus tard. */
   const fixed = (): TripOptions => options.when === "now" ? { ...options, when: "leave", at: localTime(shown!.at) } : options;
   /** Départs suivants (1) ou précédents (-1) : juste après ceux de la liste, ou une heure de l'autre côté. */

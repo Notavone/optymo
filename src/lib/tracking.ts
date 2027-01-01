@@ -1,4 +1,5 @@
 import { useEffect, useRef, useSyncExternalStore } from "react";
+import { type CallKind, liveText, nextLeave } from "../../shared/depart.ts";
 import { nextRing, ringText } from "../../shared/rides.ts";
 import { type BusLeg, nextStep, type Trip, type TripAnswer } from "../../shared/trips.ts";
 import { type Colors, inkOn, lineColor } from "../components/ui.tsx";
@@ -8,13 +9,17 @@ import { locate } from "./geolocate.ts";
 import { type Coords, located, native, watchPosition } from "./native.ts";
 
 // Application seulement (native.ts) : pendant le trajet suivi, la position du téléphone est lue même écran éteint, et l'application
-// prévient elle-même de la descente. Hors de React : changer de page ne l'arrête pas. La position ne quitte pas l'appareil.
+// prévient elle-même du départ et de la descente. Hors de React : changer de page ne l'arrête pas. La position ne quitte pas l'appareil.
 const BEFORE_MS = 30 * 60_000; // avant le départ
 // Après l'arrivée : ensuite, plus aucune étape n'est confirmée (shared/rides.ts).
 // shortcut: un bus en retard de plus de 10 min et sans heure en direct n'a pas d'alerte, compter `ring.late` si cela se produit.
 const AFTER_MS = 10 * 60_000;
 const EVERY_MS = 5_000;
-const CHANNEL = "descente"; // Android
+const FRESH_MS = 3 * 60_000; // des heures plus vieilles ne sont plus dites « en direct », comme STALE_MS de server/departAlerts.ts
+const CHANNEL = "descente", DEPART = "depart"; // Android
+// Numéros des notifications : rang de l'étape + 1 pour une descente (5 bus et leurs marches au plus), puis celles du départ.
+const IDS: Record<CallKind, number> = { ouvrez: 101, preparez: 102, partez: 103, retard: 104, rate: 105 };
+const ALL = [...Array.from({ length: 20 }, (_, i) => i + 1), ...Object.values(IDS)].map((id) => ({ id }));
 
 /** `refused` : position refusée, ou coupée sur le téléphone. `alerts` : les notifications sont permises. */
 type Tracking = { state: "off" | "on" | "refused"; alerts: boolean };
@@ -23,7 +28,8 @@ const { notify, subscribe } = createListeners();
 const set = (t: Partial<Tracking>) => { tracking = { ...tracking, ...t }; notify(); };
 export const useTracking = () => useSyncExternalStore(subscribe, () => tracking);
 
-let stop: (() => void) | null = null, asking = false, last = 0;
+let stop: (() => void) | null = null, asking = false, last = 0, clean = false;
+let kept: Trip | null = null; // le trajet suivi, à ses dernières heures connues
 const readers = new Set<(c: Coords) => void>();
 /** Appelle `read` à chaque position du trajet suivi, toutes les 5 s au plus. Jamais dans un navigateur. */
 export function useTracked(read: (c: Coords) => void) {
@@ -53,21 +59,35 @@ function watch(note: string, ask = false) {
   old?.();
 }
 
+/** Note si les notifications sont permises. */
+function allow({ display }: { display: string }) {
+  const alerts = display === "granted";
+  if (alerts !== tracking.alerts) set({ alerts });
+  return alerts;
+}
+
 /** Lance ou arrête le suivi selon l'heure. `ask` : demande la position si elle ne l'est pas encore (`askTracking`). */
 function sync(ask = false) {
   const f = followedNow(), now = Date.now(), { notifications } = native!;
-  if (!f || now < Date.parse(f.start) - BEFORE_MS || now > Date.parse(f.end) + AFTER_MS) {
-    if (!stop && tracking.state === "off") return; // « refused » : une alerte et la bulle peuvent rester d'avant le refus
+  const over = !f || now > Date.parse(f.end) + AFTER_MS;
+  // Aussi sans position lue : les alertes d'un départ lointain sont déjà programmées. Tout de suite, sans relire ce qui l'est : un
+  // autre trajet peut être suivi dans la foulée.
+  if (over && !clean) {
+    kept = null;
+    notifications?.cancel({ notifications: ALL }).catch(() => {});
+  }
+  clean = over;
+  if (over || now < Date.parse(f.start) - BEFORE_MS) {
+    if (!stop && tracking.state === "off") return; // « refused » : la bulle peut rester d'avant le refus
     stop?.();
     stop = null;
     told = "";
     set({ state: "off" });
     native!.activity?.end();
-    notifications?.getPending().then((p) => { if (p.notifications.length) notifications.cancel(p); });
   } else if (!stop && !asking && !document.hidden) {
     watch(`Arrivée prévue à ${time(f.end)}`, ask);
     if (tracking.state === "off") set({ state: "on" });
-    notifications?.checkPermissions().then(({ display }) => set({ alerts: display === "granted" }));
+    notifications?.checkPermissions().then(allow);
   }
 }
 
@@ -78,10 +98,11 @@ function sync(ask = false) {
 export async function askTracking() {
   const { ios, notifications } = native!;
   asking = true;
-  await notifications?.requestPermissions().catch(() => {});
+  await notifications?.requestPermissions().then(allow).catch(() => {});
   if (ios && !located()) await locate().catch(() => {}); // refusée ou introuvable : `sync` le saura
   asking = false;
   sync(!ios);
+  if (kept) remind(kept); // affiché pendant la demande
   if (!stop && !ios) locate().catch(() => {}); // départ lointain : l'accord se demande quand même au clic
 }
 
@@ -101,14 +122,40 @@ function tell({ at, text, leg }: NonNullable<ReturnType<typeof nextStep>>) {
 }
 
 /**
- * Trajet suivi : montre l'étape suivante et prévient de la descente (`nextRing`), d'après une position. null avant la première : la
- * bulle de l'iPhone ne peut apparaître qu'application à l'écran.
+ * Trajet suivi, même des heures avant : programme les alertes de départ (`nextLeave`) et les déplace avec les prévisions. Sans accord,
+ * rien ne part ni n'est noté : programmer le demanderait, hors de tout clic.
  */
-export function guide(trip: Trip, paths: TripAnswer["paths"], coords: Coords | null) {
+export function remind(trip: Trip) {
+  if (!native?.notifications || !followedNow()) return;
+  kept = trip;
+  if (asking) return;
+  const { ios, notifications } = native;
+  notifications.checkPermissions().then((p) => {
+    const f = followedNow();
+    if (!allow(p) || !f || kept !== trip) return;
+    // Android peut retarder une notification programmée : pendant le suivi, elle part au moment voulu. Celle programmée, à la même
+    // place, sert si l'application est fermée : un peu plus tard, pour ne pas sonner deux fois.
+    const { leave, calls } = nextLeave(f.leave ?? null, trip, Date.now(), ios || !stop);
+    if (leave !== f.leave) updateFollowed({ leave });
+    if (calls.length) return notifications.schedule({
+      notifications: calls.map(({ kind, at, title, body }) => ({
+        id: IDS[kind], title, body, ...(at !== null && { schedule: { at: new Date(ios ? at : at + 30_000), allowWhileIdle: true } }),
+        ...(ios ? { sound: "default", foreground: true } : { channelId: DEPART, isExactNotification: false }),
+      })),
+    });
+  }).catch(() => {});
+}
+
+/**
+ * Trajet suivi : montre l'étape suivante et prévient de la descente (`nextRing`), d'après une position. null avant la première : la
+ * bulle de l'iPhone ne peut apparaître qu'application à l'écran. `known` : quand ces heures ont été calculées.
+ */
+export function guide(trip: Trip, paths: TripAnswer["paths"], known: number, coords: Coords | null) {
   if (!stop) return; // toujours le cas dans un navigateur, où `native` est null
   const now = Date.now(), { ios, notifications } = native!;
   if (!coords && !ios) return;
-  tell(nextStep(trip, now) ?? { at: trip.end, text: "arrivée", leg: trip.legs.at(-1)! });
+  const step = nextStep(trip, now);
+  tell(step ? { ...step, text: liveText(step, trip.legs, now - known < FRESH_MS) } : { at: trip.end, text: "arrivée", leg: trip.legs.at(-1)! });
   const old = followedNow()?.ring ?? null;
   const at = coords && { lat: coords.latitude, lng: coords.longitude, accuracy: coords.accuracy };
   const ring = nextRing(old, { trip, paths }, at, now);
@@ -131,7 +178,10 @@ export function guide(trip: Trip, paths: TripAnswer["paths"], coords: Coords | n
 }
 
 if (native?.position) {
-  if (!native.ios) native.notifications?.createChannel({ id: CHANNEL, name: "Descendez au prochain arrêt", importance: 4 });
+  if (!native.ios) {
+    native.notifications?.createChannel({ id: CHANNEL, name: "Descendez au prochain arrêt", importance: 4 });
+    native.notifications?.createChannel({ id: DEPART, name: "Départ du trajet suivi", importance: 4 });
+  }
   onFollowed(() => sync());
   onReturn(() => sync());
   setInterval(sync, 30_000);

@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { nearest } from "../../shared/bikes.ts";
 import type { BusLeg, Expected, Trip, TripLeg, Unsure } from "../../shared/trips.ts";
 import { type BikeStation, type Line, time } from "../lib/api.ts";
+import { native } from "../lib/native.ts";
 import { distance } from "../lib/places.ts";
 import { href } from "../lib/route.ts";
 import { dayOf, duration, FEW, isLive, minutes, tightness } from "../lib/trips.ts";
@@ -117,7 +118,9 @@ export default function TripDetail({ trip, colors, lines, bikes, onRepeat }: { t
       <p className="text-ardoise">{[dayOf(trip.start), duration(trip)].filter(Boolean).join(", ")}{parts.length > 0 && `, dont ${parts.join(" et ")}`}</p>
       {trip.disruptions.map((d, i) => <Warning key={i}>Ligne {d.ligne}, perturbation en cours : {d.label}</Warning>)}
       <div className="space-y-2">
-        <DepartAlert trip={trip} />
+        {native?.notifications ? Date.parse(trip.start) > Date.now() && (
+          <p className="text-sm text-ardoise">En suivant ce trajet, vous êtes prévenu 10 min avant le départ, au moment de partir, puis si le bus a du retard. {native.activity ? "L'écran verrouillé montre" : "Une notification montre"} son heure en direct.</p>
+        ) : <DepartAlert trip={trip} />}
         <button type="button" className={`${secondary} w-full`} onClick={onRepeat}>Répéter ce trajet chaque semaine</button>
       </div>
       <ol>

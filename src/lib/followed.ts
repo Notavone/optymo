@@ -1,4 +1,5 @@
 import { useEffect, useSyncExternalStore } from "react";
+import type { Leave } from "../../shared/depart.ts";
 import type { Ring, Rode, Seen } from "../../shared/rides.ts";
 import type { TripPoint } from "../../shared/trips.ts";
 import { createListeners, store, stored, useNow } from "./api.ts";
@@ -6,10 +7,10 @@ import { createListeners, store, stored, useNow } from "./api.ts";
 /**
  * Le trajet que l'usager suit, sur cet appareil. `parts` : son adresse, après « trajet » (route.ts), avec de quoi le refaire.
  * `here` : où était « Ma position » au moment du choix. `seen` : ce que la position a confirmé (proof.ts), pour le Lignodex ; `id`,
- * tiré au hasard, absent hors HTTPS. `ring` : l'alerte de descente de l'application (tracking.ts). Ni tracé ni étapes : ils diraient
+ * tiré au hasard, absent hors HTTPS. `ring`, `leave` : les alertes de descente et de départ de l'application (tracking.ts). Ni tracé ni étapes : ils diraient
  * où sont Maison et Travail.
  */
-export type Followed = { parts: string[]; start: string; end: string; here: TripPoint | null; id?: string; seen?: Seen; ring?: Ring };
+export type Followed = { parts: string[]; start: string; end: string; here: TripPoint | null; id?: string; seen?: Seen; ring?: Ring; leave?: Leave };
 const KEY = "optymo-suivi";
 const GRACE_MS = 30 * 60_000; // après l'arrivée prévue
 

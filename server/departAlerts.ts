@@ -5,6 +5,7 @@ import {
   type Depart,
   type DepartBus as Bus,
   type DepartRequest,
+  hour,
   sameDepart,
 } from "../shared/depart.ts";
 import { MAX_TRANSFERS } from "../shared/trips.ts";
@@ -280,12 +281,6 @@ type Notice = Pick<Message, "title" | "body" | "expiresAt"> & {
   dock?: string; // ou station de vélos
 };
 
-export const hour = (t: number) =>
-  new Date(t).toLocaleTimeString("fr-FR", {
-    timeZone: "Europe/Paris",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
 const minutes = (ms: number) => `${Math.max(1, Math.round(ms / MIN))} min`;
 const sourceOf = ({ live, stale }: Seen) =>
   live

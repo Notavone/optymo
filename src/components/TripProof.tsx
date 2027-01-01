@@ -9,12 +9,12 @@ import { Icon, secondary } from "./ui.tsx";
 function Tracking() {
   const { state, alerts } = useTracking();
   const early = Date.parse(useFollowed()?.start ?? "") > useNow();
-  const blocked = state === "refused" ? "Position refusée ou désactivée : l'application ne peut ni vous prévenir avant de descendre du bus, ni confirmer le trajet."
-    : alerts ? null : "Notifications refusées : l'application ne peut pas vous prévenir avant de descendre du bus.";
+  const blocked = state === "refused" ? "Position refusée ou désactivée : l'application ne peut ni montrer l'heure du bus en direct, ni vous prévenir avant d'en descendre, ni confirmer le trajet."
+    : alerts ? null : "Notifications refusées : l'application ne peut vous prévenir ni du départ, ni de la descente du bus.";
   return (
     <>
-      {state === "on" && <p role="status">Position suivie, même écran éteint. Elle ne quitte pas le téléphone.{alerts && " L'application vous préviendra avant de descendre du bus."}</p>}
-      {state === "off" && early && <p role="status">Ouvrez l'application dans la demi-heure avant le départ : elle suivra votre position, même écran éteint, et vous préviendra avant de descendre du bus.</p>}
+      {state === "on" && <p role="status">Position suivie, même écran éteint. Elle ne quitte pas le téléphone.{alerts && " L'application vous préviendra du départ, puis avant de descendre du bus."}</p>}
+      {state === "off" && early && <p role="status">{alerts && "Vous serez prévenu du départ. "}Ouvrez l'application dans la demi-heure qui le précède : elle montrera l'heure du bus en direct et suivra votre position, même écran éteint.</p>}
       {blocked && (
         <>
           <p role="alert" className="mt-1 text-vide first:mt-0">{blocked}</p>
