@@ -38,6 +38,14 @@ async function getJson(url: string) {
   return res.json();
 }
 
+/** Numéro <n> de la dernière release des applications Android et iPhone (étiquette app-<n>), null si aucune. */
+export async function latestApp() {
+  const { tag_name } = await getJson(
+    "https://api.github.com/repos/Notavone/optymo/releases/latest",
+  );
+  return Number(/^app-(\d+)$/.exec(tag_name)?.[1]) || null;
+}
+
 /** Météo horaire des 2 derniers jours et du jour (prévision), en base. */
 export async function refreshWeather(db: Db) {
   const r = await getJson(

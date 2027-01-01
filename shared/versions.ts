@@ -148,6 +148,7 @@ const CHANGES: Change[] = [
   { type: "majeure", date: "2027-01-01", text: "Applications Android et iPhone, en plus du site : elles suivent votre trajet même écran éteint et vous préviennent avant de descendre du bus" },
   { type: "correction", date: "2027-01-01", text: "iPhone : la barre des onglets, en bas de l'écran, est moins haute" },
   { type: "ajout", date: "2027-01-01", text: "Applications Android et iPhone : un trajet suivi vous prévient aussi du départ et du retard du bus, et montre son heure en direct sur l'écran verrouillé" },
+  { type: "ajout", date: "2027-01-01", text: "Applications Android et iPhone : un message prévient quand une nouvelle version de l'application est à installer" },
 ];
 
 /** Toutes les versions, la plus récente d'abord. */

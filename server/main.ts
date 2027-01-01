@@ -74,7 +74,12 @@ import {
   removeRepeat,
   saveRepeat,
 } from "./repeats.ts";
-import { detectDisruptions, loadExternal, serviceState } from "./external.ts";
+import {
+  detectDisruptions,
+  latestApp,
+  loadExternal,
+  serviceState,
+} from "./external.ts";
 import {
   addRides,
   addVisits,
@@ -780,6 +785,20 @@ app.get("/api/pois", (_, res) => {
     "Content-Encoding": "gzip",
     "Cache-Control": "max-age=86400",
   }).send(pois);
+});
+
+// Dernière version publiée des applications, qui se comparent à elle (AppUpdate.tsx). Lue ici une fois par heure pour tous : GitHub
+// n'accepte que 60 demandes par heure et par adresse, et un opérateur mobile en partage une entre beaucoup de téléphones.
+let appVersion: number | null = null;
+const refreshApp = () =>
+  latestApp().then(
+    (n) => appVersion = n,
+    (e) => console.error("version des applications :", e.message),
+  );
+refreshApp();
+setInterval(refreshApp, 3600_000);
+app.get("/api/app", (_, res) => {
+  res.json({ latest: appVersion });
 });
 
 // Départs prévus des 7 jours qui viennent (`stops=code,code…`), que le site garde pour ses arrêts favoris (src/lib/offline.ts).

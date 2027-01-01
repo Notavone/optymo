@@ -137,6 +137,13 @@ Deno.test("routes : positions des chauffeurs, comptes et limites", async (t) => 
       },
     );
 
+    await t.step(
+      "version des applications : sans GitHub, inconnue",
+      async () => {
+        assertEquals((await call("GET", "/api/app")).json(), { latest: null });
+      },
+    );
+
     await t.step("un bus hors service n'est jamais envoyé", async () => {
       const bus = (await call("GET", "/api/bus")).json() as {
         pupitre: string;

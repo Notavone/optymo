@@ -11,9 +11,11 @@ import { href, type Tab, TABS, useRoute } from "./lib/route.ts";
 import StopView from "./pages/StopView.tsx";
 import { restart, useUpdateReady } from "./lib/update.ts";
 import FollowBar from "./components/FollowBar.tsx";
+import AppUpdate from "./components/AppUpdate.tsx";
 import AutoVisit from "./components/AutoVisit.tsx";
 import News from "./components/News.tsx";
 import { useGameAccount } from "./lib/game.ts";
+import { native } from "./lib/native.ts";
 import { type Colors, Icon, primary } from "./components/ui.tsx";
 import { VERSIONS } from "../shared/versions.ts";
 
@@ -63,6 +65,7 @@ export default function App() {
       <AutoVisit />
       <News />
       <div role="status">
+        {native && <AppUpdate />}
         {updateReady && !later && (
           <div className="flex items-center gap-2 border-t border-trait bg-surface py-1 pr-2 pl-4">
             <p className="flex-1">Mise à jour prête.</p>

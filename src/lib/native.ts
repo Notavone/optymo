@@ -19,6 +19,7 @@ type Plugins = {
   App: {
     addListener(e: "backButton", f: (o: { canGoBack: boolean }) => void): void;
     minimizeApp(): Promise<void>;
+    getInfo(): Promise<{ version: string }>;
   };
   SystemBars: { setStyle(o: { style: "DARK" | "LIGHT" }): Promise<void> };
   CapacitorHttp: { request(o: object): Promise<{ status: number; data: unknown }> };
@@ -40,6 +41,7 @@ const plugin = <K extends keyof Plugins>(name: K) => shell?.isPluginAvailable(na
 export const native = shell?.isNativePlatform()
   ? {
     ios: shell.getPlatform() === "ios",
+    app: plugin("App"),
     position: plugin("BackgroundGeolocation"),
     notifications: plugin("LocalNotifications"),
     bars: plugin("SystemBars"),
@@ -49,7 +51,7 @@ export const native = shell?.isNativePlatform()
   : null;
 // Android : sur la première page, Retour quitte l'application, comme partout ; le suivi continue.
 if (native && !native.ios) {
-  const app = plugin("App");
+  const { app } = native;
   app?.addListener("backButton", ({ canGoBack }) => { if (canGoBack) history.back(); else app.minimizeApp(); });
 }
 

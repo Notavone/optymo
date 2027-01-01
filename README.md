@@ -116,7 +116,7 @@ Redémarrer le serveur, ouvrir `http://<ip>:8000/certificat.crt` sur l'iPhone po
 
 En plus du site, qui continue de fonctionner seul, `mobile/` contient une application pour chaque téléphone. Elle ouvre le site en ligne : un déploiement y arrive sans la réinstaller. Pendant un trajet suivi, elle lit la position même écran éteint, prévient du départ, du retard du bus et de la descente, et montre l'étape suivante avec l'heure du bus en direct dans la bulle de l'iPhone ou une notification permanente d'Android. Les autres alertes (trajets réguliers, vélos, lignes) restent sur le site. Aucune des deux n'est sur un store.
 
-Les fichiers sont dans les [releases](https://github.com/Notavone/optymo/releases/latest). Une nouvelle version n'est utile que si `mobile/` change.
+Les fichiers sont dans les [releases](https://github.com/Notavone/optymo/releases/latest). Une nouvelle version n'est utile que si `mobile/` change ; l'application prévient quand il y en a une (le serveur la demande à GitHub chaque heure).
 
 ### Publier une version
 
