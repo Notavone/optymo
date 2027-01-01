@@ -21,9 +21,11 @@ const CHANNEL = "descente", DEPART = "depart"; // Android
 const IDS: Record<CallKind, number> = { ouvrez: 101, preparez: 102, partez: 103, retard: 104, rate: 105 };
 const ALL = [...Array.from({ length: 20 }, (_, i) => i + 1), ...Object.values(IDS)].map((id) => ({ id }));
 
-/** `refused` : position refusée, ou coupée sur le téléphone. `alerts` : les notifications sont permises. */
-type Tracking = { state: "off" | "on" | "refused"; alerts: boolean };
-let tracking: Tracking = { state: "off", alerts: true };
+/** `ask` : pas encore demandé, ou demandé à nouveau par le téléphone ; `refused` : refusé, ou position coupée sur le téléphone. */
+export type Permission = "granted" | "ask" | "refused";
+/** `state` : `wait`, aucune position lue encore ; `blocked`, sans accord. `position` et `alerts` : donnés tant qu'on n'a pas su le contraire. */
+type Tracking = { state: "off" | "wait" | "on" | "blocked"; position: Permission; alerts: Permission };
+let tracking: Tracking = { state: "off", position: "granted", alerts: "granted" };
 const { notify, subscribe } = createListeners();
 const set = (t: Partial<Tracking>) => { tracking = { ...tracking, ...t }; notify(); };
 export const useTracking = () => useSyncExternalStore(subscribe, () => tracking);
@@ -48,22 +50,35 @@ function watch(note: string, ask = false) {
   stop = watchPosition((c) => {
     if (Date.now() - last < EVERY_MS) return;
     last = Date.now();
-    if (tracking.state !== "on") set({ state: "on" });
+    if (tracking.state !== "on") set({ state: "on", position: "granted" });
     sync(); // les minuteries de la page peuvent dormir : la fin du suivi se vérifie aussi ici
     if (stop) readers.forEach((f) => f(c));
   }, (e) => {
-    if (e.code !== "NOT_AUTHORIZED") return;
+    if (!lack(e)) return;
     stop = null;
-    set({ state: "refused" });
+    set({ state: "blocked" });
   }, { note, ask });
   old?.();
 }
 
-/** Note si les notifications sont permises. */
+/** Note l'accord donné ou non aux notifications, et dit s'il l'est. « prompt » : jamais demandé. */
 function allow({ display }: { display: string }) {
-  const alerts = display === "granted";
+  const alerts = display === "granted" ? "granted" : display === "prompt" ? "ask" : "refused";
   if (alerts !== tracking.alerts) set({ alerts });
-  return alerts;
+  return alerts === "granted";
+}
+/** Note que la position n'est pas permise, si c'est bien la raison de cet échec. */
+function lack({ code }: { code?: string }) {
+  const position = code === "NOT_ASKED" ? "ask" : code === "NOT_AUTHORIZED" ? "refused" : null;
+  if (position && position !== tracking.position) set({ position });
+  return position !== null;
+}
+/** Lit la position une fois, pour savoir si elle est permise. */
+const look = (ask: boolean) => locate(ask).then(() => { if (tracking.position !== "granted") set({ position: "granted" }); }, lack);
+/** Relit les accords, que les réglages du téléphone peuvent changer. Pendant le suivi, sa lecture dit déjà la position. */
+function check() {
+  native!.notifications?.checkPermissions().then(allow);
+  if (followedNow() && !stop && !asking) look(false);
 }
 
 /** Lance ou arrête le suivi selon l'heure. `ask` : demande la position si elle ne l'est pas encore (`askTracking`). */
@@ -78,7 +93,7 @@ function sync(ask = false) {
   }
   clean = over;
   if (over || now < Date.parse(f.start) - BEFORE_MS) {
-    if (!stop && tracking.state === "off") return; // « refused » : la bulle peut rester d'avant le refus
+    if (!stop && tracking.state === "off") return; // « blocked » : la bulle peut rester d'avant le refus
     stop?.();
     stop = null;
     told = "";
@@ -86,9 +101,14 @@ function sync(ask = false) {
     native!.activity?.end();
   } else if (!stop && !asking && !document.hidden) {
     watch(`Arrivée prévue à ${time(f.end)}`, ask);
-    if (tracking.state === "off") set({ state: "on" });
-    notifications?.checkPermissions().then(allow);
+    if (tracking.state === "off") set({ state: "wait" });
   }
+}
+
+/** Au clic : demande les notifications. */
+export async function askAlerts() {
+  await native?.notifications?.requestPermissions().then(allow).catch(() => {});
+  if (kept) remind(kept); // affiché pendant la demande
 }
 
 /**
@@ -96,14 +116,14 @@ function sync(ask = false) {
  * attend la première, même si l'écran s'éteint aussitôt. L'iPhone demanderait alors « toujours » : une lecture à part passe d'abord.
  */
 export async function askTracking() {
-  const { ios, notifications } = native!;
+  const { ios } = native!;
   asking = true;
-  await notifications?.requestPermissions().then(allow).catch(() => {});
-  if (ios && !located()) await locate().catch(() => {}); // refusée ou introuvable : `sync` le saura
+  await askAlerts();
+  if (ios && !located()) await look(true);
   asking = false;
   sync(!ios);
-  if (kept) remind(kept); // affiché pendant la demande
-  if (!stop && !ios) locate().catch(() => {}); // départ lointain : l'accord se demande quand même au clic
+  if (kept) remind(kept);
+  if (!stop && !ios) await look(true); // départ lointain : l'accord se demande quand même au clic
 }
 
 let told = "";
@@ -183,8 +203,9 @@ if (native?.position) {
     native.notifications?.createChannel({ id: DEPART, name: "Départ du trajet suivi", importance: 4 });
   }
   onFollowed(() => sync());
-  onReturn(() => sync());
+  onReturn(() => { sync(); check(); });
   setInterval(sync, 30_000);
   sync();
+  check();
   if (!stop) native.activity?.end(); // restée d'un trajet fini, application fermée
 }

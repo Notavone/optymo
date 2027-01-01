@@ -1,4 +1,4 @@
-import { HttpError } from "./api.ts";
+import { HttpError, store, stored } from "./api.ts";
 
 /** Ce que le site lit d'une position. L'application ne donne pas les autres champs du navigateur. */
 export type Coords = Pick<GeolocationCoordinates, "latitude" | "longitude" | "accuracy" | "speed">;
@@ -61,6 +61,10 @@ const running = new Set<string>();
 let allowed = false;
 /** Une position a été lue depuis l'ouverture : l'accord est donné. */
 export const located = () => allowed;
+// Le téléphone répond la même chose, accord refusé ou jamais demandé : un refus se note quand la demande vient d'être faite.
+const REFUSED = "optymo-position-refusee";
+let refused = stored<boolean>(REFUSED) ?? false;
+const setRefused = (v: boolean) => { if (v !== refused) store(REFUSED, refused = v); };
 const keep = () => sessionStorage.setItem(KEY, JSON.stringify([...running]));
 const remove = (id: string) => {
   native!.position!.removeWatcher({ id });
@@ -72,7 +76,8 @@ if (native?.position) (JSON.parse(sessionStorage.getItem(KEY) ?? "[]") as string
 /**
  * Lit la position du téléphone en continu (`native.position` requis) et rend de quoi arrêter. `ask` : demande l'accord s'il manque ;
  * sans `note`, l'iPhone le demande « lorsque l'app est active ». `note` : continue écran éteint, avec ce texte en notification
- * permanente sur Android. Un refus (`NOT_AUTHORIZED`) arrête la lecture ; une autre erreur est passagère.
+ * permanente sur Android. Sans accord, la lecture s'arrête : `NOT_ASKED` s'il n'a pas encore été demandé, `NOT_AUTHORIZED` s'il est
+ * refusé ou la position coupée sur le téléphone. Une autre erreur est passagère.
  */
 export function watchPosition(read: (c: Coords) => void, fail: (e: Failure) => void, { ask = false, note }: { ask?: boolean; note?: string } = {}) {
   let id: string | null = null, closed = false;
@@ -94,10 +99,13 @@ export function watchPosition(read: (c: Coords) => void, fail: (e: Failure) => v
           setTimeout(start, 500);
         } else if (closed) return;
         else if (e) {
-          if (e.code === "NOT_AUTHORIZED") stop();
-          fail(e);
+          if (e.code !== "NOT_AUTHORIZED") return fail(e);
+          stop();
+          if (ask || allowed) setRefused(true); // `allowed` : retiré depuis, dans les réglages
+          fail({ code: refused ? e.code : "NOT_ASKED", message: e.message });
         } else if (p) {
           allowed = true;
+          setRefused(false);
           read({ ...p, accuracy: p.accuracy ?? Infinity });
         }
       },

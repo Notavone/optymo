@@ -149,6 +149,7 @@ const CHANGES: Change[] = [
   { type: "correction", date: "2027-01-01", text: "iPhone : la barre des onglets, en bas de l'écran, est moins haute" },
   { type: "ajout", date: "2027-01-01", text: "Applications Android et iPhone : un trajet suivi vous prévient aussi du départ et du retard du bus, et montre son heure en direct sur l'écran verrouillé" },
   { type: "ajout", date: "2027-01-01", text: "Applications Android et iPhone : un message prévient quand une nouvelle version de l'application est à installer" },
+  { type: "correction", date: "2027-01-01", text: "Applications Android et iPhone : une autorisation refusée n'est plus confondue avec une autorisation pas encore demandée" },
 ];
 
 /** Toutes les versions, la plus récente d'abord. */

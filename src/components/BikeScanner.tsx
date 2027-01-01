@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { bikeFromQr } from "../../shared/bikeCode.ts";
+import { native } from "../lib/native.ts";
 import { toggleClass } from "./TripSearch.tsx";
 import { Icon, secondary } from "./ui.tsx";
 
@@ -51,7 +52,7 @@ export default function BikeScanner({ onFound, onClose }: { onFound: (bike: stri
         if (closed) return stop(); // refermé avant l'autorisation
       } catch (e) {
         return fail((e as Error).name === "NotAllowedError"
-          ? "L'accès à la caméra est refusé. Autorisez-la dans les réglages du navigateur, ou saisissez le numéro."
+          ? `L'accès à la caméra est refusé. Autorisez-la dans les réglages du ${native ? "téléphone, à Optymouais" : "navigateur"}, ou saisissez le numéro.`
           : "La caméra n'est pas disponible. Saisissez le numéro.");
       }
       video.current!.srcObject = stream;

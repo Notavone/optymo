@@ -2,6 +2,8 @@ import { useState } from "react";
 import { HttpError } from "../lib/api.ts";
 import { native } from "../lib/native.ts";
 import { disableDevice, ensureDevice, isIos, testDevice, useNotifications } from "../lib/notifications.ts";
+import { askAlerts, useTracking } from "../lib/tracking.ts";
+import Access from "./Access.tsx";
 import { card, primary, secondary } from "./ui.tsx";
 
 const failure = (e: unknown) =>
@@ -12,6 +14,7 @@ const failure = (e: unknown) =>
 /** Section « Notifications » de la page Compte, avec ou sans compte. */
 export default function NotificationSettings() {
   const state = useNotifications();
+  const { alerts } = useTracking();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [info, setInfo] = useState<string | null>(null);
@@ -37,6 +40,7 @@ export default function NotificationSettings() {
         {native ? "Quand vous suivez un trajet, l'application vous prévient du départ, du retard du bus, puis avant d'en descendre."
           : "Recevez les alertes d'Optymouais sur cet appareil, même quand l'application est fermée. Un compte n'est pas nécessaire."}
       </p>
+      {native && <div className="mt-3 empty:hidden"><Access alerts={alerts} ask={askAlerts} /></div>}
 
       <div className="mt-4">
         {state === undefined && <p className="text-ardoise" role="status">Vérification…</p>}
