@@ -71,7 +71,15 @@ Deno.test("service worker : la page gardée n'est remplacée que par une version
   site.set("/", v2).set("/assets/2.js", "deux");
   await check();
   assertEquals([kept.get("/"), kept.get("/assets/2.js")], [v2, "deux"]);
+  // Le lecteur de QR codes n'est nommé que dans le script : sans lui, la version n'est pas complète.
+  const v3 = '<script src="/assets/3.js">';
+  site.set("/", v3).set("/assets/3.js", "import(`./jsQR-a_b-C.js`)");
+  await check();
+  assertEquals(kept.get("/"), v2);
+  site.set("/assets/jsQR-a_b-C.js", "qr");
+  await check();
+  assertEquals([kept.get("/"), kept.get("/assets/jsQR-a_b-C.js")], [v3, "qr"]);
   assertEquals(sent, [{ assets: ["/assets/1.js"] }, {
     assets: ["/assets/2.js"],
-  }]);
+  }, { assets: ["/assets/3.js"] }]);
 });

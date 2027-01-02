@@ -1345,7 +1345,8 @@ const searchTrips = (q: TripQuery, now: number) =>
   );
 const MAX_SEARCHES = 20; // en attente dans le worker : au-delà, mieux vaut refuser que faire patienter
 const DISRUPTED_MS = 3 * 3600_000; // une perturbation en cours concerne encore les départs des 3 h qui viennent
-let searches = 0;
+const MAX_SEARCHES_IP = 8; // un seul visiteur ne doit pas prendre toutes les places ; changer vite d'options en laisse plusieurs en cours
+const searches: (string | undefined)[] = []; // adresse IP de chaque recherche en cours
 app.post("/api/trips", async (req, res) => {
   const { from, to, at, keep, ...rest } = req.body ?? {};
   const options = { wheelchair: false, ...rest };
@@ -1356,10 +1357,14 @@ app.post("/api/trips", async (req, res) => {
     typeof at !== "string" || !ISO_RE.test(at) || isNaN(Date.parse(at)) ||
     !areOptions(options)
   ) return void res.status(400).json({ error: "recherche invalide" });
-  if (searches >= MAX_SEARCHES) {
-    return void res.status(503).json({ error: "trop de recherches en cours" });
+  const { ip } = req;
+  if (
+    searches.length >= MAX_SEARCHES ||
+    searches.filter((x) => x === ip).length >= MAX_SEARCHES_IP
+  ) {
+    return void res.status(429).json({ error: "trop de recherches en cours" });
   }
-  searches++;
+  searches.push(ip);
   try {
     const now = Date.now();
     const { arriveBy, modes, maxTransfers, wheelchair } = options;
@@ -1414,7 +1419,7 @@ app.post("/api/trips", async (req, res) => {
   } catch (e) {
     res.status(500).json({ error: (e as Error).message });
   } finally {
-    searches--;
+    searches.splice(searches.indexOf(ip), 1);
   }
 });
 
@@ -1939,7 +1944,7 @@ const live = createLive(async (path) => {
   });
   return { status: r.status, text: await r.text() };
 });
-app.get("/api/live", (req, res) => live.open(req.query.u, res));
+app.get("/api/live", (req, res) => live.open(req.query.u, res, req.ip));
 
 // Notifications (notifications.ts), avec ou sans compte. Une route qui en a besoin retrouve l'appareil avec `deviceOf(db, req.body)`.
 let vapid: Vapid | null = null;

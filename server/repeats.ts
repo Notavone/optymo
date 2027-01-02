@@ -428,7 +428,10 @@ export function createRepeatWatch(
       );
       return finish();
     }
-    const trip = await find(s.at, plan.arriveBy);
+    let trip = await find(s.at, plan.arriveBy);
+    // Un trajet convenait, son bus a pris du retard : le plus tôt possible vaut mieux qu'aucune alerte.
+    const late = trip === undefined && plan.arriveBy && s.start !== null;
+    if (late) trip = await find(now, false);
     if (trip === null) return;
     if (!trip) {
       s.start = null;
@@ -450,6 +453,12 @@ export function createRepeatWatch(
     }
     const depart = planned(trip);
     if (!depart) return next(now + MIN);
+    if (late) {
+      depart.note = [
+        `Vous risquez d'arriver après ${hour(s.at)}.`,
+        ...(depart.note ? [depart.note] : []),
+      ].join(" ");
+    }
     s.devices = devices();
     if (!s.devices.length) return next(now + 5 * MIN);
     s.depart = depart;

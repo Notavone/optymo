@@ -77,6 +77,9 @@ Deno.test("comptes : favoris fusionnés, dans l'ordre, séparés par compte", ()
     lines: ["1", "UN1", "99"],
   });
   addFavorites(db, 2, { stops: ["a"] });
+  // Une liste démesurée est coupée : elle bloquerait le serveur.
+  addFavorites(db, 3, { stops: [...Array(500).fill("z"), "a"] });
+  assertEquals(listFavorites(db, 3).stops, []);
   for (const bad of [undefined, null, "x", { stops: "a" }]) {
     addFavorites(db, 2, bad);
   }

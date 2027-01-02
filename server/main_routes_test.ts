@@ -168,6 +168,25 @@ Deno.test("routes : positions des chauffeurs, comptes et limites", async (t) => 
       );
     });
 
+    await t.step(
+      "itinéraires : 8 recherches à la fois par adresse",
+      async () => {
+        const search = () =>
+          call("POST", "/api/trips", {
+            from: { lat: 47.63, lng: LNG },
+            to: { lat: 47.65, lng: LNG },
+            at: new Date().toISOString(),
+            arriveBy: false,
+            modes: ["bus"],
+            maxTransfers: 1,
+          });
+        const all = await Promise.all(Array.from({ length: 40 }, search));
+        const statuses = new Set(all.map((r) => r.status));
+        assertEquals([...statuses].sort(), [429, 503]); // 503 : horaires pas chargés ici
+        assertEquals((await search()).status, 503); // les places sont rendues
+      },
+    );
+
     const writes: [string, string, Record<string, unknown>][] = [
       ["POST", "/api/favorites", { stops: ["a"] }],
       ["DELETE", "/api/favorites/stops/a", {}],

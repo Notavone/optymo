@@ -150,6 +150,10 @@ const CHANGES: Change[] = [
   { type: "ajout", date: "2027-01-01", text: "Applications Android et iPhone : un trajet suivi vous prévient aussi du départ et du retard du bus, et montre son heure en direct sur l'écran verrouillé" },
   { type: "ajout", date: "2027-01-01", text: "Applications Android et iPhone : un message prévient quand une nouvelle version de l'application est à installer" },
   { type: "correction", date: "2027-01-01", text: "Applications Android et iPhone : une autorisation refusée n'est plus confondue avec une autorisation pas encore demandée" },
+  { type: "correction", date: "2027-01-02", text: "Prévisions : un bus en pause ne prend plus l'heure du bus suivant" },
+  { type: "correction", date: "2027-01-02", text: "Trajets réguliers « arriver à » : si votre bus prend un peu de retard, l'alerte de départ arrive quand même et vous le dit" },
+  { type: "correction", date: "2027-01-02", text: "Itinéraires : une heure déjà passée, choisie pour une recherche précédente, ne sert plus à la suivante" },
+  { type: "correction", date: "2027-01-02", text: "Le lecteur de QR codes des vélos s'ouvre aussi juste après une mise à jour du site, et sans réseau" },
 ];
 
 /** Toutes les versions, la plus récente d'abord. */

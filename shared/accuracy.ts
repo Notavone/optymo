@@ -82,10 +82,13 @@ export function blendWithOptymo(own: number | null, ours: number, t: number) {
   return ours + w * (own - ours);
 }
 
+const MAX_PAUSE_MS = 16 * MIN; // au-delà, l'annonce est presque toujours celle du bus suivant
+
 /**
  * Heure retenue pour un bus vu à `t`, que notre modèle prévoit à `ours` à l'arrêt visé : départ calé sur son annonce à son
  * prochain arrêt s'il est à l'arrêt (`still`, sinon null), puis mêlée à son annonce à l'arrêt visé (`page`). Pour chaque
  * arrêt : `etas` = annonces de la page, `others` = nos estimations des autres bus de la ligne et destination.
+ * Un retard de plus de 16 min est ignoré : Optymo a sans doute déjà retiré ce bus de la page.
  * Commun au direct et au backtest : la note porte sur la formule servie.
  */
 export function withOptymo(
@@ -94,7 +97,8 @@ export function withOptymo(
   page: { etas: number[]; others: (number | null)[] },
   still: { ours: number; etas: number[]; others: (number | null)[] } | null,
 ) {
-  const delay = still ? stillDelay(announcementForStill(still.etas, still.others, still.ours, t), still.ours) : 0;
+  const wait = still ? stillDelay(announcementForStill(still.etas, still.others, still.ours, t), still.ours) : 0;
+  const delay = wait <= MAX_PAUSE_MS ? wait : 0;
   const own = announcementsOf(page.etas, [ours, ...page.others], t)[0];
   return { eta: blendWithOptymo(own, ours + delay, t), own, delay };
 }

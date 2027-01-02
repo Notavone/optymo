@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { type BusLeg, MAX_TRANSFERS, modesFor, type Repeat, type Trip, TRIP_MODES, type TripAnswer, type TripLeg, type TripMode, type TripPoint } from "../../shared/trips.ts";
 import { HttpError, onReturn, postJson, time } from "./api.ts";
@@ -106,6 +106,7 @@ const reason = (e: unknown) =>
   e instanceof Refused ? e.message
     : e instanceof HttpError && e.status === 400 ? "Lieu trop loin : les trajets couvrent le Territoire de Belfort et ses abords."
     : e instanceof HttpError && e.status === 503 ? "Les horaires se chargent. Réessayez dans une minute."
+    : e instanceof HttpError && e.status === 429 ? "Trop de recherches en même temps. Réessayez dans un instant."
     : "Calcul impossible pour le moment. Vérifiez votre connexion.";
 
 /** Trajets entre les deux lieux de l'adresse de la page (`parts`, après « trajet »), et celui qui est choisi. null : pas de recherche. */
@@ -113,7 +114,9 @@ export function useTrips(parts: string[] | null) {
   const mine = foundSaved(useSavedPlaces());
   const from = parts ? placeOf(parts[0] ?? "ici", mine) : null, to = parts ? placeOf(parts[1], mine) : null;
   // `keep` : dans un lien partagé, de quoi refaire ce trajet même s'il a commencé ou n'est plus proposé (`Trip.key`).
-  const options = optionsOf(parts?.[2]) ?? saved, id = parts?.[3] ?? null;
+  // Sans l'heure choisie pour une recherche précédente, si elle est passée. Une fois par adresse : sinon la liste à l'écran changerait à cette heure-là.
+  const options = useMemo(() => optionsOf(parts?.[2]) ?? (saved.when !== "now" && Date.parse(saved.at) < Date.now() ? leaveNow(saved) : saved), [parts?.join("/")]);
+  const id = parts?.[3] ?? null;
   const keep = id && parts?.[4] ? { id, key: parts[4] } : undefined;
   const followed = useFollowed(), following = isFollowed(followed, parts);
   const asked = useRef(0);

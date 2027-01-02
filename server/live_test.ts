@@ -39,9 +39,10 @@ Deno.test("flux : nouveautés, erreurs et départs", async () => {
     await hold;
     return answer;
   });
+  let ip = "1";
   const server = createServer((req, res) => {
     const u = new URL(req.url!, "http://x").searchParams.getAll("u");
-    live.open(u, res);
+    live.open(u, res, ip);
   }).listen(0, "127.0.0.1");
   await new Promise((r) => server.once("listening", r));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -91,6 +92,18 @@ Deno.test("flux : nouveautés, erreurs et départs", async () => {
 
     await a.close();
     await b.close();
+    // 20 flux par adresse ; les autres visiteurs passent.
+    ip = "2";
+    const many = [];
+    for (let i = 0; i < 20; i++) many.push(await listen(bus));
+    const refused = await fetch(bus);
+    await refused.body?.cancel();
+    assertEquals(refused.status, 503);
+    ip = "3";
+    const other = await fetch(bus);
+    assertEquals(other.status, 200);
+    await other.body?.cancel();
+    for (const m of many) await m.close();
     // Le serveur voit les départs un peu après : plus personne, plus rien à calculer.
     const limit = Date.now() + 10_000;
     do {

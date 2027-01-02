@@ -2,14 +2,22 @@
 // shortcut: les anciens /assets/ restent en cache après un build, augmenter le numéro pour les vider.
 const CACHE = "optymouais-1";
 
+async function keep(cache, url) {
+  if (!(await cache.match(url))) await cache.add(new Request(url, { signal: AbortSignal.timeout(60_000) }));
+}
+
 async function savePage(response) {
   const cache = await caches.open(CACHE);
   const html = await response.clone().text();
   const assets = [...html.matchAll(/"(\/assets\/[^"]+)"/g)].map(([, url]) => url);
   if (!assets.length) throw new Error("page inattendue"); // portail d'un Wi-Fi public, par exemple
   // Les fichiers de la page d'abord : une page gardée sans eux s'ouvrirait blanche.
-  for (const url of assets) {
-    if (!(await cache.match(url))) await cache.add(new Request(url, { signal: AbortSignal.timeout(60_000) }));
+  for (const url of assets) await keep(cache, url);
+  // Le lecteur de QR codes, chargé à la demande, n'est nommé que dans le script : après un déploiement, le serveur n'a plus
+  // celui de la version gardée. Hors de `assets` : src/lib/update.ts croirait toujours à une nouvelle version.
+  for (const url of assets.filter((a) => a.endsWith(".js"))) {
+    const script = await (await cache.match(url)).text();
+    for (const [, name] of script.matchAll(/\.\/(jsQR-[\w-]+\.js)/g)) await keep(cache, `/assets/${name}`);
   }
   await cache.put("/", response);
   return assets;

@@ -8,11 +8,13 @@ import { LIVE_RE, MAX_LIVE } from "../shared/live.ts";
 // que 6 connexions par site.
 
 const MAX_STREAMS = 2000;
+const MAX_STREAMS_IP = 20; // refusé, le site redemande lui-même ; des téléphones du même opérateur partagent une adresse
 const MAX_BACKLOG = 1_000_000; // octets en attente : l'appareil ne lit plus
 
 type Client = {
   out: Gzip;
   res: ServerResponse;
+  ip: string | undefined;
   sent: Map<string, string | null>;
 }; // dernière réponse envoyée, par chemin
 
@@ -27,13 +29,20 @@ export function createLive(
       .end(JSON.stringify({ error }));
 
   /** `asked` : le ou les `u` de l'adresse. */
-  function open(asked: unknown, res: ServerResponse) {
+  function open(
+    asked: unknown,
+    res: ServerResponse,
+    ip: string | undefined,
+  ) {
     const paths = [asked ?? []].flat();
     if (
       !paths.length || paths.length > MAX_LIVE ||
       !paths.every((p) => typeof p === "string" && LIVE_RE.test(p))
     ) return refuse(res, 400, "chemins invalides");
-    if (clients.size >= MAX_STREAMS) {
+    if (
+      clients.size >= MAX_STREAMS ||
+      [...clients].filter((c) => c.ip === ip).length >= MAX_STREAMS_IP
+    ) {
       return refuse(res, 503, "trop de flux ouverts");
     }
     // Compressé ici : un proxy qui le ferait pourrait retenir les petits messages.
@@ -46,6 +55,7 @@ export function createLive(
     const client: Client = {
       out,
       res,
+      ip,
       sent: new Map(paths.map((p) => [p as string, null])),
     };
     out.on("error", () => res.destroy());

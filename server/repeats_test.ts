@@ -435,6 +435,27 @@ Deno.test("trajet régulier : bus en avance, raté ; « arriver à » n'est plus
   assert(b.textes.some((x) => x.endsWith("Arrivée vers 09:00.")));
 });
 
+Deno.test("trajet régulier : « arriver à », bus en retard avant le calcul définitif : l'alerte part et le dit", async () => {
+  const b = banc("2026-12-23T03:00");
+  b.appareil("x");
+  b.enregistre({ arriveBy: true, time: "08:35" });
+  assertEquals(await b.avance("2026-12-23T07:30"), []);
+  // Le bus de 8 h 20 arrivera à 8 h 40 au lieu de 8 h 30.
+  b.retouche = (x) =>
+    b.questions.at(-1)!.q.arriveBy ? x.filter((y) => y.id !== "a") : x.map((
+      y,
+    ) => (y.id === "a" ? { ...y, end: iso(Date.parse(y.end) + 10 * MIN) } : y));
+  const out = await b.avance("2026-12-23T12:00");
+  assertEquals(out.map((x) => x[2]), [
+    "Préparez-vous : départ dans 10 min",
+    "Partez maintenant",
+  ]);
+  assert(
+    b.textes.every((x) => x.includes("Vous risquez d'arriver après 08:35.")),
+    b.textes.join("\n"),
+  );
+});
+
 Deno.test("trajet régulier : déjà en retard, le premier arrivé est pris, même s'il n'est pas en tête", async () => {
   const b = banc("2026-12-23T03:00");
   b.appareil("x");

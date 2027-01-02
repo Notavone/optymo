@@ -976,6 +976,17 @@ Deno.test("withOptymo : un bus à l'arrêt retardé par son annonce au prochain 
   });
 });
 
+Deno.test("withOptymo : une attente de plus de 16 min est l'annonce du bus suivant, ignorée", () => {
+  const m = (min: number) => min * 60_000;
+  const delay = (eta: number) =>
+    withOptymo(m(12), 0, { etas: [], others: [] }, {
+      ours: m(1),
+      etas: [eta],
+      others: [],
+    }).delay;
+  assertEquals([delay(m(17)), delay(m(18))], [m(16), 0]);
+});
+
 Deno.test("stopPosition : sur un arrêt, entre deux, et hors des extrémités", () => {
   const shape: Shape = {
     shape_id: "T",

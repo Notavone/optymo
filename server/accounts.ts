@@ -146,6 +146,7 @@ export function listFavorites(db: Db, userId: number): Favorites {
   return { stops: of("stops"), bikes: of("bikes"), lines: of("lines") };
 }
 
+const MAX_CODES = 500; // par requête : au-delà, des milliers de lectures de suite bloqueraient tout le serveur
 /** Ajoute des favoris reçus du navigateur (`{ stops, bikes, lines }`, non vérifié) ; les codes inconnus sont ignorés. */
 export function addFavorites(db: Db, userId: number, favorites: unknown) {
   const f = favorites as Partial<Record<string, unknown>> | null | undefined;
@@ -161,7 +162,9 @@ export function addFavorites(db: Db, userId: number, favorites: unknown) {
     const add = db.prepare(
       `INSERT OR IGNORE INTO favorites (user_id, kind, code) SELECT ?, ?, ${column} FROM ${table} WHERE ${column} = ?`,
     );
-    for (const c of codes) if (typeof c === "string") add.run(userId, kind, c);
+    for (const c of codes.slice(0, MAX_CODES)) {
+      if (typeof c === "string") add.run(userId, kind, c);
+    }
   }
 }
 
